@@ -150,6 +150,37 @@ class ServerUri {
     }
   }
 
+  /// Converts the web client's own page URL into the equivalent connect deep
+  /// link, so a site can link or iframe
+  /// `https://daccord.gg/chat/?connect=<host>[:<port>][/<space-slug>]&channel=<name>&invite=<code>`
+  /// and land in that space through the ordinary `connect` flow.
+  ///
+  /// `connect` takes the same `host[:port][/space-slug]` payload as
+  /// `daccord://connect/…`. Auth tokens are deliberately not accepted: a page
+  /// URL is visible to the embedding site and its logs. Returns null when the
+  /// page carries no (valid) entry.
+  static Uri? webEntryLink(Uri page) {
+    final params = page.queryParameters;
+    final connect = params['connect']?.trim();
+    if (connect == null || connect.isEmpty) return null;
+    final slash = connect.indexOf('/');
+    final authority = slash == -1 ? connect : connect.substring(0, slash);
+    final slug = slash == -1 ? '' : connect.substring(slash + 1);
+    if (slug.contains('/') || hostFromAuthority(authority) == null) return null;
+
+    final query = <String, String>{
+      if (_blankToNull(params['channel']?.trim()) case final channel?)
+        'channel': channel,
+      if (_blankToNull(params['invite']?.trim()) case final invite?)
+        'invite': invite,
+    };
+    final link = StringBuffer('daccord://connect/$authority');
+    if (slug.isNotEmpty) link.write('/${Uri.encodeComponent(slug)}');
+    if (query.isNotEmpty) link.write('?${Uri(queryParameters: query).query}');
+    final text = link.toString();
+    return parseDeepLink(text) == null ? null : Uri.parse(text);
+  }
+
   /// Parses `daccord://federate/<space-id>@<home-domain>` — join a space homed
   /// on a remote federated server. The current connection performs the join.
   static ParsedServerUrl? _parseFederate(String payload) {

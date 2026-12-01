@@ -8,6 +8,7 @@ import 'package:collection/collection.dart';
 import 'package:bonfire/features/authentication/models/accord_auth_state.dart';
 import 'package:bonfire/features/authentication/repositories/accord_auth.dart';
 import 'package:bonfire/features/authentication/utils/confirm_logout.dart';
+import 'package:bonfire/features/embed/embed_mode.dart';
 import 'package:bonfire/features/channels/views/channel_context_menu.dart';
 import 'package:bonfire/features/channels/views/channel_management.dart';
 import 'package:bonfire/features/channels/controllers/accord_channels.dart';
@@ -599,21 +600,31 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
     final shownSpaceId = effectiveSpaceId;
     final colors = BonfireThemeExtension.of(context);
 
-    final rail = OnboardingAnchor(
-      anchor: OnboardingAnchorId.spaceRail,
-      child: _SpaceRail(
-        selectedSpaceId: effectiveSpaceId,
-        onSelect: _selectSpace,
-        onAddServer: () => showAddServerDialog(context),
-        onSwitchAccount: () => context.push('/switcher'),
-        onOpenSettings: () => context.push('/settings'),
-        onLogout: () async {
-          if (!await confirmLogout(context)) return;
-          if (!context.mounted) return;
-          ref.read(accordAuthProvider.notifier).logout();
-        },
-      ),
-    );
+    Future<void> logout() async {
+      if (!await confirmLogout(context)) return;
+      if (!context.mounted) return;
+      ref.read(accordAuthProvider.notifier).logout();
+    }
+
+    // Embedded on another site (lib/features/embed/embed_mode.dart): one space,
+    // so the space list, DMs, discovery and account switching give way to a
+    // compact account column.
+    final rail = ref.watch(embedModeProvider)
+        ? _EmbedRail(
+            onOpenSettings: () => context.push('/settings'),
+            onLogout: logout,
+          )
+        : OnboardingAnchor(
+            anchor: OnboardingAnchorId.spaceRail,
+            child: _SpaceRail(
+              selectedSpaceId: effectiveSpaceId,
+              onSelect: _selectSpace,
+              onAddServer: () => showAddServerDialog(context),
+              onSwitchAccount: () => context.push('/switcher'),
+              onOpenSettings: () => context.push('/settings'),
+              onLogout: logout,
+            ),
+          );
 
     Widget channelList({required bool inDrawer}) => OnboardingAnchor(
       anchor: OnboardingAnchorId.channelList,

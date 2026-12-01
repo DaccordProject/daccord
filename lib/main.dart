@@ -5,6 +5,7 @@ import 'package:app_links/app_links.dart';
 import 'package:bonfire/features/authentication/models/accord_auth_state.dart';
 import 'package:bonfire/features/authentication/repositories/accord_auth.dart';
 import 'package:bonfire/features/authentication/utils/hive.dart';
+import 'package:bonfire/features/embed/embed_mode.dart';
 import 'package:bonfire/features/notifications/controllers/background_connection.dart';
 import 'package:bonfire/features/notifications/services/notification.dart';
 import 'package:bonfire/features/notifications/services/sound.dart';
@@ -110,9 +111,14 @@ void main() async {
   // where `rootNavigator: true` lookups end up, and it has neither the app
   // theme nor the incoming-call banner — the DM call view pushed into it
   // blanked and rings were hidden under dialogs (#324).
+  // Decided once per page load; see lib/features/embed/embed_mode.dart.
+  final embed = detectEmbedMode();
   runApp(
-    const AppRestart(
-      child: ProviderScope(child: AppLifecycleTickerMode(child: MainWindow())),
+    AppRestart(
+      child: ProviderScope(
+        overrides: [embedModeProvider.overrideWithValue(embed)],
+        child: const AppLifecycleTickerMode(child: MainWindow()),
+      ),
     ),
   );
 
@@ -192,6 +198,9 @@ class _MainWindowState extends ConsumerState<MainWindow> {
   void initState() {
     super.initState();
     _initDeepLinks();
+    // An embedded chat room is someone else's page: no app tour or release
+    // notes on top of it.
+    if (ref.read(embedModeProvider)) return;
     // First-launch walkthrough (#175). It snapshots "is this a fresh install?"
     // before sign-in persists a session, then waits for sign-in before showing
     // anything. A no-op on every later launch, and on installs that predate it.
@@ -215,6 +224,14 @@ class _MainWindowState extends ConsumerState<MainWindow> {
   /// Connect/invite links use the Add-a-Server flow; navigation destinations
   /// stay pending until their authenticated connection cache is ready.
   Future<void> _initDeepLinks() async {
+    // On web the only "link" is the page's own URL, and the client is never
+    // served at the /open/ launcher path, so read its `?connect=` entry instead
+    // (see docs/administration/embedding.md).
+    if (kIsWeb) {
+      final entry = ServerUri.webEntryLink(Uri.base);
+      if (entry != null) _handleUri(entry);
+      return;
+    }
     final links = AppLinks();
     try {
       final initial = await links.getInitialLink();
