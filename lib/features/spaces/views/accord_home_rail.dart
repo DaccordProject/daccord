@@ -34,6 +34,41 @@ class _SpaceConn {
   final bool active;
 }
 
+/// The rail in embed mode: the page shows a single space, so only the
+/// signed-in user's own controls remain.
+class _EmbedRail extends StatelessWidget {
+  const _EmbedRail({required this.onOpenSettings, required this.onLogout});
+
+  final VoidCallback onOpenSettings;
+  final VoidCallback onLogout;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = BonfireThemeExtension.of(context);
+    return Container(
+      width: 72,
+      color: colors.background,
+      child: Column(
+        children: [
+          const Spacer(),
+          const SelfStatusButton(),
+          IconButton(
+            tooltip: 'Settings',
+            onPressed: onOpenSettings,
+            icon: Icon(Icons.settings, color: colors.dirtyWhite, size: 20),
+          ),
+          IconButton(
+            tooltip: 'Log out',
+            onPressed: onLogout,
+            icon: Icon(Icons.logout, color: colors.dirtyWhite, size: 20),
+          ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    );
+  }
+}
+
 class _SpaceRail extends ConsumerWidget {
   const _SpaceRail({
     required this.selectedSpaceId,

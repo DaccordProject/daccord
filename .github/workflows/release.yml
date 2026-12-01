@@ -659,8 +659,11 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # Rebuild daccord.gg. The website image bakes in the `daccord-web.zip` asset
-  # from *this* repo's latest release and serves it at daccord.gg/chat/, so a new
-  # release does nothing for web users until accordwebsite rebuilds. Its workflow
+  # of this repo's rolling `web-latest` prerelease and serves it at
+  # daccord.gg/chat/. Each release republishes its web export there
+  # (dist/publish-web-channel.sh, shared with web-deploy.yml, which ships master
+  # to the web without a tag), and a new export does nothing for web users
+  # until accordwebsite rebuilds. Its workflow
   # already listens for a `web-export-updated` repository_dispatch; nothing was
   # sending one, so /chat/ sat on v0.2.6 for the whole v0.2.7–v0.2.9 window and
   # only ever refreshed when someone happened to push to accordwebsite.
@@ -678,6 +681,19 @@ jobs:
     # rebuild is triggered by hand.
     if: ${{ success() && github.event_name == 'push' && github.repository == 'DaccordProject/daccord' }}
     steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Publish this release's web export to web-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern daccord-web.zip --dir "$RUNNER_TEMP/web"
+          dist/publish-web-channel.sh "$RUNNER_TEMP/web/daccord-web.zip" "$GITHUB_SHA"
+
       - name: Notify accordwebsite of the new web export
         env:
           GH_TOKEN: ${{ secrets.ACCORDWEBSITE_DISPATCH_TOKEN }}

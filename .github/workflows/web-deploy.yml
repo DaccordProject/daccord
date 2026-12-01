@@ -1,0 +1,105 @@
+name: Web deploy
+
+# Ships the web client at daccord.gg/chat/ from master without cutting a tagged
+# release. A tag push would also build, sign and submit every native app; this
+# runs the same CI gate, builds only the Web (JavaScript) export, publishes it
+# to the rolling `web-latest` prerelease (dist/publish-web-channel.sh) and asks
+# accordwebsite to rebuild.
+#
+# The deployed web build reports master's pubspec version; it may contain
+# changes that the native apps only get with the next tagged release.
+#
+# The rebuild needs ACCORDWEBSITE_DISPATCH_TOKEN (see release.yml). Without it,
+# run accordwebsite's "Build and publish Docker image" workflow by hand.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: web-deploy
+  cancel-in-progress: false
+
+env:
+  # Keep in sync with ci.yml / release.yml / .fvmrc.
+  FLUTTER_CHANNEL: beta
+  FLUTTER_VERSION: 3.48.0-0.5.pre
+
+jobs:
+  guard:
+    name: Require master
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Only master is deployed
+        if: github.ref != 'refs/heads/master'
+        run: |
+          echo "::error::Web deploys ship master only (got $GITHUB_REF)."
+          exit 1
+
+  ci:
+    name: CI
+    needs: guard
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
+  deploy:
+    name: Build and publish Web (JavaScript)
+    needs: ci
+    runs-on: ubuntu-24.04
+    env:
+      PUB_CACHE: ${{ github.workspace }}/.pub-cache
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Install dependencies
+        run: |
+          set -uo pipefail
+          n=0; max=3
+          until flutter pub get; do
+            n=$((n + 1))
+            if [ "$n" -ge "$max" ]; then
+              echo "::error::flutter pub get failed after $max attempts" >&2
+              exit 1
+            fi
+            echo "::warning::flutter pub get attempt $n failed; retrying in $((n * 15))s"
+            sleep $((n * 15))
+          done
+
+      - name: Code generation (build_runner)
+        run: dart run build_runner build --delete-conflicting-outputs
+
+      - name: Build Web (JavaScript)
+        run: flutter build web --no-tree-shake-icons --release
+
+      - name: Package
+        run: |
+          cd build/web
+          zip -r "$GITHUB_WORKSPACE/daccord-web.zip" .
+
+      - name: Publish to web-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: dist/publish-web-channel.sh daccord-web.zip "$GITHUB_SHA"
+
+      - name: Ask accordwebsite to rebuild
+        env:
+          GH_TOKEN: ${{ secrets.ACCORDWEBSITE_DISPATCH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::warning::ACCORDWEBSITE_DISPATCH_TOKEN not set — run accordwebsite's 'Build and publish Docker image' workflow by hand to ship this build to /chat/."
+            exit 0
+          fi
+          gh api --method POST repos/DaccordProject/accordwebsite/dispatches \
+            -f event_type=web-export-updated \
+            -f "client_payload[tag]=web-latest"
