@@ -19,14 +19,18 @@ This guide covers running an always-on server with Docker (or from source) on a 
 
 ## Quick Start with Docker Compose
 
-This is the simplest way to get a server running. It includes accordserver, a LiveKit voice server, and a Caddy reverse proxy for automatic HTTPS.
+This is the simplest way to get a server running. It includes accordserver, a LiveKit voice server, and a Caddy reverse proxy for automatic HTTPS. The server runs from the prebuilt `ghcr.io/daccordproject/accordserver` image, so you don't need to clone or build anything.
 
-1. Clone the repository:
+1. Download the compose file and the LiveKit config it mounts into a new folder, then create the shared Docker network the stack expects:
 
    ```bash
-   git clone https://github.com/DaccordProject/accordserver.git
-   cd accordserver
+   mkdir accordserver && cd accordserver
+   curl -fsSLO https://raw.githubusercontent.com/DaccordProject/accordserver/master/docker-compose.yml
+   curl -fsSLO https://raw.githubusercontent.com/DaccordProject/accordserver/master/livekit.yaml
+   docker network create app-network
    ```
+
+   For PostgreSQL, also download `docker-compose.postgres.yml` from the same location (see Using PostgreSQL below).
 
 2. Create a `.env` file next to `docker-compose.yml`. The stack refuses to
    start until all three values are set:
