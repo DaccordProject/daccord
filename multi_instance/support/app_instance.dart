@@ -204,6 +204,9 @@ class AppInstance {
         // so they're what actually isolates one instance from another — and
         // from your real profile.
         'HOME': home.path,
+        // Bypass single-instance D-Bus/HWND forwarding so multiple test
+        // clients (and a developer's own desktop instance) can coexist.
+        'DACCORD_MULTI_INSTANCE': '1',
         // Not what path_provider reads (see documentsDirFor), but keep it
         // consistent for anything else that honours it.
         'XDG_DOCUMENTS_DIR': documentsDirFor(home),
