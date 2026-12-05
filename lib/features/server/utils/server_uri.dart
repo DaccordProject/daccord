@@ -103,6 +103,20 @@ class ServerUri {
     );
   }
 
+  /// Returns the first command-line argument that parses as a supported
+  /// Daccord deep link (`daccord://...` or `https://www.daccord.gg/open/...`),
+  /// or null when none is present.
+  static Uri? extractDeepLinkFromArgs(List<String> args) {
+    for (final arg in args) {
+      final trimmed = arg.trim();
+      if (trimmed.isEmpty) continue;
+      if (parseDeepLink(trimmed) != null) {
+        return Uri.tryParse(trimmed);
+      }
+    }
+    return null;
+  }
+
   /// Parses either a `daccord://` deep link or its public Universal Link form
   /// at `https://www.daccord.gg/open/...`. Supported routes (matching
   /// `uri_handler.gd`):

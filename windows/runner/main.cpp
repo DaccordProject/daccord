@@ -2,6 +2,7 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <iterator>
 #include <string>
 
 #include <app_links/app_links_plugin_c_api.h>
@@ -17,6 +18,18 @@ namespace
   constexpr const wchar_t kSingleInstanceMutex[] =
       L"Local\\DaccordSingleInstance";
   constexpr const wchar_t kRunnerWindowClass[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
+
+  // DACCORD_MULTI_INSTANCE (any value but "0") lets isolated test harnesses
+  // run several clients side by side, matching the Linux runner.
+  bool UseMultiInstance()
+  {
+    wchar_t value[8] = {};
+    const DWORD length = ::GetEnvironmentVariableW(
+        L"DACCORD_MULTI_INSTANCE", value, static_cast<DWORD>(std::size(value)));
+    if (length == 0)
+      return false;
+    return !(length == 1 && value[0] == L'0');
+  }
 
   // The file name of the running executable (lower-case, no directory).
   std::wstring OwnExecutableName()
@@ -100,6 +113,8 @@ namespace
                        : placement.showCmd == SW_SHOWMINIMIZED
                            ? SW_RESTORE
                            : SW_SHOW);
+    ::SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0,
+                   SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE);
     ::SetForegroundWindow(hwnd);
   }
 
@@ -111,7 +126,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // One Daccord at a time. With the first instance hidden in the tray, a
   // second launch (the shortcut, a daccord:// link) opened a blank grey
   // window that waited forever on the first instance's locked data files.
-  HANDLE single_instance = ::CreateMutexW(nullptr, TRUE, kSingleInstanceMutex);
+  HANDLE single_instance =
+      UseMultiInstance()
+          ? nullptr
+          : ::CreateMutexW(nullptr, TRUE, kSingleInstanceMutex);
   if (single_instance != nullptr && ::GetLastError() == ERROR_ALREADY_EXISTS)
   {
     HandOverToRunningInstance();

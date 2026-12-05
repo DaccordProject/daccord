@@ -18,10 +18,36 @@ struct _MyApplication
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
+static gboolean use_multi_instance()
+{
+  const gchar *value = g_getenv("DACCORD_MULTI_INSTANCE");
+  return value != nullptr && value[0] != '\0' && g_strcmp0(value, "0") != 0;
+}
+
+static const gchar *resolve_application_id()
+{
+  const gchar *flatpak_id = g_getenv("FLATPAK_ID");
+  if (flatpak_id != nullptr && g_application_id_is_valid(flatpak_id))
+  {
+    return flatpak_id;
+  }
+  return APPLICATION_ID;
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication *application)
 {
   MyApplication *self = MY_APPLICATION(application);
+
+  // Single-instance mode: focus the existing window instead of spawning a
+  // second window (which would collide on Hive storage locks).
+  GList *windows = gtk_application_get_windows(GTK_APPLICATION(application));
+  if (windows != nullptr)
+  {
+    gtk_window_present(GTK_WINDOW(windows->data));
+    return;
+  }
+
   GtkWindow *window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
 
@@ -97,7 +123,11 @@ static gboolean my_application_local_command_line(GApplication *application, gch
   g_application_activate(application);
   *exit_status = 0;
 
-  return TRUE;
+  // Return FALSE when handling command lines so GApplication forwards remote
+  // launches (e.g. daccord:// invite links) via GApplication::command-line to
+  // the primary instance's gtk/app_links listener and exits cleanly.
+  const GApplicationFlags flags = g_application_get_flags(application);
+  return (flags & G_APPLICATION_HANDLES_COMMAND_LINE) == 0;
 }
 
 // Implements GApplication::startup.
@@ -141,8 +171,12 @@ static void my_application_init(MyApplication *self) {}
 
 MyApplication *my_application_new()
 {
+  const GApplicationFlags flags = use_multi_instance()
+      ? G_APPLICATION_NON_UNIQUE
+      : static_cast<GApplicationFlags>(
+            G_APPLICATION_HANDLES_COMMAND_LINE | G_APPLICATION_HANDLES_OPEN);
   return MY_APPLICATION(g_object_new(my_application_get_type(),
-                                     "application-id", APPLICATION_ID,
-                                     "flags", G_APPLICATION_NON_UNIQUE,
+                                     "application-id", resolve_application_id(),
+                                     "flags", flags,
                                      nullptr));
 }
