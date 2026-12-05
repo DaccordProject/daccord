@@ -15,6 +15,7 @@ class _Composer extends ConsumerStatefulWidget {
   const _Composer({
     required this.channelId,
     this.channelName,
+    this.hint,
     this.spaceId,
     required this.canMentionEveryone,
     this.slowmodeSeconds = 0,
@@ -26,6 +27,10 @@ class _Composer extends ConsumerStatefulWidget {
 
   final String channelId;
   final String? channelName;
+
+  /// Placeholder override for panes whose channel has no name, such as a DM
+  /// ("Message @name"). Defaults to "Message #channel".
+  final String? hint;
   final String? spaceId;
   final bool canMentionEveryone;
 
@@ -668,17 +673,12 @@ class _ComposerState extends ConsumerState<_Composer> {
     final limits = ref.watch(serverLimitsControllerProvider);
     final atAttachmentLimit =
         _attachments.length >= limits.maxAttachmentsPerMessage;
-    final name = widget.channelName;
-    // DMs have no `#`: the pane passes the conversation's title, and the
-    // placeholder reads "Message @name". A nameless channel stays "Message"
-    // rather than a dangling "Message #".
     final hint = _dragging
         ? 'Drop files to attach'
-        : name == null || name.isEmpty
-        ? 'Message'
-        : widget.spaceId == null
-        ? 'Message @$name'
-        : 'Message #$name';
+        : widget.hint ??
+              (widget.channelName?.isNotEmpty == true
+                  ? 'Message #${widget.channelName}'
+                  : 'Message');
     final now = DateTime.now();
     final cooldown = _cooldown != null && _cooldown!.isActive(now)
         ? _cooldown

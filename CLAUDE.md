@@ -75,6 +75,7 @@ Cross-cutting startup features wired in `lib/main.dart`:
 - **Server config:** `lib/features/server/models/accord_server.dart` defines `AccordServer` (`baseUrl`/`gatewayUrl`/`cdnUrl`, derived from a base URL). The live per-server `AccordClient` instances are owned by `AccordAuth` (`lib/features/authentication/repositories/accord_auth.dart`, exposed as `accordAuthProvider`); `lib/features/server/controllers/connections.dart` holds the rail's per-connection UI state (session + status + cached spaces), not the clients.
 - **Multi-profile:** the app is wrapped in `AppRestart` for switching between accounts, and `ProfileGate` (the PIN lock) is hosted from the router app's `MaterialApp.builder` via `buildAppShell` (`lib/shared/components/app_shell.dart`) together with the incoming-call banner. Do not wrap `MainWindow` in another `MaterialApp`/Navigator: go_router's navigator must stay the root navigator (#324).
 - **Deep links:** `daccord://` URLs (navigate / connect / invite) are parsed via `ServerUri.parseDeepLink()`. Qualified navigation is held by `pendingDeepLinkProvider` until authentication and the owning connection's live space cache are ready; the `/spaces` route then hands channel/message targeting to `AccordHomeScreen`.
+- **Web embed:** on web the page's own `?connect=<host>[/<space>]&channel=&invite=` query is converted by `ServerUri.webEntryLink()` into the same connect flow (tokens are never read from the URL). A framed page, or `?embed=1`, runs in embed mode (`embedModeProvider`, `lib/features/embed/`): a compact account column replaces the space rail and startup dialogs are skipped. Production web ships from the rolling `web-latest` prerelease (`web-deploy.yml`); see `docs/administration/embedding.md`.
 - **Developer mode:** an MCP server (`mcpServerControllerProvider`) for in-app tooling. HTTP notifications are acknowledged with status 202 and an empty body; see `docs/troubleshooting/common-issues.md` for the local connection settings.
 
 ## Domain mapping: Discord → Accord
@@ -153,6 +154,7 @@ flutter build ios     --release --no-tree-shake-icons --no-codesign -v
 
 CI lives in `.github/workflows/` and is Daccord-native (no OpenBonfire infra):
 - `ci.yml` — blocking jobs cover root codegen/analyze/tests, vendored `accordkit`, the full `markdown_viewer` suite, and LiveKit's Android native unit tests. Broader server/UI scenarios remain advisory. The manual `build` job covers Web (JavaScript), Android, unsigned iOS, Linux, macOS and Windows.
+- CI and release jobs run on `ubuntu-24.04`, not `ubuntu-latest`: the Linux bundle's glibc baseline follows the build image, and the pinned flutter_webrtc headers don't compile with ubuntu-26.04's clang 21 (`uint32_t` without `<cstdint>`). Move deliberately.
 - Every workflow builds with the exact Flutter beta in `FLUTTER_VERSION`, mirrored in `.fvmrc`; analyze also runs the latest stable. Bump the pin deliberately after smoke-testing a desktop build — an unpinned beta once shipped a broken Linux renderer.
 - The blocking `linux-render` job (and a step in the release's Linux build) runs `dist/verify-linux-render.sh`: it launches the release bundle under Xvfb and fails unless every window quadrant is painted, on both the blit and the NVIDIA-style fallback compositor paths. Widget/integration tests can't see engine rendering faults.
 - CI also evaluates the Mac upload lane against Fastlane's directory validator (`bundle exec ruby fastlane/test/mac_upload_metadata_test.rb`); upload-only lanes must scope metadata and screenshots to their platform folders.
@@ -183,12 +185,35 @@ When in doubt about Accord behaviour, read `packages/accordkit` (the vendored SD
 - Session credential references remain random and profile-local. Platform vault operations share an isolate-wide queue because the Linux backend rewrites the entire vault; see `test/features/authentication/session_credential_vault_test.dart`.
 - Don't reintroduce Discord endpoints, Discord branding, or Firebase push without explicit instruction.
 
+## Admin onboarding
+
+Registration never grants instance admin; the default General space is owned
+by a hidden System account. Any signed-in, non-guest account can create and
+own a space (`createOwnedSpace`, `lib/features/spaces/services/create_space.dart`,
+via the Add a Server dialog's Create tab). `AccordSession.isAdmin` is refreshed
+from every gateway READY (`AccordAuth.syncSelfFromReady`) and saved with
+`AccordSessionStore.updateMetadata`, which never changes the active account.
+User steps live in `docs/administration/becoming-an-admin.md`.
+
 ## Read state
 
 Read-state updates live in `accord_message_events.dart`; READY cursors are
 parsed in `accord_ready_sync.dart`. Use `ReadStateController.acknowledge` for
 local reads so retries, monotonic cursors and notification dismissal stay
 consistent. Details: `docs/notification-read-state-audit.md`.
+
+## Private chat encryption
+
+DMs and group DMs use E2EE v2 (`packages/accordkit/lib/src/e2ee/`): per-device
+keys certified by a versioned account key, two-sided link-code approval, and
+removal by account-key rotation. Wire formats must stay byte-identical to
+`accordserver`; `test/fixtures/e2ee_v2.json` is checked on both sides. The app
+UI (setup banner, approval prompt, devices dialog) lives in
+`lib/features/messaging/{controllers,views}/private_chat_devices.dart`. Tests
+that drive the SDK from widgets must use one account per test: vault access is
+serialized per account in a process-wide queue. Live-server coverage:
+`ACCORD_E2E_URL=… dart test test/e2ee_live_server_test.dart` in
+`packages/accordkit`. Details: `docs/security/private-chat-encryption.md`.
 
 ## AutoMod
 

@@ -9,6 +9,7 @@ import 'package:bonfire/features/authentication/views/auth_form.dart';
 import 'package:bonfire/features/authentication/views/password_reset_form.dart';
 import 'package:bonfire/features/authentication/views/terms_gate.dart';
 import 'package:bonfire/features/authentication/views/welcome_view.dart';
+import 'package:bonfire/features/embed/embed_mode.dart';
 import 'package:bonfire/features/profiles/services/profile_store.dart';
 import 'package:bonfire/features/server/models/accord_server.dart';
 import 'package:bonfire/features/server/services/deep_link_navigation.dart';
@@ -103,6 +104,9 @@ class _AccordLoginScreenState extends ConsumerState<AccordLoginScreen> {
     _termsAccepted = hasAcceptedAppTerms();
     final lastServer = ProfileStore.sessionBox.get('last-server');
     if (lastServer is String) _serverController.text = lastServer;
+    // An embedded chat room already names its server: skip the welcome screen
+    // and server browser, including after signing out inside the frame.
+    if (ref.read(embedModeProvider)) _view = _LoggedOutView.credentials;
     final pending = ref.read(pendingServerJoinProvider);
     final pendingServer = pending?.server;
     if (pendingServer != null) {

@@ -74,7 +74,7 @@ final class AccordAuthProvider
   }
 }
 
-String _$accordAuthHash() => r'9b3cfd25ab38fa4216cea9385b3f584890acdc62';
+String _$accordAuthHash() => r'47c2f7eb35408573cb60b5b9af38c0d9dfbe6309';
 
 /// Authentication + connection lifecycle against Accord servers. The Accord
 /// replacement for the Discord-specific `Auth` provider.

@@ -85,7 +85,7 @@ env:
   # Reviewed accordserver fixture. Update this and the default in
   # integration/support/accord_test_server.dart together, after the blocking
   # protocol suite passes against the candidate image.
-  ACCORD_SERVER_IMAGE: ghcr.io/daccordproject/accordserver@sha256:9f76756599fded6ec3f8b5f9638ed436e3ff73b96df24afd880c40673da8acf2
+  ACCORD_SERVER_IMAGE: ghcr.io/daccordproject/accordserver@sha256:8bd593bdc8cb4b4c47427ea3ab00e85e2e93c2947a8e09ac44438ba3f484657e
   # Reviewed SFU fixture for the opt-in real-media job. Never replace this with
   # a mutable tag; keep it in sync with accord_test_server.dart.
   ACCORD_TEST_LIVEKIT_IMAGE: livekit/livekit-server@sha256:9e34703b97ceb9f622bcbb533107e4786c7aa65966f0494966a452ad41a0c0d4
@@ -93,13 +93,13 @@ env:
 jobs:
   release-tools:
     name: Release tooling
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@14594264cd68ce8a2345dd349bc3d138a4ef85c8 # v1.327.0
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
         with:
           ruby-version: '3.3'
           bundler-cache: true
@@ -112,7 +112,7 @@ jobs:
 
   analyze:
     name: Analyze & Test (${{ matrix.channel }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       # Run every channel even if one fails, so a stable-only break and a
       # beta-only break are both reported in the same run.
@@ -202,7 +202,7 @@ jobs:
 
   accordkit:
     name: Vendored accordkit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -216,7 +216,7 @@ jobs:
             accordkit-pub-${{ runner.os }}-
 
       - name: Set up Dart
-        uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d # v1
+        uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1
         with:
           sdk: stable
 
@@ -234,10 +234,10 @@ jobs:
 
   experience-runtime:
     name: Bounded WASM host (native and browser)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d
+      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b
         with:
           sdk: stable
       - run: dart pub get
@@ -255,7 +255,7 @@ jobs:
 
   experience-widgets:
     name: Arcade browser widgets (${{ matrix.mode }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -273,7 +273,7 @@ jobs:
 
   markdown-viewer:
     name: Vendored markdown_viewer
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -307,7 +307,7 @@ jobs:
 
   livekit-android:
     name: LiveKit Android native tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -321,13 +321,13 @@ jobs:
             livekit-native-pub-${{ runner.os }}-${{ env.FLUTTER_CHANNEL }}-
 
       - name: Set up Java 17
-        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           gradle-version: '8.14.3'
 
@@ -352,7 +352,7 @@ jobs:
     # This intentionally covers only the stable accordkit REST/gateway seam.
     # The broader controller/UI scenarios below remain advisory until their
     # external toolchain and display flakes have been removed.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -400,13 +400,13 @@ jobs:
     # the job "passed" in 2m50s having run nothing — 0 tests passed, 16
     # skipped, because docker isn't available there. Only the
     # `portainer-accord-*` runners carry a `docker` label, and no runner has
-    # both `docker` and `flutter`. On ubuntu-latest the same suite is 15/15 in
+    # both `docker` and `flutter`. On ubuntu-24.04 the same suite is 15/15 in
     # ~2m13s.
     #
     # To move it back: expose docker to the `flutter` runners, or stand up a
     # long-lived test server and set ACCORD_TEST_SERVER_URL on this job — the
     # fixture prefers that over spawning anything (integration/README.md).
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Separate from `analyze` on purpose: these need a real server, so a
     # registry outage or a server-side regression must not redden the unit
     # gate. See integration/README.md and #217.
@@ -464,7 +464,7 @@ jobs:
     # flutter_webrtc needs (3.18+), its libmpv is far older than media_kit
     # expects, and installing the build deps on EOL focal took ~100 minutes.
     # Revisit if the runner image is ever rebuilt on 24.04.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Non-blocking for the same reason as `integration`, plus this one also
     # depends on a working display and the Linux desktop toolchain.
     # See integration_test/README.md and #221.
@@ -529,7 +529,7 @@ jobs:
     name: Multi-instance (two clients)
     # GitHub-hosted for the same reason as ui-e2e: it builds and runs the Linux
     # desktop app, which the Ubuntu 20.04 self-hosted runners can't do.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     continue-on-error: true
     steps:
       - name: Checkout
@@ -597,7 +597,7 @@ jobs:
     # This launches the real release bundle under xvfb and checks the pixels,
     # including the non-blit compositor path NVIDIA drivers take. GitHub-hosted
     # for the same reason as ui-e2e.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -654,7 +654,7 @@ jobs:
     # host-sensitive for the default gate. It is visible and runnable from
     # workflow_dispatch via the livekit_sfu checkbox, and remains advisory.
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.livekit_sfu }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     continue-on-error: true
     steps:
       - name: Checkout
@@ -735,7 +735,7 @@ jobs:
         include:
           - name: Web (JavaScript)
             platform: web
-            os: ubuntu-latest
+            os: ubuntu-24.04
             artifact: daccord-web
             path: build/web/
           - name: macOS
@@ -750,12 +750,12 @@ jobs:
             path: build/ios/iphoneos/*.app/
           - name: Android
             platform: android
-            os: ubuntu-latest
+            os: ubuntu-24.04
             artifact: daccord-android
             path: build/app/outputs/flutter-apk/*.apk
           - name: Linux
             platform: linux
-            os: ubuntu-latest
+            os: ubuntu-24.04
             artifact: daccord-linux
             path: build/linux/x64/release/bundle/
           - name: Windows
@@ -788,7 +788,7 @@ jobs:
 
       - name: Set up Java 17 (Android)
         if: matrix.platform == 'android'
-        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
