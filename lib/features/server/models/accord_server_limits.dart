@@ -19,6 +19,7 @@ class AccordServerLimits {
     required this.maxAttachmentsPerMessage,
     this.uploadRequestsPerMinute,
     this.uploadBytesPerMinute,
+    this.allowUserSpaceCreation = true,
     this.fromServer = false,
   });
 
@@ -40,6 +41,12 @@ class AccordServerLimits {
   /// (`settings.upload_bytes_per_minute`), or null when unreported. Capacity,
   /// not current availability — see [uploadRequestsPerMinute].
   final int? uploadBytesPerMinute;
+
+  /// Whether ordinary signed-in users may create new spaces
+  /// (`settings.allow_user_space_creation`). Defaults to `true` when the server
+  /// doesn't report the flag so older servers keep working. Server admins can
+  /// always create spaces regardless of this flag.
+  final bool allowUserSpaceCreation;
 
   /// Whether these came from the server or are the compiled-in [fallback].
   /// Only used for diagnostics/tests — the composer treats both the same.
@@ -68,7 +75,14 @@ class AccordServerLimits {
     final count = _positiveInt(settings['max_attachments_per_message']);
     final requests = _positiveInt(settings['upload_requests_per_minute']);
     final bytes = _positiveInt(settings['upload_bytes_per_minute']);
-    if (size == null && count == null && requests == null && bytes == null) {
+    final allowSpaceCreation = _parseBool(
+      settings['allow_user_space_creation'],
+    );
+    if (size == null &&
+        count == null &&
+        requests == null &&
+        bytes == null &&
+        allowSpaceCreation == null) {
       return fallback;
     }
     return AccordServerLimits(
@@ -76,9 +90,22 @@ class AccordServerLimits {
       maxAttachmentsPerMessage: count ?? fallback.maxAttachmentsPerMessage,
       uploadRequestsPerMinute: requests,
       uploadBytesPerMinute: bytes,
+      allowUserSpaceCreation:
+          allowSpaceCreation ?? fallback.allowUserSpaceCreation,
       fromServer: true,
     );
   }
+
+  static bool? _parseBool(Object? value) => switch (value) {
+    final bool v => v,
+    final num v => v != 0,
+    final String v => switch (v.trim().toLowerCase()) {
+      'true' || '1' => true,
+      'false' || '0' => false,
+      _ => null,
+    },
+    _ => null,
+  };
 
   static int? _positiveInt(Object? value) {
     // Deliberately not accordkit's `asInt`: that accepts bools (as 1/0) and
@@ -100,6 +127,7 @@ class AccordServerLimits {
       other.maxAttachmentsPerMessage == maxAttachmentsPerMessage &&
       other.uploadRequestsPerMinute == uploadRequestsPerMinute &&
       other.uploadBytesPerMinute == uploadBytesPerMinute &&
+      other.allowUserSpaceCreation == allowUserSpaceCreation &&
       other.fromServer == fromServer;
 
   @override
@@ -108,6 +136,7 @@ class AccordServerLimits {
     maxAttachmentsPerMessage,
     uploadRequestsPerMinute,
     uploadBytesPerMinute,
+    allowUserSpaceCreation,
     fromServer,
   );
 
@@ -117,5 +146,6 @@ class AccordServerLimits {
       '$maxAttachmentBytes, maxAttachmentsPerMessage: '
       '$maxAttachmentsPerMessage, uploadRequestsPerMinute: '
       '$uploadRequestsPerMinute, uploadBytesPerMinute: '
-      '$uploadBytesPerMinute, fromServer: $fromServer)';
+      '$uploadBytesPerMinute, allowUserSpaceCreation: '
+      '$allowUserSpaceCreation, fromServer: $fromServer)';
 }

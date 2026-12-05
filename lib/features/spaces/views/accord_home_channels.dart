@@ -90,7 +90,12 @@ class _ChannelListState extends ConsumerState<_ChannelList> {
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 16),
-              if (canCreateSpaces(ref.watch(accordAuthProvider)))
+              if (canCreateSpaces(
+                ref.watch(accordAuthProvider),
+                allowUserSpaceCreation: ref
+                    .watch(serverLimitsControllerProvider)
+                    .allowUserSpaceCreation,
+              ))
                 FilledButton(
                   onPressed: () =>
                       showAddServerDialog(context, createSpace: true),

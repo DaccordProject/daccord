@@ -11,7 +11,9 @@ import 'package:bonfire/features/authentication/utils/terms_acceptance.dart';
 import 'package:bonfire/features/authentication/views/accord_login.dart';
 import 'package:bonfire/features/events/controllers/connection.dart';
 import 'package:bonfire/features/server/controllers/connections.dart';
+import 'package:bonfire/features/server/controllers/server_limits.dart';
 import 'package:bonfire/features/server/models/accord_server.dart';
+import 'package:bonfire/features/server/models/accord_server_limits.dart';
 import 'package:bonfire/features/server/services/deep_link_navigation.dart';
 import 'package:bonfire/features/server/utils/server_uri.dart';
 import 'package:bonfire/features/server/views/add_server_dialog.dart';
@@ -153,6 +155,9 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         accordAuthProvider.overrideWith(() => auth),
+        serverLimitsControllerProvider.overrideWithValue(
+          AccordServerLimits.fallback,
+        ),
         settingsControllerProvider.overrideWith(_Settings.new),
         accordDiscoveryBrowseProvider.overrideWithValue(
           ({
