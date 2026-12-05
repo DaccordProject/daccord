@@ -49,7 +49,7 @@ void main() {
       final src = File('windows/runner/main.cpp').readAsStringSync();
       expect(src, contains('app_links/app_links_plugin_c_api.h'));
       expect(src, contains('SendAppLink('));
-      expect(src, contains('SendAppLinkToInstance(L"Daccord")'));
+      expect(src, contains('DaccordSingleInstance'));
       expect(src, contains('DACCORD_MULTI_INSTANCE'));
     });
 
