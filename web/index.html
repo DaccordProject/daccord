@@ -172,6 +172,14 @@
   </div>
 
   <script>
+    // Embed detection: a page framed by another site runs in embed mode. Read
+    // by lib/features/embed/embed_platform_web.dart. A cross-origin parent can
+    // make the comparison throw in older engines; that still means framed.
+    window.daccordFramed = (function () {
+      try { return window.self !== window.top; } catch (e) { return true; }
+    })();
+  </script>
+  <script>
     // Service-worker update bridge (#91). Surfaces a newer deployed build to the
     // running tab so the app can offer a one-tap reload instead of relying on a
     // manual refresh. Read by lib/features/updates/services/web_update_web.dart.

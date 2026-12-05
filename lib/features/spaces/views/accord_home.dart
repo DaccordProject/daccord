@@ -8,6 +8,7 @@ import 'package:collection/collection.dart';
 import 'package:bonfire/features/authentication/models/accord_auth_state.dart';
 import 'package:bonfire/features/authentication/repositories/accord_auth.dart';
 import 'package:bonfire/features/authentication/utils/confirm_logout.dart';
+import 'package:bonfire/features/embed/embed_mode.dart';
 import 'package:bonfire/features/channels/views/channel_context_menu.dart';
 import 'package:bonfire/features/channels/views/channel_management.dart';
 import 'package:bonfire/features/channels/controllers/accord_channels.dart';
@@ -28,12 +29,14 @@ import 'package:bonfire/features/messaging/controllers/accord_messages.dart';
 import 'package:bonfire/features/messaging/views/message_pane/message_pane.dart';
 import 'package:bonfire/features/member/utils/permissions.dart';
 import 'package:bonfire/features/server/controllers/connections.dart';
+import 'package:bonfire/features/server/controllers/server_limits.dart';
 import 'package:bonfire/features/server/models/accord_server.dart';
 import 'package:bonfire/features/server/views/add_server_dialog.dart';
 import 'package:bonfire/features/spaces/controllers/spaces.dart';
 import 'package:bonfire/features/spaces/controllers/role_preview.dart';
 import 'package:bonfire/features/spaces/models/home_layout.dart';
 import 'package:bonfire/features/spaces/models/space_folder.dart';
+import 'package:bonfire/features/spaces/services/create_space.dart';
 import 'package:bonfire/features/spaces/utils/leave_space.dart';
 import 'package:bonfire/features/spaces/utils/space_display.dart';
 import 'package:bonfire/features/spaces/views/role_preview_banner.dart';
@@ -598,21 +601,31 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
     final shownSpaceId = effectiveSpaceId;
     final colors = BonfireThemeExtension.of(context);
 
-    final rail = OnboardingAnchor(
-      anchor: OnboardingAnchorId.spaceRail,
-      child: _SpaceRail(
-        selectedSpaceId: effectiveSpaceId,
-        onSelect: _selectSpace,
-        onAddServer: () => showAddServerDialog(context),
-        onSwitchAccount: () => context.push('/switcher'),
-        onOpenSettings: () => context.push('/settings'),
-        onLogout: () async {
-          if (!await confirmLogout(context)) return;
-          if (!context.mounted) return;
-          ref.read(accordAuthProvider.notifier).logout();
-        },
-      ),
-    );
+    Future<void> logout() async {
+      if (!await confirmLogout(context)) return;
+      if (!context.mounted) return;
+      ref.read(accordAuthProvider.notifier).logout();
+    }
+
+    // Embedded on another site (lib/features/embed/embed_mode.dart): one space,
+    // so the space list, DMs, discovery and account switching give way to a
+    // compact account column.
+    final rail = ref.watch(embedModeProvider)
+        ? _EmbedRail(
+            onOpenSettings: () => context.push('/settings'),
+            onLogout: logout,
+          )
+        : OnboardingAnchor(
+            anchor: OnboardingAnchorId.spaceRail,
+            child: _SpaceRail(
+              selectedSpaceId: effectiveSpaceId,
+              onSelect: _selectSpace,
+              onAddServer: () => showAddServerDialog(context),
+              onSwitchAccount: () => context.push('/switcher'),
+              onOpenSettings: () => context.push('/settings'),
+              onLogout: logout,
+            ),
+          );
 
     Widget channelList({required bool inDrawer}) => OnboardingAnchor(
       anchor: OnboardingAnchorId.channelList,

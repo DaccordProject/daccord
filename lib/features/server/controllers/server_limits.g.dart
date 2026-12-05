@@ -72,7 +72,7 @@ final class ServerLimitsControllerProvider
 }
 
 String _$serverLimitsControllerHash() =>
-    r'63cad80fa88b4af4d28e817fa7c2a3293ec69df2';
+    r'f336159a2c6659729b596494d0c8af3f702f911d';
 
 /// The connected server's upload limits, refreshed on connect.
 ///

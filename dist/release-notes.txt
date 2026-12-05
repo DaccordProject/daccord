@@ -4,7 +4,8 @@
 # To override one release, add `# Release version: x.y.z` and the user-facing
 # text below it. The script rejects missing or stale version markers before any
 # store upload.
-# Release version: 0.2.27
+# Release version: 0.2.29
 
-• Blocking someone now stops their direct messages, mentions, sounds and call rings, while their messages in shared channels stay visible.
-• Member lists now include every member, and online status recovers more reliably after reconnecting.
+• Create your own space from + → Create (or "Create a space" when you have none). You own it: set up channels, roles and emoji, then invite friends.
+• Being made a server administrator now takes effect after restarting Daccord, without signing out.
+• New guide: Becoming an Admin explains space ownership and how to set up your server's administrator account.

@@ -143,6 +143,63 @@ void main() {
     });
   });
 
+  group('ServerUri.webEntryLink', () {
+    Uri page(String query) => Uri.parse('https://daccord.gg/chat/?$query');
+
+    test('maps connect/channel/invite onto a parseable connect link', () {
+      final link = ServerUri.webEntryLink(
+        page(
+          'connect=chat.example.com:8443/my%20space'
+          '&channel=release%20notes&invite=abc123&embed=1',
+        ),
+      );
+      expect(link, isNotNull);
+      final parsed = ServerUri.parseDeepLink(link.toString());
+      expect(parsed, isNotNull);
+      expect(parsed!.route, 'connect');
+      expect(parsed.server?.baseUrl, 'https://chat.example.com:8443');
+      expect(parsed.spaceName, 'my space');
+      expect(parsed.channelName, 'release notes');
+      expect(parsed.invite, 'abc123');
+      expect(parsed.token, isNull);
+    });
+
+    test('a bare host connects without a space', () {
+      final parsed = ServerUri.parseDeepLink(
+        ServerUri.webEntryLink(page('connect=chat.example.com')).toString(),
+      );
+      expect(parsed?.server?.baseUrl, 'https://chat.example.com');
+      expect(parsed?.spaceName, isNull);
+      expect(parsed?.channelName, isNull);
+    });
+
+    test('never carries an auth token from the page URL', () {
+      final link = ServerUri.webEntryLink(
+        page('connect=chat.example.com/space&token=secret'),
+      );
+      expect(link.toString(), isNot(contains('secret')));
+      expect(ServerUri.parseDeepLink(link.toString())?.token, isNull);
+    });
+
+    test('ignores pages without a connect entry', () {
+      expect(
+        ServerUri.webEntryLink(Uri.parse('https://daccord.gg/chat/')),
+        isNull,
+      );
+      expect(ServerUri.webEntryLink(page('connect=')), isNull);
+      expect(ServerUri.webEntryLink(page('embed=1')), isNull);
+    });
+
+    test('rejects hosts that could smuggle another authority', () {
+      expect(ServerUri.webEntryLink(page('connect=user@evil.example')), isNull);
+      expect(ServerUri.webEntryLink(page('connect=evil.example%3Fx')), isNull);
+      expect(
+        ServerUri.webEntryLink(page('connect=chat.example.com/a/b')),
+        isNull,
+      );
+    });
+  });
+
   group('ServerUri.parseDeepLink — invite', () {
     test('invite/<code>@<host> preserves the code and sets route=invite', () {
       final parsed = ServerUri.parseDeepLink(

@@ -34,10 +34,12 @@ New to daccord? Start here.
 
 ## For Admins
 
+- [Becoming an Admin](administration/becoming-an-admin.md) -- Create a space you control, or administer your own server
 - [Managing Your Space](administration/managing-your-space.md) -- Channels, roles, and settings
 - [Moderation](administration/moderation.md) -- Keep your community safe
 - [Invites](administration/invites.md) -- Invite people to your server
 - [Managing Arcade](administration/managing-arcade.md) -- Add games, organize the channel, and manage idle lobbies
+- [Embedding a Space on Your Website](administration/embedding.md) -- Put a chat room for your space on any site
 
 ## Self-Hosting
 
