@@ -39,8 +39,15 @@ import 'package:video_player_media_kit/video_player_media_kit.dart';
 import 'package:bonfire/shared/utils/web_utils/web_utils.dart'
     if (dart.library.io) 'package:bonfire/shared/utils/web_utils/non_web_utils.dart';
 
-void main() async {
+/// Deep link passed on the process command line (e.g. Linux desktop launcher
+/// `Exec=daccord %u`). Consumed at most once by [MainWindow] if `app_links`
+/// missed the cold-start URI (on Linux, `GApplication::command-line` can fire
+/// before Dart registers the `gtk/application` MethodChannel).
+Uri? _pendingLaunchDeepLink;
+
+void main(List<String> args) async {
   debugPrint("Starting app...");
+  _pendingLaunchDeepLink = ServerUri.extractDeepLinkFromArgs(args);
 
   // #68: on Linux, make livekit_client *leak* native WebRTC resources instead of
   // freeing them on disconnect. Freeing the native MediaStreamTrack / audio
@@ -216,13 +223,27 @@ class _MainWindowState extends ConsumerState<MainWindow> {
   /// stay pending until their authenticated connection cache is ready.
   Future<void> _initDeepLinks() async {
     final links = AppLinks();
+    Uri? initial;
     try {
-      final initial = await links.getInitialLink();
-      if (initial != null) _handleUri(initial);
+      initial = await links.getInitialLink();
     } catch (_) {
       // No initial link / unsupported platform.
     }
+    if (!mounted) return;
+
+    // Consume any command-line deep link once so profile switches (AppRestart)
+    // never replay the launch URI.
+    final launchLink = _pendingLaunchDeepLink;
+    _pendingLaunchDeepLink = null;
+
+    // AppLinks.uriLinkStream replays the platform's initial link on subscribe
+    // across Android, iOS, macOS, Windows, Linux, and web. Subscribe once so
+    // cold-start links aren't dispatched twice, and fall back to launchLink
+    // when the plugin missed a cold-start CLI argument (Linux).
     _linkSub = links.uriLinkStream.listen(_handleUri, onError: (_) {});
+    if (initial == null && launchLink != null) {
+      _handleUri(launchLink);
+    }
   }
 
   void _handleUri(Uri uri) {
@@ -345,6 +366,7 @@ class _MainWindowState extends ConsumerState<MainWindow> {
           break;
       }
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   void _scheduleDeepLinkResolution() {
@@ -354,6 +376,7 @@ class _MainWindowState extends ConsumerState<MainWindow> {
       _deepLinkResolutionScheduled = false;
       if (mounted) _resolvePendingDeepLink();
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   void _resolvePendingDeepLink() {
