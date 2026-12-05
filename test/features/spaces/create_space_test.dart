@@ -38,19 +38,23 @@ class _SignedIn extends AccordAuth {
 
 final _server = AccordServer.fromBaseUrl('https://accord.example.test');
 
-AccordSession _session({bool isGuest = false}) => AccordSession(
-  server: _server,
-  token: 'test-token',
-  userId: 'u1',
-  username: 'me',
-  isGuest: isGuest,
-);
+AccordSession _session({bool isGuest = false, bool isAdmin = false}) =>
+    AccordSession(
+      server: _server,
+      token: 'test-token',
+      userId: 'u1',
+      username: 'me',
+      isGuest: isGuest,
+      isAdmin: isAdmin,
+    );
 
 void main() {
   late List<http.Request> requests;
 
   ({ProviderContainer container, GoRouter router}) setUpApp({
     bool isGuest = false,
+    bool isAdmin = false,
+    bool allowUserSpaceCreation = true,
     int status = 200,
   }) {
     requests = [];
@@ -60,6 +64,11 @@ void main() {
       gatewayUrl: _server.gatewayUrl,
       cdnUrl: _server.cdnUrl,
       httpClient: MockClient((request) async {
+        if (request.method == 'GET' && request.url.path.endsWith('/settings')) {
+          return _json({
+            'data': {'allow_user_space_creation': allowUserSpaceCreation},
+          });
+        }
         requests.add(request);
         if (status != 200) {
           return _json({
@@ -76,7 +85,7 @@ void main() {
         });
       }),
     );
-    final session = _session(isGuest: isGuest);
+    final session = _session(isGuest: isGuest, isAdmin: isAdmin);
     final container = ProviderContainer(
       overrides: [
         accordAuthProvider.overrideWith(
@@ -196,4 +205,43 @@ void main() {
     );
     expect(button.onPressed, isNull);
   });
+
+  testWidgets(
+    'hides the Create tab for regular users when server restricts space creation',
+    (tester) async {
+      final (:container, :router) = setUpApp(allowUserSpaceCreation: false);
+      await pumpDialog(tester, container, router);
+
+      expect(find.widgetWithText(Tab, 'Enter URL'), findsOneWidget);
+      expect(find.widgetWithText(Tab, 'Browse'), findsOneWidget);
+      expect(find.widgetWithText(Tab, 'Federated'), findsOneWidget);
+      expect(find.widgetWithText(Tab, 'Create'), findsNothing);
+      expect(find.text('Create your own space'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'keeps the Create tab for server admins when server restricts space creation',
+    (tester) async {
+      final (:container, :router) = setUpApp(
+        isAdmin: true,
+        allowUserSpaceCreation: false,
+      );
+      await pumpDialog(tester, container, router);
+
+      expect(find.widgetWithText(Tab, 'Create'), findsOneWidget);
+      expect(find.text('Create your own space'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Space name'),
+        'Admin space',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+      await tester.pumpAndSettle();
+
+      final create = requests.single;
+      expect(create.method, 'POST');
+      expect(create.url.path, endsWith('/spaces'));
+      expect(jsonDecode(create.body), {'name': 'Admin space'});
+    },
+  );
 }

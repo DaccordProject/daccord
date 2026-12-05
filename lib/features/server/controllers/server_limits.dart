@@ -28,6 +28,14 @@ class ServerLimitsController extends _$ServerLimitsController {
     return AccordServerLimits.fallback;
   }
 
+  /// Re-fetches `GET /settings` for the active client (for example after an
+  /// admin saves server settings).
+  Future<void> refresh() async {
+    final client = ref.accordClient;
+    if (client == null) return;
+    await _refresh(client);
+  }
+
   /// Fetches `GET /settings` and applies whatever limits it reports.
   ///
   /// `/settings` is the public, client-facing settings subset (upload limits,

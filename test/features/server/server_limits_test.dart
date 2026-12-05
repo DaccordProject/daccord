@@ -139,6 +139,7 @@ void main() {
       // No invented upload budget: an older server enforces none.
       expect(AccordServerLimits.fallback.uploadRequestsPerMinute, isNull);
       expect(AccordServerLimits.fallback.uploadBytesPerMinute, isNull);
+      expect(AccordServerLimits.fallback.allowUserSpaceCreation, isTrue);
     });
 
     test('reads the upload budgets a newer server publishes (#330)', () {
@@ -209,6 +210,40 @@ void main() {
       expect(a == b, isFalse);
       expect(a.hashCode == b.hashCode, isFalse);
       expect(a.toString(), contains('uploadRequestsPerMinute: 6'));
+    });
+
+    test('reads allow_user_space_creation and defaults to true', () {
+      final restricted = AccordServerLimits.fromSettings(const {
+        'allow_user_space_creation': false,
+      });
+      expect(restricted.fromServer, isTrue);
+      expect(restricted.allowUserSpaceCreation, isFalse);
+
+      final allowed = AccordServerLimits.fromSettings(const {
+        'max_attachment_size': 1024,
+      });
+      expect(allowed.allowUserSpaceCreation, isTrue);
+
+      final intFalse = AccordServerLimits.fromSettings(const {
+        'allow_user_space_creation': 0,
+      });
+      expect(intFalse.allowUserSpaceCreation, isFalse);
+
+      const a = AccordServerLimits(
+        maxAttachmentBytes: 1,
+        maxAttachmentsPerMessage: 1,
+        allowUserSpaceCreation: true,
+        fromServer: true,
+      );
+      const b = AccordServerLimits(
+        maxAttachmentBytes: 1,
+        maxAttachmentsPerMessage: 1,
+        allowUserSpaceCreation: false,
+        fromServer: true,
+      );
+      expect(a == b, isFalse);
+      expect(a.hashCode == b.hashCode, isFalse);
+      expect(b.toString(), contains('allowUserSpaceCreation: false'));
     });
   });
 

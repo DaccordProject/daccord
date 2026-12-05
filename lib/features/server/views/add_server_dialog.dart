@@ -5,7 +5,9 @@ import 'package:bonfire/features/authentication/utils/credential_validation.dart
 import 'package:bonfire/features/authentication/utils/tos_gate.dart';
 import 'package:bonfire/features/authentication/views/auth_form.dart';
 import 'package:bonfire/features/authentication/views/password_reset_form.dart';
+import 'package:bonfire/features/server/controllers/server_limits.dart';
 import 'package:bonfire/features/server/models/accord_server.dart';
+import 'package:bonfire/features/server/models/accord_server_limits.dart';
 import 'package:bonfire/features/server/services/deep_link_navigation.dart';
 import 'package:bonfire/features/server/utils/server_uri.dart';
 import 'package:bonfire/features/server/services/federation_join.dart';
@@ -68,14 +70,43 @@ class _AddServerDialog extends ConsumerStatefulWidget {
 }
 
 class _AddServerDialogState extends ConsumerState<_AddServerDialog>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   static const _createTabIndex = 3;
 
-  late final TabController _tabs = TabController(
-    length: 4,
-    initialIndex: widget.createSpace ? _createTabIndex : 0,
-    vsync: this,
-  );
+  TabController? _tabs;
+  final List<TabController> _retiredTabs = [];
+
+  TabController _ensureTabController(bool showCreateTab) {
+    final length = showCreateTab ? 4 : 3;
+    final existing = _tabs;
+    if (existing != null && existing.length == length) return existing;
+    final initialIndex = existing == null
+        ? (widget.createSpace && showCreateTab ? _createTabIndex : 0)
+        : existing.index.clamp(0, length - 1);
+    if (existing != null) {
+      _retiredTabs.add(existing);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_retiredTabs.remove(existing)) existing.dispose();
+      });
+    }
+    final controller = TabController(
+      length: length,
+      initialIndex: initialIndex,
+      vsync: this,
+    );
+    _tabs = controller;
+    return controller;
+  }
+
+  /// Hides the Create tab when the active server restricts space creation to
+  /// administrators and the signed-in account is not one.
+  static bool _shouldShowCreateTab(
+    AccordAuthState auth,
+    AccordServerLimits limits,
+  ) {
+    if (limits.allowUserSpaceCreation) return true;
+    return auth is AccordAuthLoggedIn && auth.session.isAdmin;
+  }
 
   final _urlCtrl = TextEditingController();
   final _userCtrl = TextEditingController();
@@ -136,7 +167,11 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
 
   @override
   void dispose() {
-    _tabs.dispose();
+    _tabs?.dispose();
+    for (final old in _retiredTabs) {
+      old.dispose();
+    }
+    _retiredTabs.clear();
     _urlCtrl.dispose();
     _userCtrl.dispose();
     _passCtrl.dispose();
@@ -403,6 +438,10 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = BonfireThemeExtension.of(context);
+    final auth = ref.watch(accordAuthProvider);
+    final limits = ref.watch(serverLimitsControllerProvider);
+    final showCreateTab = _shouldShowCreateTab(auth, limits);
+    final tabs = _ensureTabController(showCreateTab);
     return Dialog(
       backgroundColor: colors.foreground,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -417,22 +456,22 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
               child: DialogTitleBar('Add a Server', icon: Icons.dns_outlined),
             ),
             TabBar(
-              controller: _tabs,
-              tabs: const [
-                Tab(text: 'Enter URL'),
-                Tab(text: 'Browse'),
-                Tab(text: 'Federated'),
-                Tab(text: 'Create'),
+              controller: tabs,
+              tabs: [
+                const Tab(text: 'Enter URL'),
+                const Tab(text: 'Browse'),
+                const Tab(text: 'Federated'),
+                if (showCreateTab) const Tab(text: 'Create'),
               ],
             ),
             Flexible(
               child: TabBarView(
-                controller: _tabs,
+                controller: tabs,
                 children: [
                   _urlTab(theme, colors),
                   AccordDiscoveryBody(
                     // Connect-by-URL is the tab next door, not another dialog.
-                    onManualConnect: () => _tabs.animateTo(0),
+                    onManualConnect: () => tabs.animateTo(0),
                     onJoinRequiresAuth: (serverUrl, spaceId) {
                       // Stay in this dialog: pre-fill the URL tab for the
                       // listing's instance and join that space once signed in.
@@ -446,11 +485,11 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
                         _error = null;
                         _busy = false;
                       });
-                      _tabs.animateTo(0);
+                      tabs.animateTo(0);
                     },
                   ),
                   _federatedTab(theme, colors),
-                  _createTab(theme, colors),
+                  if (showCreateTab) _createTab(theme, colors, auth, limits),
                 ],
               ),
             ),
@@ -695,11 +734,19 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
     }
   }
 
-  /// The "Create a space" tab: any signed-in account can create a space on
-  /// its current server and becomes its owner — no instance admin needed.
-  Widget _createTab(ThemeData theme, BonfireThemeExtension colors) {
-    final auth = ref.watch(accordAuthProvider);
-    final allowed = canCreateSpaces(auth);
+  /// The "Create a space" tab: signed-in accounts can create a space on the
+  /// active server when allowed (or always when an instance admin) and become
+  /// its owner.
+  Widget _createTab(
+    ThemeData theme,
+    BonfireThemeExtension colors,
+    AccordAuthState auth,
+    AccordServerLimits limits,
+  ) {
+    final allowed = canCreateSpaces(
+      auth,
+      allowUserSpaceCreation: limits.allowUserSpaceCreation,
+    );
     final enabled = allowed && !_createBusy;
     final server = auth is AccordAuthLoggedIn ? auth.session.server : null;
     final serverName = server?.name ?? server?.baseUrl ?? 'this server';
