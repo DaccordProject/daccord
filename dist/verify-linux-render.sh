@@ -83,7 +83,7 @@ quadrant_painted() { # <png> <x> <y> <w> <h> → fraction of non-black pixels
 render_pass() {
   local label=$1 shot="$shots/daccord-render-$1.png" verdict= win w h hw hh
   shift
-  env "$@" "$exe" >"$work/app-$label.log" 2>&1 &
+  env DACCORD_MULTI_INSTANCE=1 "$@" "$exe" >"$work/app-$label.log" 2>&1 &
   app_pid=$!
 
   local deadline=$((SECONDS + timeout_s)) status=1
