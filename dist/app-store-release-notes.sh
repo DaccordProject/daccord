@@ -100,8 +100,9 @@ previous_tag() {
   # HEAD's parent so the tag currently being released is never its own
   # predecessor. Release candidates are skipped — a stable release's notes
   # should span everything since the last *stable* release, not since its last
-  # rc.
-  git describe --tags --abbrev=0 --exclude='*-rc*' HEAD^ 2>/dev/null || true
+  # rc, and only version tags count: the rolling `web-latest` tag
+  # (dist/publish-web-channel.sh) can sit on any commit.
+  git describe --tags --abbrev=0 --match 'v*' --exclude='*-rc*' HEAD^ 2>/dev/null || true
 }
 
 # Subjects of the user-facing commits in the range, newest first, as a bullet

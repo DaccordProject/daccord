@@ -1,18 +1,23 @@
+import 'package:bonfire/features/authentication/models/accord_auth_state.dart';
 import 'package:bonfire/features/authentication/models/accord_session.dart';
 import 'package:bonfire/features/authentication/repositories/accord_auth.dart';
 import 'package:bonfire/features/authentication/utils/credential_validation.dart';
 import 'package:bonfire/features/authentication/utils/tos_gate.dart';
 import 'package:bonfire/features/authentication/views/auth_form.dart';
 import 'package:bonfire/features/authentication/views/password_reset_form.dart';
+import 'package:bonfire/features/server/controllers/server_limits.dart';
 import 'package:bonfire/features/server/models/accord_server.dart';
+import 'package:bonfire/features/server/models/accord_server_limits.dart';
 import 'package:bonfire/features/server/services/deep_link_navigation.dart';
 import 'package:bonfire/features/server/utils/server_uri.dart';
 import 'package:bonfire/features/server/services/federation_join.dart';
+import 'package:bonfire/features/spaces/services/create_space.dart';
 import 'package:bonfire/features/spaces/views/accord_discovery.dart';
 import 'package:bonfire/shared/components/dialog_title_bar.dart';
 import 'package:bonfire/theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 /// Opens the in-app "Add a Server" dialog. Mirrors the reference client's
 /// add-server flow: an **Enter URL** tab (paste a server URL or `daccord://`
@@ -21,7 +26,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// `daccord://` deep link is opened while already signed in. [joinSpaceId], when
 /// set, is joined on the new connection once authentication succeeds — used when
 /// the discovery browser sends the user here to sign in before joining a public
-/// space.
+/// space. [createSpace] opens the **Create** tab, which makes a space owned by
+/// the active account on its current server.
 ///
 /// Authentication here goes through the multi-connection add-server methods on
 /// [AccordAuth], which keep the current connection active until the new one
@@ -31,6 +37,7 @@ Future<void> showAddServerDialog(
   String? initialUrl,
   String? joinSpaceId,
   bool autoConnect = false,
+  bool createSpace = false,
 }) {
   return showDialog<void>(
     context: context,
@@ -38,6 +45,7 @@ Future<void> showAddServerDialog(
       initialUrl: initialUrl,
       joinSpaceId: joinSpaceId,
       autoConnect: autoConnect,
+      createSpace: createSpace,
     ),
   );
 }
@@ -49,19 +57,56 @@ class _AddServerDialog extends ConsumerStatefulWidget {
     this.initialUrl,
     this.joinSpaceId,
     this.autoConnect = false,
+    this.createSpace = false,
   });
 
   final String? initialUrl;
   final String? joinSpaceId;
   final bool autoConnect;
+  final bool createSpace;
 
   @override
   ConsumerState<_AddServerDialog> createState() => _AddServerDialogState();
 }
 
 class _AddServerDialogState extends ConsumerState<_AddServerDialog>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabs = TabController(length: 3, vsync: this);
+    with TickerProviderStateMixin {
+  static const _createTabIndex = 3;
+
+  TabController? _tabs;
+  final List<TabController> _retiredTabs = [];
+
+  TabController _ensureTabController(bool showCreateTab) {
+    final length = showCreateTab ? 4 : 3;
+    final existing = _tabs;
+    if (existing != null && existing.length == length) return existing;
+    final initialIndex = existing == null
+        ? (widget.createSpace && showCreateTab ? _createTabIndex : 0)
+        : existing.index.clamp(0, length - 1);
+    if (existing != null) {
+      _retiredTabs.add(existing);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_retiredTabs.remove(existing)) existing.dispose();
+      });
+    }
+    final controller = TabController(
+      length: length,
+      initialIndex: initialIndex,
+      vsync: this,
+    );
+    _tabs = controller;
+    return controller;
+  }
+
+  /// Hides the Create tab when the active server restricts space creation to
+  /// administrators and the signed-in account is not one.
+  static bool _shouldShowCreateTab(
+    AccordAuthState auth,
+    AccordServerLimits limits,
+  ) {
+    if (limits.allowUserSpaceCreation) return true;
+    return auth is AccordAuthLoggedIn && auth.session.isAdmin;
+  }
 
   final _urlCtrl = TextEditingController();
   final _userCtrl = TextEditingController();
@@ -72,6 +117,11 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
   final _newPasswordCtrl = TextEditingController();
   final _confirmPasswordCtrl = TextEditingController();
   final _fedCtrl = TextEditingController();
+  final _createCtrl = TextEditingController();
+
+  // "Create a space" tab state.
+  bool _createBusy = false;
+  String? _createError;
 
   // "Join federated space" tab state (independent of the URL flow above).
   bool _fedBusy = false;
@@ -117,7 +167,11 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
 
   @override
   void dispose() {
-    _tabs.dispose();
+    _tabs?.dispose();
+    for (final old in _retiredTabs) {
+      old.dispose();
+    }
+    _retiredTabs.clear();
     _urlCtrl.dispose();
     _userCtrl.dispose();
     _passCtrl.dispose();
@@ -127,6 +181,7 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
     _newPasswordCtrl.dispose();
     _confirmPasswordCtrl.dispose();
     _fedCtrl.dispose();
+    _createCtrl.dispose();
     super.dispose();
   }
 
@@ -383,6 +438,10 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = BonfireThemeExtension.of(context);
+    final auth = ref.watch(accordAuthProvider);
+    final limits = ref.watch(serverLimitsControllerProvider);
+    final showCreateTab = _shouldShowCreateTab(auth, limits);
+    final tabs = _ensureTabController(showCreateTab);
     return Dialog(
       backgroundColor: colors.foreground,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -397,21 +456,22 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
               child: DialogTitleBar('Add a Server', icon: Icons.dns_outlined),
             ),
             TabBar(
-              controller: _tabs,
-              tabs: const [
-                Tab(text: 'Enter URL'),
-                Tab(text: 'Browse'),
-                Tab(text: 'Federated'),
+              controller: tabs,
+              tabs: [
+                const Tab(text: 'Enter URL'),
+                const Tab(text: 'Browse'),
+                const Tab(text: 'Federated'),
+                if (showCreateTab) const Tab(text: 'Create'),
               ],
             ),
             Flexible(
               child: TabBarView(
-                controller: _tabs,
+                controller: tabs,
                 children: [
                   _urlTab(theme, colors),
                   AccordDiscoveryBody(
                     // Connect-by-URL is the tab next door, not another dialog.
-                    onManualConnect: () => _tabs.animateTo(0),
+                    onManualConnect: () => tabs.animateTo(0),
                     onJoinRequiresAuth: (serverUrl, spaceId) {
                       // Stay in this dialog: pre-fill the URL tab for the
                       // listing's instance and join that space once signed in.
@@ -425,10 +485,11 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
                         _error = null;
                         _busy = false;
                       });
-                      _tabs.animateTo(0);
+                      tabs.animateTo(0);
                     },
                   ),
                   _federatedTab(theme, colors),
+                  if (showCreateTab) _createTab(theme, colors, auth, limits),
                 ],
               ),
             ),
@@ -671,5 +732,103 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
         _fedError = outcome.error;
       });
     }
+  }
+
+  /// The "Create a space" tab: signed-in accounts can create a space on the
+  /// active server when allowed (or always when an instance admin) and become
+  /// its owner.
+  Widget _createTab(
+    ThemeData theme,
+    BonfireThemeExtension colors,
+    AccordAuthState auth,
+    AccordServerLimits limits,
+  ) {
+    final allowed = canCreateSpaces(
+      auth,
+      allowUserSpaceCreation: limits.allowUserSpaceCreation,
+    );
+    final enabled = allowed && !_createBusy;
+    final server = auth is AccordAuthLoggedIn ? auth.session.server : null;
+    final serverName = server?.name ?? server?.baseUrl ?? 'this server';
+    final unavailable = auth is AccordAuthLoggedIn && auth.session.isGuest
+        ? 'Guests can’t create spaces. Sign in with an account first.'
+        : 'Connect to a server first, then create a space on it.';
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Create your own space', style: theme.textTheme.labelLarge),
+          const SizedBox(height: 6),
+          Text(
+            allowed
+                ? 'Make a space on $serverName. You’ll own it: set up its '
+                      'channels, roles and emoji, then invite people with a link.'
+                : unavailable,
+            style: theme.textTheme.bodySmall?.copyWith(color: colors.gray),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _createCtrl,
+            enabled: enabled,
+            autofocus: allowed,
+            maxLength: maxSpaceNameLength,
+            textInputAction: TextInputAction.done,
+            decoration: const InputDecoration(
+              isDense: true,
+              labelText: 'Space name',
+              hintText: 'My space',
+              border: OutlineInputBorder(),
+            ),
+            onSubmitted: (_) => enabled ? _submitCreateSpace() : null,
+          ),
+          if (_createError != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              _createError!,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              FilledButton(
+                onPressed: enabled ? _submitCreateSpace : null,
+                child: _createBusy
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Create'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _submitCreateSpace() async {
+    setState(() {
+      _createBusy = true;
+      _createError = null;
+    });
+    final outcome = await createOwnedSpace(ref, _createCtrl.text);
+    if (!mounted) return;
+    final space = outcome.space;
+    if (space == null) {
+      setState(() {
+        _createBusy = false;
+        _createError = outcome.error;
+      });
+      return;
+    }
+    final router = GoRouter.of(context);
+    Navigator.of(context).pop();
+    router.go('/spaces?space=${Uri.encodeComponent(space.id)}');
   }
 }

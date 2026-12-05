@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:accordkit/accordkit.dart';
 import 'package:bonfire/features/admin/utils/upload_budgets.dart';
+import 'package:bonfire/features/server/controllers/server_limits.dart';
 import 'package:bonfire/shared/components/async_state_views.dart';
 import 'package:bonfire/shared/utils/rest_result_ext.dart';
 import 'package:bonfire/shared/utils/client_access.dart';
@@ -38,6 +41,8 @@ class _AdminSettingsTabState extends ConsumerState<AdminSettingsTab> {
   bool _hasUploadBudgets = false;
 
   String _policy = 'open';
+  bool _allowUserSpaceCreation = true;
+  bool _hasAllowUserSpaceCreation = false;
   bool _publicListing = false;
   bool _tosEnabled = false;
   int _tosVersion = 1;
@@ -90,6 +95,8 @@ class _AdminSettingsTabState extends ConsumerState<AdminSettingsTab> {
       _serverName.text = d['server_name']?.toString() ?? '';
       final policy = d['registration_policy']?.toString() ?? 'open';
       _policy = _policies.contains(policy) ? policy : 'open';
+      _hasAllowUserSpaceCreation = d.containsKey('allow_user_space_creation');
+      _allowUserSpaceCreation = d['allow_user_space_creation'] != false;
       _maxSpaces.text = (d['max_spaces'] ?? 0).toString();
       _maxMembers.text = (d['max_members_per_space'] ?? 0).toString();
       _motd.text = d['motd']?.toString() ?? '';
@@ -145,6 +152,8 @@ class _AdminSettingsTabState extends ConsumerState<AdminSettingsTab> {
     final result = await client.adminApi.updateSettings({
       'server_name': _serverName.text.trim(),
       'registration_policy': _policy,
+      if (_hasAllowUserSpaceCreation)
+        'allow_user_space_creation': _allowUserSpaceCreation,
       'max_spaces': int.tryParse(_maxSpaces.text.trim()) ?? 0,
       'max_members_per_space': int.tryParse(_maxMembers.text.trim()) ?? 0,
       'motd': _motd.text.trim(),
@@ -164,6 +173,7 @@ class _AdminSettingsTabState extends ConsumerState<AdminSettingsTab> {
           _error = result.errorOr('Failed to save settings'));
       return;
     }
+    unawaited(ref.read(serverLimitsControllerProvider.notifier).refresh());
     showInfoSnack(context, 'Server settings saved');
   }
 
@@ -210,6 +220,19 @@ class _AdminSettingsTabState extends ConsumerState<AdminSettingsTab> {
                 ],
                 onChanged: (v) => setState(() => _policy = v ?? _policy),
               ),
+              if (_hasAllowUserSpaceCreation) ...[
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Allow users to create spaces'),
+                  subtitle: const Text(
+                    'When off, only server administrators can create new spaces.',
+                  ),
+                  value: _allowUserSpaceCreation,
+                  onChanged: (v) =>
+                      setState(() => _allowUserSpaceCreation = v),
+                ),
+              ],
               const SizedBox(height: 16),
               Row(
                 children: [
