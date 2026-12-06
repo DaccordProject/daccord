@@ -30,9 +30,10 @@ class VoiceParticipantList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final serverKey = ref.watchActiveServerKey() ?? '';
     final bucket = ref.watch(
       voiceStatesControllerProvider(
-        ref.readActiveServerKey() ?? '',
+        serverKey,
       ).select((cache) => cache[channelId]),
     );
     if (bucket == null || bucket.isEmpty) return const SizedBox.shrink();
@@ -58,15 +59,8 @@ class VoiceParticipantList extends ConsumerWidget {
 
     final members = spaceId == null
         ? null
-        : ref.watch(
-            accordMembersControllerProvider(
-              ref.readActiveServerKey() ?? '',
-              spaceId!,
-            ),
-          );
-    final users = ref.watch(
-      accordUsersControllerProvider(ref.readActiveServerKey() ?? ''),
-    );
+        : ref.watch(accordMembersControllerProvider(serverKey, spaceId!));
+    final users = ref.watch(accordUsersControllerProvider(serverKey));
     final roles = spaceId == null
         ? const <AccordRole>[]
         : ref.watch(
@@ -78,11 +72,7 @@ class VoiceParticipantList extends ConsumerWidget {
     final cdnUrl = ref.watchCdnUrl();
 
     final ensure = ref
-        .read(
-          accordUsersControllerProvider(
-            ref.readActiveServerKey() ?? '',
-          ).notifier,
-        )
+        .read(accordUsersControllerProvider(serverKey).notifier)
         .ensure;
     final rows =
         [

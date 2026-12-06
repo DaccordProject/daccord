@@ -88,7 +88,7 @@ final class VoiceStatesControllerProvider
 }
 
 String _$voiceStatesControllerHash() =>
-    r'7daa1df2647e83c15e12a87430dd15c48392b3b6';
+    r'5d10ec3a56c661e09641dcb18b89e5b85139cd0a';
 
 /// Per-server cache of who is in which voice channel, keyed `channel_id →
 /// {user_id → state}`. Updates copy only the affected buckets, so widgets

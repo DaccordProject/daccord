@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:accordkit/accordkit.dart';
 import 'package:bonfire/features/authentication/models/accord_auth_state.dart';
+import 'package:bonfire/features/authentication/models/accord_session.dart';
 import 'package:bonfire/features/authentication/repositories/accord_auth.dart';
 import 'package:bonfire/features/server/models/accord_server.dart';
 import 'package:bonfire/features/user/controllers/accord_users.dart';
@@ -187,5 +188,78 @@ void main() {
     );
     expect(firstCalls, 1);
     expect(secondCalls, 1);
+  });
+
+  test(
+    'does not query another active server or poison failed misses across servers',
+    () async {
+      var activeServerCalls = 0;
+      var targetServerCalls = 0;
+      final activeServer = AccordServer.fromBaseUrl('https://active.example');
+      final activeClient = _client((request) async {
+        activeServerCalls++;
+        return http.Response(jsonEncode({'code': 'not_found'}), 404);
+      }, baseUrl: activeServer.baseUrl);
+      final targetClient = _client((request) async {
+        targetServerCalls++;
+        return http.Response(
+          jsonEncode({'id': 'u-bg', 'username': 'bg_user'}),
+          200,
+        );
+      }, baseUrl: 'https://background.example');
+      addTearDown(activeClient.dispose);
+      addTearDown(targetClient.dispose);
+
+      final activeSession = AccordSession(
+        server: activeServer,
+        token: 'tok',
+        userId: 'u-self',
+        username: 'self',
+      );
+      final container = ProviderContainer(
+        overrides: [
+          accordAuthProvider.overrideWithValue(
+            AccordAuthLoggedIn(client: activeClient, session: activeSession),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final bgUsers = container.read(
+        accordUsersControllerProvider(
+          'u-self@https://background.example',
+        ).notifier,
+      );
+      // Without an explicit client, background server must NOT hit activeClient.
+      expect(await bgUsers.resolve('u-bg'), isNull);
+      expect(activeServerCalls, 0);
+
+      // Resolving with the server's own client still works immediately (not poisoned).
+      final resolved = await bgUsers.resolve('u-bg', client: targetClient);
+      expect(resolved?.username, 'bg_user');
+      expect(targetServerCalls, 1);
+    },
+  );
+
+  test('clearFailed allows retrying a previously missing user', () async {
+    var calls = 0;
+    final client = _client((request) async {
+      calls++;
+      if (calls == 1) {
+        return http.Response(jsonEncode({'code': 'not_found'}), 404);
+      }
+      return _userResponse('recovered');
+    });
+    addTearDown(client.dispose);
+    final container = _container();
+    final users = container.read(accordUsersControllerProvider('').notifier);
+
+    expect(await users.resolve('recovered', client: client), isNull);
+    expect(await users.resolve('recovered', client: client), isNull);
+    expect(calls, 1);
+
+    users.clearFailed();
+    expect((await users.resolve('recovered', client: client))?.id, 'recovered');
+    expect(calls, 2);
   });
 }

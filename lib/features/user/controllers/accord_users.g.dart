@@ -80,7 +80,7 @@ final class AccordUsersControllerProvider
 }
 
 String _$accordUsersControllerHash() =>
-    r'5514d3b5a818119e6f9d95e6cc6633aa05148518';
+    r'543ec0bf33732077056e1b0e2a7644a99d3bd50e';
 
 /// Per-server user cache for users not covered by a space's loaded member page.
 ///

@@ -6,7 +6,9 @@ import 'package:bonfire/features/authentication/models/accord_auth_state.dart';
 import 'package:bonfire/features/authentication/models/accord_session.dart';
 import 'package:bonfire/features/authentication/repositories/accord_auth.dart';
 import 'package:bonfire/features/member/controllers/accord_members.dart';
+import 'package:bonfire/features/server/controllers/connections.dart';
 import 'package:bonfire/features/server/models/accord_server.dart';
+import 'package:bonfire/features/user/controllers/accord_users.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/features/voice/views/voice_participants.dart';
@@ -120,4 +122,87 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'switches voice states and user caches when active server changes',
+    (tester) async {
+      final serverA = AccordServer.fromBaseUrl('https://a.example.test');
+      final serverB = AccordServer.fromBaseUrl('https://b.example.test');
+      final sessionA = AccordSession(
+        server: serverA,
+        token: 'a',
+        userId: 'self-a',
+        username: 'self-a',
+      );
+      final sessionB = AccordSession(
+        server: serverB,
+        token: 'b',
+        userId: 'self-b',
+        username: 'self-b',
+      );
+      final client = AccordClient(
+        token: 'a',
+        baseUrl: serverA.baseUrl,
+        gatewayUrl: serverA.gatewayUrl,
+        httpClient: MockClient((_) async => http.Response('{}', 404)),
+      );
+      addTearDown(client.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            accordAuthProvider.overrideWithValue(
+              AccordAuthLoggedIn(client: client, session: sessionA),
+            ),
+            voiceControllerProvider.overrideWith(_Voice.new),
+            accordMembersControllerProvider(
+              sessionA.key,
+              's1',
+            ).overrideWith(() => _Members(const {})),
+            accordMembersControllerProvider(
+              sessionB.key,
+              's1',
+            ).overrideWith(() => _Members(const {})),
+          ],
+          child: MaterialApp(
+            theme: buildAppTheme(AppThemePreset.dark),
+            home: const Scaffold(
+              body: VoiceParticipantList(channelId: 'c1', spaceId: 's1'),
+            ),
+          ),
+        ),
+      );
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(VoiceParticipantList)),
+      );
+      container.read(connectionsControllerProvider.notifier)
+        ..register(sessionA)
+        ..register(sessionB)
+        ..setActive(sessionA.key);
+      container.read(accordUsersControllerProvider(sessionA.key).notifier).seed(
+        [AccordUser(id: 'u1', username: 'alice', displayName: 'Alice A')],
+      );
+      container
+          .read(voiceStatesControllerProvider(sessionA.key).notifier)
+          .upsert(AccordVoiceState(userId: 'u1', channelId: 'c1'));
+      container.read(accordUsersControllerProvider(sessionB.key).notifier).seed(
+        [AccordUser(id: 'u2', username: 'bob', displayName: 'Bob B')],
+      );
+      container
+          .read(voiceStatesControllerProvider(sessionB.key).notifier)
+          .upsert(AccordVoiceState(userId: 'u2', channelId: 'c1'));
+      await tester.pump();
+
+      expect(find.text('Alice A'), findsOneWidget);
+      expect(find.text('Bob B'), findsNothing);
+
+      container
+          .read(connectionsControllerProvider.notifier)
+          .setActive(sessionB.key);
+      await tester.pump();
+
+      expect(find.text('Alice A'), findsNothing);
+      expect(find.text('Bob B'), findsOneWidget);
+    },
+  );
 }

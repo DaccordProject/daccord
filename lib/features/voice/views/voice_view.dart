@@ -348,11 +348,12 @@ class _ConnectedBody extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // Rebuild on any room change (track added/removed, speaker changes).
     ref.watch(voiceControllerProvider.select((v) => v.tick));
+    final serverKey = ref.watchActiveServerKey() ?? '';
     final states =
         ref
             .watch(
               voiceStatesControllerProvider(
-                ref.readActiveServerKey() ?? '',
+                serverKey,
               ).select((cache) => cache[channelId]),
             )
             ?.values ??
@@ -362,15 +363,8 @@ class _ConnectedBody extends ConsumerWidget {
     );
     final members = spaceId == null
         ? null
-        : ref.watch(
-            accordMembersControllerProvider(
-              ref.readActiveServerKey() ?? '',
-              spaceId!,
-            ),
-          );
-    final users = ref.watch(
-      accordUsersControllerProvider(ref.readActiveServerKey() ?? ''),
-    );
+        : ref.watch(accordMembersControllerProvider(serverKey, spaceId!));
+    final users = ref.watch(accordUsersControllerProvider(serverKey));
     final cdnUrl = ref.watchCdnUrl();
     final myId = ref.watchUserId();
     final session = ref.read(voiceControllerProvider.notifier).session;
@@ -381,11 +375,7 @@ class _ConnectedBody extends ConsumerWidget {
       users: users,
       cdnUrl: cdnUrl,
       ensure: ref
-          .read(
-            accordUsersControllerProvider(
-              ref.readActiveServerKey() ?? '',
-            ).notifier,
-          )
+          .read(accordUsersControllerProvider(serverKey).notifier)
           .ensure,
       myId: myId,
       session: session,
