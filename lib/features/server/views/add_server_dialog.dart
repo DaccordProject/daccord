@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bonfire/features/authentication/models/accord_auth_state.dart';
 import 'package:bonfire/features/authentication/models/accord_session.dart';
 import 'package:bonfire/features/authentication/repositories/accord_auth.dart';
@@ -112,6 +114,8 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
   final _userCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   final _displayCtrl = TextEditingController();
+  final _inviteCtrl = TextEditingController();
+  final _inviteFocusNode = FocusNode();
   final _mfaCtrl = TextEditingController();
   final _oldPasswordCtrl = TextEditingController();
   final _newPasswordCtrl = TextEditingController();
@@ -135,10 +139,13 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
   String? _error;
   bool _busy = false;
 
-  // Terms-of-Service config, fetched per server when the Register mode is shown.
+  // Terms-of-Service & registration policy, fetched per server for Register.
   TosConfig _tos = tosNotFetched;
   bool _tosAccepted = false;
   String? _tosFetchedServer;
+  String? _registrationPolicy;
+  String? _policyFetchedServer;
+  bool _inviteFieldRevealed = false;
 
   /// Space to join on the new connection once auth succeeds (from a discovery
   /// listing). Set at construction or by the embedded Browse tab.
@@ -156,6 +163,9 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
     if (initial != null && initial.isNotEmpty) {
       _urlCtrl.text = initial;
       _pendingInviteCode = ServerUri.parseServerUrl(initial)?.invite;
+      if (_pendingInviteCode != null) {
+        _inviteCtrl.text = _pendingInviteCode!;
+      }
     }
     _pendingJoinSpaceId = widget.joinSpaceId;
     if (widget.autoConnect) {
@@ -176,6 +186,8 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
     _userCtrl.dispose();
     _passCtrl.dispose();
     _displayCtrl.dispose();
+    _inviteCtrl.dispose();
+    _inviteFocusNode.dispose();
     _mfaCtrl.dispose();
     _oldPasswordCtrl.dispose();
     _newPasswordCtrl.dispose();
@@ -221,6 +233,8 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
             serverBaseUrl: server!.baseUrl,
             spaceId: outcome.spaceId,
             spaceName: _pendingDeepLinkDestination?.spaceName,
+            channelId:
+                outcome.channelId ?? _pendingDeepLinkDestination?.channelId,
             channelName: _pendingDeepLinkDestination?.channelName,
           );
     if (destination != null) {
@@ -239,6 +253,12 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
     }
     // A pasted invite URL carries its code here too.
     _pendingInviteCode = parsed.invite;
+    _inviteCtrl.text = parsed.invite ?? '';
+    _inviteFieldRevealed = false;
+    if (_policyFetchedServer != server.baseUrl) {
+      _policyFetchedServer = null;
+      _registrationPolicy = null;
+    }
     final destination = PendingDeepLinkDestination.fromParsed(parsed);
     _pendingDeepLinkDestination =
         parsed.spaceName != null || parsed.channelName != null
@@ -285,6 +305,7 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
       _busy = false;
       _step = _UrlStep.credentials;
     });
+    unawaited(_fetchRegistrationPolicy());
   }
 
   void _setCredMode(AuthMode mode) {
@@ -292,11 +313,40 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
       _credMode = mode;
       _error = null;
     });
-    if (mode == AuthMode.register) _fetchTos();
+    if (mode == AuthMode.register) {
+      _fetchTos();
+      unawaited(_fetchRegistrationPolicy());
+    }
   }
 
   void _generatePassword() {
     _passCtrl.text = generateAuthPassword();
+  }
+
+  bool get _showInviteCodeField =>
+      _inviteFieldRevealed ||
+      _registrationPolicy == 'invite_only' ||
+      _inviteCtrl.text.trim().isNotEmpty;
+
+  void _revealInviteCodeField() {
+    setState(() => _inviteFieldRevealed = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _inviteFocusNode.requestFocus();
+    });
+  }
+
+  Future<void> _fetchRegistrationPolicy() async {
+    final server = _server;
+    if (server == null || _policyFetchedServer == server.baseUrl) return;
+    final policy = await _auth.fetchRegistrationPolicy(server);
+    if (!mounted) return;
+    setState(() {
+      _policyFetchedServer = server.baseUrl;
+      _registrationPolicy = policy;
+      if (policy == 'closed' && _credMode == AuthMode.register) {
+        _credMode = AuthMode.signIn;
+      }
+    });
   }
 
   /// Fetches the target server's ToS config the first time Register is shown,
@@ -321,6 +371,7 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
     if (username.isEmpty || password.isEmpty) return;
 
     final isRegister = _credMode == AuthMode.register;
+    String? resolvedInvite;
     if (isRegister) {
       final validationError = validateRegistrationCredentials(
         username: username,
@@ -331,6 +382,11 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
       if (validationError != null) {
         _fail(validationError);
         return;
+      }
+      resolvedInvite = ServerUri.extractInviteCode(_inviteCtrl.text);
+      _pendingInviteCode = resolvedInvite;
+      if (resolvedInvite != null && _inviteCtrl.text.trim() != resolvedInvite) {
+        _inviteCtrl.text = resolvedInvite;
       }
     }
 
@@ -344,6 +400,7 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
             username: username,
             password: password,
             displayName: _displayCtrl.text.trim(),
+            inviteCode: resolvedInvite,
           )
         : await _auth.addServerWithCredentials(
             server: server,
@@ -377,7 +434,20 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
         _step = _UrlStep.passwordReset;
       });
     } else {
-      _fail(outcome.error ?? fallbackError);
+      final message = outcome.error ?? fallbackError;
+      if (_credMode == AuthMode.register &&
+          isInviteRegistrationError(message)) {
+        setState(() {
+          _busy = false;
+          _error = message;
+          _inviteFieldRevealed = true;
+        });
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _inviteFocusNode.requestFocus();
+        });
+      } else {
+        _fail(message);
+      }
     }
   }
 
@@ -532,6 +602,12 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
                 usernameController: _userCtrl,
                 passwordController: _passCtrl,
                 displayNameController: _displayCtrl,
+                inviteCodeController: _inviteCtrl,
+                inviteCodeFocusNode: _inviteFocusNode,
+                showInviteCodeField: _showInviteCodeField,
+                inviteCodeRequired: _registrationPolicy == 'invite_only',
+                onRevealInviteCode: _revealInviteCodeField,
+                registrationClosed: _registrationPolicy == 'closed',
                 tosAvailability: _tos.availability,
                 tosAccepted: _tosAccepted,
                 onTosChanged: (v) => setState(() => _tosAccepted = v),

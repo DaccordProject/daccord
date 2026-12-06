@@ -55,6 +55,8 @@ class _AccordLoginScreenState extends ConsumerState<AccordLoginScreen> {
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
   final _displayNameController = TextEditingController();
+  final _inviteCodeController = TextEditingController();
+  final _inviteCodeFocusNode = FocusNode();
   final _mfaController = TextEditingController();
   final _oldPasswordController = TextEditingController();
   final _newPasswordController = TextEditingController();
@@ -87,10 +89,13 @@ class _AccordLoginScreenState extends ConsumerState<AccordLoginScreen> {
   /// the EULA before either registration or sign-in.
   bool _termsAccepted = true;
 
-  // Terms-of-Service config, fetched per server when the Register tab is shown.
+  // Terms-of-Service & registration policy, fetched per server for Register.
   TosConfig _tos = tosNotFetched;
   bool _tosAccepted = false;
   String? _tosFetchedServer;
+  String? _registrationPolicy;
+  String? _policyFetchedServer;
+  bool _inviteFieldRevealed = false;
 
   /// True until the launch-time session restore attempt settles, so we show a
   /// loader instead of flashing the login form for returning users.
@@ -113,6 +118,10 @@ class _AccordLoginScreenState extends ConsumerState<AccordLoginScreen> {
       _serverController.text = pendingServer.baseUrl;
       _view = _LoggedOutView.credentials;
     }
+    if (pending != null && pending.hasInvite) {
+      _inviteCodeController.text = pending.invite!;
+    }
+    _serverController.addListener(_onServerTextChanged);
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final notifier = ref.read(accordAuthProvider.notifier);
@@ -126,17 +135,23 @@ class _AccordLoginScreenState extends ConsumerState<AccordLoginScreen> {
       }
       if (mounted) setState(() => _restoring = false);
 
-      // Landed straight on the Register tab (via /register): fetch the ToS gate.
+      // Fetch registration policy once on credentials view, and ToS on Register.
+      if (_view == _LoggedOutView.credentials) {
+        unawaited(_fetchRegistrationPolicy());
+      }
       if (_mode == AuthMode.register) _fetchTos();
     });
   }
 
   @override
   void dispose() {
+    _serverController.removeListener(_onServerTextChanged);
     _serverController.dispose();
     _usernameController.dispose();
     _passwordController.dispose();
     _displayNameController.dispose();
+    _inviteCodeController.dispose();
+    _inviteCodeFocusNode.dispose();
     _mfaController.dispose();
     _oldPasswordController.dispose();
     _newPasswordController.dispose();
@@ -144,21 +159,68 @@ class _AccordLoginScreenState extends ConsumerState<AccordLoginScreen> {
     super.dispose();
   }
 
+  void _onServerTextChanged() {
+    if (_policyFetchedServer == null && _registrationPolicy == null) return;
+    final parsed = ServerUri.parseServerUrl(_serverController.text.trim());
+    final base = parsed?.server?.baseUrl;
+    if (base != _policyFetchedServer) {
+      setState(() {
+        _policyFetchedServer = null;
+        _registrationPolicy = null;
+      });
+    }
+  }
+
   void _onModeChanged(AuthMode mode) {
     setState(() {
       _mode = mode;
       _authLocalError = null;
     });
-    if (mode == AuthMode.register) _fetchTos();
+    if (mode == AuthMode.register) {
+      _fetchTos();
+      unawaited(_fetchRegistrationPolicy());
+    }
   }
 
   AccordServer? _serverFromInput(String raw) {
+    final parsed = ServerUri.parseServerUrl(raw);
+    if (parsed?.server != null) return parsed!.server;
     try {
       return AccordServer.fromBaseUrl(raw);
     } on FormatException catch (error) {
       if (mounted) setState(() => _authLocalError = error.message);
       return null;
     }
+  }
+
+  Future<void> _fetchRegistrationPolicy() async {
+    final raw = _serverController.text.trim();
+    if (raw.isEmpty) return;
+    final server = ServerUri.parseServerUrl(raw)?.server;
+    if (server == null || _policyFetchedServer == server.baseUrl) return;
+    final policy = await ref
+        .read(accordAuthProvider.notifier)
+        .fetchRegistrationPolicy(server);
+    if (!mounted) return;
+    setState(() {
+      _policyFetchedServer = server.baseUrl;
+      _registrationPolicy = policy;
+      if (policy == 'closed' && _mode == AuthMode.register) {
+        _mode = AuthMode.signIn;
+      }
+    });
+  }
+
+  bool get _showInviteCodeField =>
+      _inviteFieldRevealed ||
+      _registrationPolicy == 'invite_only' ||
+      _inviteCodeController.text.trim().isNotEmpty;
+
+  void _revealInviteCodeField() {
+    setState(() => _inviteFieldRevealed = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _inviteCodeFocusNode.requestFocus();
+    });
   }
 
   Future<void> _fetchTos() async {
@@ -267,12 +329,51 @@ class _AccordLoginScreenState extends ConsumerState<AccordLoginScreen> {
         setState(() => _authLocalError = validationError);
         return;
       }
+      final pendingAfterHold = ref.read(pendingServerJoinProvider);
+      final matchingPending =
+          pendingAfterHold != null &&
+              pendingAfterHold.server != null &&
+              AccordServer.sameEndpoint(
+                pendingAfterHold.server!.baseUrl,
+                server.baseUrl,
+              )
+          ? pendingAfterHold
+          : null;
+      final manualInvite = ServerUri.extractInviteCode(
+        _inviteCodeController.text,
+      );
+      final resolvedInvite =
+          manualInvite ?? parsed.invite ?? matchingPending?.invite;
+      if (resolvedInvite != null && resolvedInvite.isNotEmpty) {
+        if (_inviteCodeController.text.trim() != resolvedInvite) {
+          _inviteCodeController.text = resolvedInvite;
+        }
+        if (matchingPending == null ||
+            matchingPending.invite != resolvedInvite) {
+          ref
+              .read(pendingServerJoinProvider.notifier)
+              .hold(
+                ParsedServerUrl(
+                  server: server,
+                  route: matchingPending?.route ?? 'invite',
+                  token: matchingPending?.token ?? parsed.token,
+                  invite: resolvedInvite,
+                  spaceName: matchingPending?.spaceName ?? parsed.spaceName,
+                  channelName:
+                      matchingPending?.channelName ?? parsed.channelName,
+                  spaceId: matchingPending?.spaceId ?? parsed.spaceId,
+                  channelId: matchingPending?.channelId ?? parsed.channelId,
+                ),
+              );
+        }
+      }
       setState(() => _authLocalError = null);
       notifier.registerWithCredentials(
         server: server,
         username: username,
         password: password,
         displayName: _displayNameController.text.trim(),
+        inviteCode: resolvedInvite,
       );
     } else {
       setState(() => _authLocalError = null);
@@ -344,6 +445,7 @@ class _AccordLoginScreenState extends ConsumerState<AccordLoginScreen> {
               : PendingDeepLinkDestination(
                   serverBaseUrl: loggedIn.session.server.baseUrl,
                   spaceId: outcome.spaceId,
+                  channelId: outcome.channelId ?? pending.channelId,
                   channelName: pending.channelName,
                 );
           if (destination != null) {
@@ -375,8 +477,12 @@ class _AccordLoginScreenState extends ConsumerState<AccordLoginScreen> {
       if (server == null) return;
       setState(() {
         _serverController.text = server.baseUrl;
+        if (next!.hasInvite) {
+          _inviteCodeController.text = next.invite!;
+        }
         _view = _LoggedOutView.credentials;
       });
+      unawaited(_fetchRegistrationPolicy());
     });
 
     // Covers a login that completes *while this screen is showing* — a state
@@ -385,6 +491,10 @@ class _AccordLoginScreenState extends ConsumerState<AccordLoginScreen> {
     ref.listen(accordAuthProvider, (previous, next) {
       if (next is AccordAuthLoggedIn) {
         _finishLogin(next);
+      } else if (next is AccordAuthFailed &&
+          _mode == AuthMode.register &&
+          isInviteRegistrationError(next.message)) {
+        _revealInviteCodeField();
       }
     });
 
@@ -457,6 +567,12 @@ class _AccordLoginScreenState extends ConsumerState<AccordLoginScreen> {
           usernameController: _usernameController,
           passwordController: _passwordController,
           displayNameController: _displayNameController,
+          inviteCodeController: _inviteCodeController,
+          inviteCodeFocusNode: _inviteCodeFocusNode,
+          showInviteCodeField: _showInviteCodeField,
+          inviteCodeRequired: _registrationPolicy == 'invite_only',
+          onRevealInviteCode: _revealInviteCodeField,
+          registrationClosed: _registrationPolicy == 'closed',
           mode: _mode,
           hasAccounts: _hasAccounts,
           tosAvailability: _tos.availability,
@@ -552,6 +668,12 @@ class _AuthForm extends StatelessWidget {
     required this.usernameController,
     required this.passwordController,
     required this.displayNameController,
+    required this.inviteCodeController,
+    required this.inviteCodeFocusNode,
+    required this.showInviteCodeField,
+    required this.inviteCodeRequired,
+    required this.onRevealInviteCode,
+    required this.registrationClosed,
     required this.mode,
     required this.hasAccounts,
     required this.tosAvailability,
@@ -572,6 +694,12 @@ class _AuthForm extends StatelessWidget {
   final TextEditingController usernameController;
   final TextEditingController passwordController;
   final TextEditingController displayNameController;
+  final TextEditingController inviteCodeController;
+  final FocusNode inviteCodeFocusNode;
+  final bool showInviteCodeField;
+  final bool inviteCodeRequired;
+  final VoidCallback onRevealInviteCode;
+  final bool registrationClosed;
   final AuthMode mode;
   final bool hasAccounts;
   final TosAvailability tosAvailability;
@@ -630,6 +758,12 @@ class _AuthForm extends StatelessWidget {
           usernameController: usernameController,
           passwordController: passwordController,
           displayNameController: displayNameController,
+          inviteCodeController: inviteCodeController,
+          inviteCodeFocusNode: inviteCodeFocusNode,
+          showInviteCodeField: showInviteCodeField,
+          inviteCodeRequired: inviteCodeRequired,
+          onRevealInviteCode: onRevealInviteCode,
+          registrationClosed: registrationClosed,
           tosAvailability: tosAvailability,
           tosAccepted: tosAccepted,
           onTosChanged: onTosChanged,
