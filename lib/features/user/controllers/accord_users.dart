@@ -54,6 +54,12 @@ class AccordUsersController extends _$AccordUsersController {
     if (userId.isEmpty) return Future.value();
     final requestClient = client ?? ref.accordClient;
     if (requestClient == null) return Future.value();
+    // Never query a different server's active client for this server's cache:
+    // a cross-server 404 would poison [_failedAt] for the whole retry window.
+    if (client == null &&
+        !ref.isCurrentAccordClient(serverKey, requestClient)) {
+      return Future.value();
+    }
     final cached = _cache[userId];
     if (cached != null) return Future.value(cached);
     final failedAt = _failedAt[userId];
@@ -99,12 +105,14 @@ class AccordUsersController extends _$AccordUsersController {
       // the whole retry window.
       definitiveMiss =
           user == null && result.statusCode >= 400 && result.statusCode < 500;
-      if (user != null &&
-          (!request.requireCurrentClient ||
-              ref.isCurrentAccordClient(serverKey, request.client))) {
+      final isStillCurrent =
+          !request.requireCurrentClient ||
+          ref.isCurrentAccordClient(serverKey, request.client);
+      if (user != null && isStillCurrent) {
         _cache[request.userId] = user;
         state = {..._cache};
       }
+      if (!isStillCurrent) definitiveMiss = false;
     } catch (error) {
       debugPrint('Failed to fetch user ${request.userId}: $error');
     } finally {
@@ -114,6 +122,25 @@ class AccordUsersController extends _$AccordUsersController {
       request.completer.complete(user);
       _drain();
     }
+  }
+
+  /// Bulk-inserts [users] into this server's cache (e.g. from gateway READY)
+  /// with a single state update and clears any cached failure markers for them.
+  void seed(Iterable<AccordUser> users) {
+    var changed = false;
+    for (final user in users) {
+      if (user.id.isEmpty) continue;
+      _failedAt.remove(user.id);
+      _cache[user.id] = user;
+      changed = true;
+    }
+    if (changed) state = {..._cache};
+  }
+
+  /// Clears remembered 4xx lookup misses so a fresh session / reconnect can
+  /// re-resolve any previously unresolved IDs.
+  void clearFailed() {
+    _failedAt.clear();
   }
 
   /// Inserts or replaces [user] in the cache. Used after `users.updateMe` so

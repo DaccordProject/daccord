@@ -69,12 +69,27 @@ VoidCallback handleAccordEvents(
       setConnection(ConnectionStatus.connected);
     }),
   );
+  void resolveMissingVoiceUsers() {
+    final cache = ref.read(voiceStatesControllerProvider(serverKey));
+    final users = ref.read(accordUsersControllerProvider(serverKey).notifier);
+    for (final bucket in cache.values) {
+      for (final userId in bucket.keys) {
+        if (users.cached(userId) == null) {
+          unawaited(users.resolve(userId, client: client));
+        }
+      }
+    }
+  }
+
   // A successful RESUME replays missed events and sends `resumed` instead of a
   // new READY. The earlier READY's state is still valid, so the connection is
   // ready again; otherwise views waiting for `ready` would spin forever.
   subs.add(
     client.onResumed.listen((_) {
       setConnection(ConnectionStatus.ready);
+      // Retry any voice participant whose profile fetch failed transiently
+      // during the outage before the socket came back.
+      resolveMissingVoiceUsers();
     }),
   );
   subs.add(
@@ -121,9 +136,9 @@ VoidCallback handleAccordEvents(
             .read(pendingUploadsControllerProvider(serverKey).notifier)
             .reconcile(client),
       );
-      if (isActive()) {
-        seedVoiceStatesFromReady(ref, data, serverKey: serverKey);
-      }
+      seedUsersFromReady(ref, data, serverKey: serverKey);
+      seedVoiceStatesFromReady(ref, data, serverKey: serverKey);
+      resolveMissingVoiceUsers();
       // A READY after the first is a re-identify on a fresh session, which
       // replays nothing, so re-fetch every open pane (the active server's).
       if (hadReady && isActive()) {
@@ -241,15 +256,17 @@ VoidCallback handleAccordEvents(
   );
 
   // ── Voice state cache ────────────────────────────────────────────────────
-  // Voice-state caches are server scoped because snowflake IDs can collide. A
-  // *forced disconnect* on the server our call is pinned to must still be
-  // honored while we're browsing another server — voice is one global session,
-  // not bound to the active pane.
+  // Voice-state caches are server scoped because snowflake IDs can collide.
+  // Never gate cache updates on [isActive]: a leave event arriving while we're
+  // viewing another server must still clear this server's cache, or the user
+  // lingers as a stale ghost participant until app restart.
   subs.add(
     client.onVoiceStateUpdate.listen((vs) {
       final me = currentUserId;
       final voice = ref.read(voiceControllerProvider);
-      final isVoiceServer = serverKey == voice.serverKey;
+      final isVoiceServer =
+          serverKey == voice.serverKey ||
+          (voice.serverKey == null && isActive());
 
       // A peer joining the DM channel we're ringing means our call connected;
       // drop the "Calling…" state. No-ops unless this matches our outgoing call,
@@ -258,10 +275,24 @@ VoidCallback handleAccordEvents(
         ref.read(callControllerProvider.notifier).markAnswered(vs.channelId!);
       }
 
-      if (isActive()) {
-        final cache = ref.read(voiceStatesControllerProvider(serverKey));
-        final previousChannel = _channelOf(cache, vs.userId);
-        ref.read(voiceStatesControllerProvider(serverKey).notifier).upsert(vs);
+      final cache = ref.read(voiceStatesControllerProvider(serverKey));
+      final previousChannel = _channelOf(cache, vs.userId);
+      ref.read(voiceStatesControllerProvider(serverKey).notifier).upsert(vs);
+
+      // Proactively resolve arriving participants against this server's own
+      // client so background connections never fall back to raw IDs or query
+      // the wrong server when switched into view.
+      final channelId = vs.channelId;
+      if (channelId != null && channelId.isNotEmpty && vs.userId.isNotEmpty) {
+        final users = ref.read(
+          accordUsersControllerProvider(serverKey).notifier,
+        );
+        if (users.cached(vs.userId) == null) {
+          unawaited(users.resolve(vs.userId, client: client));
+        }
+      }
+
+      if (isVoiceServer) {
         soundManager.playForVoiceState(
           isSelf: vs.userId == me,
           joinedChannel: vs.channelId,
@@ -269,31 +300,20 @@ VoidCallback handleAccordEvents(
           myVoiceChannel: voice.channelId,
         );
         // Our own channel becoming null means the server removed us from voice —
-        // tear the session down locally. Only react when the channel we *left* is
-        // the one we currently believe we're in; otherwise this is the stale
+        // tear the session down locally. Only react when the channel we *left*
+        // is the one we currently believe we're in (or when the cache had no
+        // prior entry for our pinned server); otherwise this is the stale
         // "left old channel" echo from a channel switch, and acting on it would
         // kill the channel we just joined.
         if (vs.userId == me &&
             vs.channelId == null &&
             voice.channelId != null &&
-            previousChannel == voice.channelId) {
+            (previousChannel == voice.channelId ||
+                (previousChannel == null && serverKey == voice.serverKey))) {
           ref
               .read(voiceControllerProvider.notifier)
-              .handleForcedDisconnect(previousChannel);
+              .handleForcedDisconnect(previousChannel ?? voice.channelId);
         }
-        return;
-      }
-
-      // Not the active server, so there's no cache to echo-guard against — but the
-      // join echoes were already drained while this server was active, so a self
-      // null-channel event here is a genuine kick from our pinned voice channel.
-      if (isVoiceServer &&
-          vs.userId == me &&
-          vs.channelId == null &&
-          voice.channelId != null) {
-        ref
-            .read(voiceControllerProvider.notifier)
-            .handleForcedDisconnect(voice.channelId);
       }
     }),
   );
@@ -321,6 +341,15 @@ VoidCallback handleAccordEvents(
       ref
           .read(callControllerProvider.notifier)
           .handleRing(sig, serverKey, currentUserId);
+      final callerId = sig.callerId;
+      if (callerId != null && callerId.isNotEmpty) {
+        final users = ref.read(
+          accordUsersControllerProvider(serverKey).notifier,
+        );
+        if (users.cached(callerId) == null) {
+          unawaited(users.resolve(callerId, client: client));
+        }
+      }
     }),
   );
   subs.add(
@@ -356,6 +385,9 @@ VoidCallback handleAccordEvents(
     client.onSpaceDelete.listen((data) {
       final id = data['id']?.toString() ?? data['space_id']?.toString();
       if (id == null) return;
+      ref
+          .read(voiceStatesControllerProvider(serverKey).notifier)
+          .removeSpace(id);
       ref
           .read(connectionsControllerProvider.notifier)
           .removeSpace(serverKey, id);
@@ -396,6 +428,9 @@ VoidCallback handleAccordEvents(
   subs.add(client.onChannelUpdate.listen(cacheChannel));
   subs.add(
     client.onChannelDelete.listen((channel) {
+      ref
+          .read(voiceStatesControllerProvider(serverKey).notifier)
+          .removeChannel(channel.id);
       if (!isActive()) return;
       final spaceId = channel.spaceId;
       if (spaceId == null) {
@@ -471,7 +506,6 @@ VoidCallback handleAccordEvents(
   subs.add(client.onMemberUpdate.listen(cacheMember));
   subs.add(
     client.onMemberLeave.listen((data) {
-      if (!isActive()) return;
       final spaceId = data['space_id']?.toString();
       final userId =
           data['user_id']?.toString() ??
@@ -479,6 +513,10 @@ VoidCallback handleAccordEvents(
               ? (data['user'] as Map)['id']?.toString()
               : null);
       if (spaceId == null || userId == null) return;
+      ref
+          .read(voiceStatesControllerProvider(serverKey).notifier)
+          .removeUserInSpace(spaceId, userId);
+      if (!isActive()) return;
       if (!activeMemberSpaces.contains((
         serverKey: serverKey,
         spaceId: spaceId,

@@ -41,26 +41,20 @@ class VoiceLobbyBody extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = BonfireThemeExtension.of(context);
+    final serverKey = ref.watchActiveServerKey() ?? '';
     final states =
         ref
             .watch(
               voiceStatesControllerProvider(
-                ref.readActiveServerKey() ?? '',
+                serverKey,
               ).select((cache) => cache[channelId]),
             )
             ?.values ??
         const [];
     final members = spaceId == null
         ? null
-        : ref.watch(
-            accordMembersControllerProvider(
-              ref.readActiveServerKey() ?? '',
-              spaceId!,
-            ),
-          );
-    final users = ref.watch(
-      accordUsersControllerProvider(ref.readActiveServerKey() ?? ''),
-    );
+        : ref.watch(accordMembersControllerProvider(serverKey, spaceId!));
+    final users = ref.watch(accordUsersControllerProvider(serverKey));
     final cdnUrl = ref.watchCdnUrl();
 
     // Viewing a lobby while a call is running elsewhere is a normal state now
@@ -73,16 +67,16 @@ class VoiceLobbyBody extends ConsumerWidget {
     String? activeName;
     if (elsewhere && activeSpaceId != null) {
       activeName = ref.watch(
-        accordChannelsControllerProvider(
-          ref.readActiveServerKey() ?? '',
-          activeSpaceId,
-        ).select(
+        accordChannelsControllerProvider(serverKey, activeSpaceId).select(
           (channels) =>
               channels?.firstWhereOrNull((c) => c.id == activeChannelId)?.name,
         ),
       );
     }
 
+    final ensure = ref
+        .read(accordUsersControllerProvider(serverKey).notifier)
+        .ensure;
     final avatars = <Widget>[];
     for (final vs in states) {
       final display = participantDisplay(
@@ -90,13 +84,7 @@ class VoiceLobbyBody extends ConsumerWidget {
         members: members,
         users: users,
         cdnUrl: cdnUrl,
-        ensure: ref
-            .read(
-              accordUsersControllerProvider(
-                ref.readActiveServerKey() ?? '',
-              ).notifier,
-            )
-            .ensure,
+        ensure: ensure,
       );
       avatars.add(
         _LobbyAvatar(
