@@ -52,6 +52,8 @@ class _FakeSession extends VoiceSession {
     int outputVolume = 100,
     int inputVolume = 100,
     bool relayOnly = false,
+    Map<String, int>? userVolumes,
+    VoiceAudioOptions? audio,
   }) async {
     connects++;
     connectedMuted = selfMute;
@@ -637,6 +639,7 @@ void main() {
       );
       return ProviderScope(
         overrides: [
+          settingsControllerProvider.overrideWith(_FixedSettingsController.new),
           accordAuthProvider.overrideWith(
             () => _FakeAccordAuth(client, initial: loggedIn),
           ),

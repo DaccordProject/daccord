@@ -50,7 +50,7 @@ final class VoiceControllerProvider
   }
 }
 
-String _$voiceControllerHash() => r'd65fa5833ae6d925cea042bcc93bb5f11d5dd45a';
+String _$voiceControllerHash() => r'a765a31be4792a1571e7d0b186f259b10e8086e3';
 
 /// Orchestrates voice channel join/leave and media toggles (reference:
 /// `client_voice.gd`). Owns a single [VoiceSession] (the LiveKit transport) and

@@ -5,6 +5,7 @@ import 'package:bonfire/features/member/views/accord_member_avatar.dart';
 import 'package:bonfire/features/user/controllers/accord_users.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
+import 'package:bonfire/features/voice/utils/audio_output_support.dart';
 import 'package:bonfire/features/voice/utils/participant_display.dart';
 import 'package:bonfire/features/voice/utils/voice_logic.dart'
     show isVoiceChannelFull, voiceOccupancyLabel, voiceUserLimit;
@@ -12,7 +13,6 @@ import 'package:bonfire/features/voice/views/voice_settings_screen.dart';
 import 'package:bonfire/shared/utils/client_access.dart';
 import 'package:bonfire/theme/theme.dart';
 import 'package:collection/collection.dart' show IterableExtension;
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -252,7 +252,7 @@ class VoiceLobbyBody extends ConsumerWidget {
                 icon: Icons.videocam_off,
                 label: 'Camera starts off',
               ),
-              if (!kIsWeb)
+              if (canShareScreen)
                 const _PreJoinChip(
                   icon: Icons.screen_share_outlined,
                   label: 'Screen share available',

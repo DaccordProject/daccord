@@ -10,6 +10,7 @@ import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/features/voice/utils/participant_display.dart';
 import 'package:bonfire/features/voice/utils/stage_logic.dart';
 import 'package:bonfire/features/voice/views/stage_view.dart';
+import 'package:bonfire/features/voice/views/user_volume_menu.dart';
 import 'package:bonfire/features/voice/views/voice_moderation_menu.dart';
 import 'package:bonfire/shared/utils/platform.dart';
 import 'package:bonfire/theme/theme.dart';
@@ -34,7 +35,8 @@ class VoiceParticipantList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final serverKey = ref.watchActiveServerKey() ?? '';
+    final activeServerKey = ref.watchActiveServerKey();
+    final serverKey = activeServerKey ?? '';
     final bucket = ref.watch(
       voiceStatesControllerProvider(
         serverKey,
@@ -148,6 +150,10 @@ class VoiceParticipantList extends ConsumerWidget {
           Builder(
             builder: (_) {
               final rights = moderation.rightsFor(row.voiceState.userId);
+              final canAdjustVolume =
+                  activeServerKey != null &&
+                  row.voiceState.userId != selfUserId;
+              final canModerate = dragSpaceId != null && rights.any;
               final participantRow = _ParticipantRow(
                 voiceState: row.voiceState,
                 display: row.display,
@@ -159,12 +165,22 @@ class VoiceParticipantList extends ConsumerWidget {
                     accordPresenceStatus(presences, row.voiceState.userId) ==
                         'idle',
                 isStage: isStage,
-                onOpenModeration: dragSpaceId != null && rights.any
+                onOpenMenu: canModerate
                     ? (position) => showVoiceModerationMenu(
                         context,
                         serverKey: serverKey,
                         spaceId: dragSpaceId,
                         channelId: channelId,
+                        userId: row.voiceState.userId,
+                        name: row.display.name,
+                        globalPosition: position,
+                        includeVolume: canAdjustVolume,
+                        volumeServerKey: activeServerKey,
+                      )
+                    : canAdjustVolume
+                    ? (position) => showUserVolumeMenu(
+                        context,
+                        serverKey: activeServerKey,
                         userId: row.voiceState.userId,
                         name: row.display.name,
                         globalPosition: position,
@@ -193,7 +209,7 @@ class _ParticipantRow extends StatelessWidget {
     required this.speaking,
     required this.afk,
     this.isStage = false,
-    this.onOpenModeration,
+    this.onOpenMenu,
   });
 
   final AccordVoiceState voiceState;
@@ -208,9 +224,10 @@ class _ParticipantRow extends StatelessWidget {
   /// Whether this participant is in a stage channel.
   final bool isStage;
 
-  /// Opens the moderation menu (right-click with a pointer position on
-  /// desktop, long-press with null position for a bottom sheet on touch).
-  final void Function(Offset? globalPosition)? onOpenModeration;
+  /// Opens the participant menu (volume and/or moderation; right-click with a
+  /// pointer position on desktop, long-press with null position for a bottom
+  /// sheet on touch).
+  final void Function(Offset? globalPosition)? onOpenMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -221,6 +238,7 @@ class _ParticipantRow extends StatelessWidget {
         (colorRole == null ? null : accordRoleColor(colorRole.color)) ??
         colors.dirtyWhite;
 
+    final openMenu = onOpenMenu;
     final content = Padding(
       padding: const EdgeInsets.fromLTRB(28, 1, 8, 1),
       child: Row(
@@ -276,11 +294,11 @@ class _ParticipantRow extends StatelessWidget {
       ),
     );
 
-    if (onOpenModeration == null) return content;
+    if (openMenu == null) return content;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onSecondaryTapUp: (d) => onOpenModeration!(d.globalPosition),
-      onLongPress: () => onOpenModeration!(null),
+      onSecondaryTapUp: (d) => openMenu(d.globalPosition),
+      onLongPress: () => openMenu(null),
       child: content,
     );
   }

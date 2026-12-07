@@ -67,6 +67,7 @@ class _FakeSession extends VoiceSession {
     int? fps,
     int? bitrate,
     bool motionPriority = true,
+    bool withAudio = false,
   }) async {
     screenToggles.add(enabled);
     return true;

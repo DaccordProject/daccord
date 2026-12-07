@@ -1,6 +1,8 @@
 import '../utils/json_utils.dart';
 import '../utils/qualified_id.dart';
 import 'attachment.dart';
+import 'command.dart';
+import 'component.dart';
 import 'embed.dart';
 import 'reaction.dart';
 
@@ -34,8 +36,19 @@ class AccordMessage {
   String? replyTo;
   int flags;
   Object? components;
+
+  /// The command or component interaction this bot message answers, if any.
+  AccordMessageInteraction? interaction;
   List<String>? stickerIds;
   String? webhookId;
+
+  /// The display name a webhook call chose for this message only
+  /// (`webhook_author.name`).
+  String? webhookAuthorName;
+
+  /// Optional per-message avatar path/URL supplied by a webhook
+  /// (`webhook_author.avatar` or `webhook_author.avatar_url`).
+  String? webhookAuthorAvatar;
   String? threadId;
   int replyCount;
   Object? lastReplyAt;
@@ -67,8 +80,11 @@ class AccordMessage {
     this.replyTo,
     this.flags = 0,
     this.components,
+    this.interaction,
     this.stickerIds,
     this.webhookId,
+    this.webhookAuthorName,
+    this.webhookAuthorAvatar,
     this.threadId,
     this.replyCount = 0,
     this.lastReplyAt,
@@ -82,6 +98,7 @@ class AccordMessage {
         threadParticipants = threadParticipants ?? [];
 
   factory AccordMessage.fromJson(Map<String, dynamic> d) {
+    final rawWebhookAuthor = asMap(d['webhook_author']);
     final m = AccordMessage(
       id: asString(d['id']),
       channelId: asString(d['channel_id']),
@@ -95,7 +112,14 @@ class AccordMessage {
       mentionEveryone: asBool(d['mention_everyone']),
       flags: asInt(d['flags']),
       components: d['components'],
+      interaction: asMap(d['interaction']) == null
+          ? null
+          : AccordMessageInteraction.fromJson(asMap(d['interaction'])!),
       webhookId: asStringOrNull(d['webhook_id']),
+      webhookAuthorName: asStringOrNull(rawWebhookAuthor?['name']),
+      webhookAuthorAvatar: asStringOrNull(
+        rawWebhookAuthor?['avatar'] ?? rawWebhookAuthor?['avatar_url'],
+      ),
       threadId: asStringOrNull(d['thread_id']),
       replyCount: asInt(d['reply_count']),
       lastReplyAt: d['last_reply_at'],
@@ -190,8 +214,15 @@ class AccordMessage {
     if (reactions != null) d['reactions'] = toJsonList(reactions!);
     if (replyTo != null) d['reply_to'] = replyTo;
     if (components != null) d['components'] = components;
+    if (interaction != null) d['interaction'] = interaction!.toJson();
     if (stickerIds != null) d['sticker_ids'] = stickerIds;
     if (webhookId != null) d['webhook_id'] = webhookId;
+    if (webhookAuthorName != null || webhookAuthorAvatar != null) {
+      d['webhook_author'] = {
+        if (webhookAuthorName != null) 'name': webhookAuthorName,
+        if (webhookAuthorAvatar != null) 'avatar': webhookAuthorAvatar,
+      };
+    }
     if (threadId != null) d['thread_id'] = threadId;
     if (replyCount > 0) d['reply_count'] = replyCount;
     if (lastReplyAt != null) d['last_reply_at'] = lastReplyAt;
@@ -205,4 +236,14 @@ class AccordMessage {
 
   /// Whether this message is homed on a remote (federated) server.
   bool get isRemote => origin != null || isRemoteId(authorId);
+
+  /// Whether this message is ephemeral (visible only to the invoking member).
+  bool get isEphemeral => flags & accordMessageFlagEphemeral != 0;
+
+  /// Whether this message is a deferred "thinking…" placeholder.
+  bool get isLoading => flags & accordMessageFlagLoading != 0;
+
+  /// Typed action rows parsed from [components], or empty when absent/malformed.
+  List<List<AccordMessageComponent>> get parsedComponents =>
+      parseAccordComponents(components);
 }
