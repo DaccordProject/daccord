@@ -2,6 +2,7 @@
 *.class
 *.log
 *.pyc
+__pycache__/
 *.swp
 .DS_Store
 .atom/
@@ -20,8 +21,9 @@ migrate_working_dir/
 
 # The .vscode folder contains launch configuration and tasks you configure in
 # VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
+# is commented out by default. Keep personal/machine-specific settings out.
 #.vscode/
+.vscode/settings.json
 
 # Flutter/Dart/Pub related
 **/doc/api/
@@ -73,3 +75,10 @@ store-media/ios-generator/out/
 
 # Isolated coordinated server sources/builds used by the experience CI gate.
 /.experience-fixture/
+
+# FVM Version Cache
+.fvm/
+
+# Local Claude Code settings and worktrees
+.claude/settings.local.json
+.claude/worktrees/

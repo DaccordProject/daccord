@@ -119,7 +119,7 @@ session revision conflicts refresh state rather than replaying a move.
 
 ## Creator tooling and validation
 
-Run `python3 tools/experiences/build_reference.py` to reproduce the chess and
+Run `python3 tool/experiences/build_reference.py` to reproduce the chess and
 Pong modules/packages. No external compiler is required; the small builder is
 the initial SDK for the bounded profile. Submit the exact manifest/module JSON
 for review. Publication binds the exact payload, digest and publisher to a

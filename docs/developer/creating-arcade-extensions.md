@@ -39,7 +39,7 @@ Install Python 3 and clone the client repository:
 ```sh
 git clone https://github.com/DaccordProject/daccord.git
 cd daccord
-python3 tools/experiences/build_reference.py --output /tmp/arcade-reference
+python3 tool/experiences/build_reference.py --output /tmp/arcade-reference
 ```
 
 This writes `chess.json`, `chess.wasm`, `pong.json`, and `pong.wasm` without an
@@ -54,7 +54,7 @@ instruction set, ABI, and execution limits.
 
 ## 2. Make your first custom package
 
-From the repository root, save this as `tools/experiences/build_community_chess.py`.
+From the repository root, save this as `tool/experiences/build_community_chess.py`.
 It keeps Chess's rules and square identities, but draws a smaller board centered
 inside the logical canvas.
 
@@ -100,7 +100,7 @@ output.mkdir(parents=True, exist_ok=True)
 Run it from the repository root:
 
 ```sh
-python3 tools/experiences/build_community_chess.py
+python3 tool/experiences/build_community_chess.py
 ```
 
 Use your own package ID and publisher. IDs and versions must be 1–64 ASCII

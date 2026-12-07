@@ -27,7 +27,6 @@ Map the feature before looking at it running.
 2. For each surface, check the three lenses above against the code: Does it use `MediaQuery`/`LayoutBuilder` to adapt at 720px, or is it fixed? Does it reuse shared components and theme tokens (`lib/theme/`), or hardcode colors/spacing? Are loading/empty/error states present?
 3. **Cross-feature consistency:** compare against sibling features. If messaging uses a particular context-menu or dialog pattern, the swept feature should too. `grep` for the shared widget to see how others use it.
 4. **Reference benchmarks** (read, don't copy):
-   - `../daccord` — the Godot reference client. Its scenes/scripts show the intended Daccord UX for this feature. Parity gaps here are findings.
    - Discord/Slack/Telegram behaviour from your own knowledge for this feature's interactions.
 5. Produce a *provisional* findings list from code alone, each tagged `[desktop]`, `[mobile]`, or `[both]` and with a severity guess.
 
@@ -69,7 +68,7 @@ A single markdown report. No code changes unless the user asks (then keep them m
 - **Lens:** Simplicity | Consistency | Convention
 - **What:** what's wrong, where (file:line and/or screenshot)
 - **Why it matters:** user impact
-- **Benchmark:** how Discord/other apps (or ../daccord) handle it
+- **Benchmark:** how Discord/other apps handle it
 - **Fix:** the specific, minimal change — reuse an existing component/pattern where possible
 
 ### 2. ...

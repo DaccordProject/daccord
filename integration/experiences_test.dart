@@ -9,7 +9,7 @@ Future<void> main() async {
     test(
       'curated stack requires its isolated fixture',
       () {},
-      skip: 'Run tools/experiences/run_fixture.py',
+      skip: 'Run tool/experiences/run_fixture.py',
     );
     return;
   }

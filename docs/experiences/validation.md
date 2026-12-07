@@ -39,7 +39,7 @@ client revisions, publishes the exact reference packages on a temporary master,
 then verifies the client SDK and WASM host against the actual community server. To reproduce with local builds:
 
 ```sh
-python3 tools/experiences/run_fixture.py \
+python3 tool/experiences/run_fixture.py \
   --server-bin ../accordserver/target/debug/accordserver \
   --master-bin ../accordmasterserver/target/debug/accordmasterserver \
   -- flutter test integration/experiences_test.dart --reporter expanded
@@ -110,7 +110,7 @@ and disables the installed game. The reference target is p95 <= 250 ms on the
 local fixture; this does not assert a latency bound for arbitrary WAN links.
 
 ```sh
-python3 tools/experiences/run_fixture.py \
+python3 tool/experiences/run_fixture.py \
   --server-bin ../accordserver/target/debug/accordserver \
   --master-bin ../accordmasterserver/target/debug/accordmasterserver \
   -- flutter test integration_test/pong_session_test.dart -d linux \

@@ -252,8 +252,8 @@ jobs:
         working-directory: packages/experience_runtime
       - name: Reference packages are reproducible
         run: |
-          python3 tools/experiences/build_reference.py --test-fixture test/features/experiences/reference_fixture.dart
-          git diff --exit-code -- tools/experiences/packages test/features/experiences/reference_fixture.dart
+          python3 tool/experiences/build_reference.py --test-fixture test/features/experiences/reference_fixture.dart
+          git diff --exit-code -- tool/experiences/packages test/features/experiences/reference_fixture.dart
 
   experience-widgets:
     name: Arcade browser widgets (${{ matrix.mode }})

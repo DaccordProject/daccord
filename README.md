@@ -373,8 +373,7 @@ uploads through the AutoMod controls. See [the client AutoMod guide](docs/automo
 for permissions, video sampling, private evidence, and cooldown behavior.
 
 Read positions synchronize across connected devices, with retries for failed
-acknowledgements and replay suppression for notifications. See the
-[read-state audit](docs/notification-read-state-audit.md) for behavior and limits.
+acknowledgements and replay suppression for notifications.
 
 Space image edits preview the selected crop immediately and refresh saved icons
 and banners in the current session. Channel administration is available from the

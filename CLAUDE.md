@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 This repository is a **Flutter/Dart client for [Daccord](https://github.com/DaccordProject)** — a free, open-source chat platform for communities. It is a **fork of [Bonfire](https://github.com/OpenBonfire/bonfire)**, a fast cross-platform Discord client written in Flutter.
 
-We are repurposing Bonfire's mature, well-structured Flutter UI and reusing as much of it as possible, while **replacing its Discord networking layer with the Accord protocol**. The goal is a native, multi-platform Daccord client that reaches feature parity with the existing Godot-based [`daccord`](https://github.com/DaccordProject/daccord) client.
+We are repurposing Bonfire's mature, well-structured Flutter UI and reusing as much of it as possible, while **replacing its Discord networking layer with the Accord protocol**. The goal is a native, multi-platform Daccord client.
 
 ### Hard requirements (do not violate)
 
@@ -15,15 +15,13 @@ We are repurposing Bonfire's mature, well-structured Flutter UI and reusing as m
 - **Reuse Bonfire.** Prefer adapting existing Bonfire widgets, controllers, routing, theming, and caching over rewriting. The networking/models swap is the bulk of the work; the UI should change as little as possible.
 - **Voice, video & screen sharing are implemented.** Real-time voice, video, and screen sharing (LiveKit/WebRTC transport) are fully supported. Maintain and extend the existing voice stack; don't stub or hide voice UI.
 
-## The three repositories involved
+## Related repositories
 
 | Repo | What it is | Language | License | Role here |
 |------|-----------|----------|---------|-----------|
-| **this repo** (was `bonfire`) | Flutter UI we're adapting | Dart/Flutter | GPL-3.0 | The client we ship |
-| [`daccord`](https://github.com/DaccordProject/daccord) (`../daccord`) | Existing reference client | GDScript / Godot 4.5 | MIT | Feature/UX reference to match |
-| [`accordkit-dart`](https://github.com/DaccordProject/accordkit-dart) (`../accordkit-dart`) | Accord protocol SDK | Dart | MIT | Our networking layer (replaces firebridge) |
-
-The Accord server backend is [`accordserver`](https://github.com/DaccordProject/accordserver) (Rust). The protocol is documented via [`accordserver-mcp`](https://github.com/DaccordProject/accordserver-mcp).
+| **this repo** (`daccord`, forked from `bonfire`) | Flutter client UI + vendored `packages/accordkit` | Dart/Flutter | GPL-3.0 | The client we ship |
+| [`accordserver`](https://github.com/DaccordProject/accordserver) | Accord server backend | Rust | MIT | Backend protocol implementation |
+| [`accordserver-mcp`](https://github.com/DaccordProject/accordserver-mcp) | Protocol MCP/docs | — | MIT | Protocol documentation |
 
 ## Architecture (inherited from Bonfire)
 
@@ -167,9 +165,9 @@ CI lives in `.github/workflows/` and is Daccord-native (no OpenBonfire infra):
 
 ## Migration status
 
-The Discord → Accord migration is **essentially complete**: firebridge is gone, all 50+ feature files use `accordkit`, auth/spaces/channels/messaging/members/roles/voice are implemented, and there are no Discord/Firebase code paths left. Remaining work is **feature-parity polish** against the Godot `daccord` client (reactions, emojis, search, admin edge cases) rather than the wholesale swap.
+The Discord → Accord migration is **complete**: firebridge is gone, all 50+ feature files use `accordkit`, auth/spaces/channels/messaging/members/roles/voice are implemented, and there are no Discord/Firebase code paths left.
 
-When in doubt about Accord behaviour, read `packages/accordkit` (the vendored SDK source) and `../daccord` (the reference client's scenes/scripts).
+When in doubt about Accord behaviour, read `packages/accordkit` (the vendored SDK source).
 
 ## Conventions
 
@@ -202,7 +200,7 @@ User steps live in `docs/administration/becoming-an-admin.md`.
 Read-state updates live in `accord_message_events.dart`; READY cursors are
 parsed in `accord_ready_sync.dart`. Use `ReadStateController.acknowledge` for
 local reads so retries, monotonic cursors and notification dismissal stay
-consistent. Details: `docs/notification-read-state-audit.md`.
+consistent.
 
 ## Private chat encryption
 
@@ -272,7 +270,7 @@ four resolved members; keep normal and drag previews consistent.
 
 `packages/experience_runtime` is the portable bounded WASM host. Guest instructions
 and capabilities are allowlisted; broader Wasm/WASI output must fail closed.
-`tools/experiences/build_reference.py` reproducibly builds reference packages.
+`tool/experiences/build_reference.py` reproducibly builds reference packages.
 See `docs/experiences/architecture.md` for ABI and lifecycle requirements. Run
 `dart test` in the runtime package for changes to validation or execution.
 
@@ -284,7 +282,7 @@ frames; CI also gates native/browser runtime tests and reproducible packages.
 Run `flutter test test/features/experiences` after changing the trusted host.
 
 The coordinated master-server workflow runs immutable community/client fixtures
-with `tools/experiences/run_fixture.py` and the actual client game API/host.
+with `tool/experiences/run_fixture.py` and the actual client game API/host.
 It runs in the private master repository so that source stays private. The
 client's runtime gate tests Dart VM, browser JavaScript and browser Dart WASM.
 See `docs/experiences/validation.md` to reproduce the full stack locally.
