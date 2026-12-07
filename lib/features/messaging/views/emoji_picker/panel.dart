@@ -18,6 +18,8 @@ class EmojiPickerPanel extends ConsumerStatefulWidget {
     this.spaceId,
     this.compact = false,
     this.autofocusSearch = false,
+    this.allowSuperReaction = false,
+    this.initialSuperReaction = false,
   });
 
   final ValueChanged<EmojiPick> onPick;
@@ -26,6 +28,8 @@ class EmojiPickerPanel extends ConsumerStatefulWidget {
   /// Touch layout: the category rail runs horizontally above the grid.
   final bool compact;
   final bool autofocusSearch;
+  final bool allowSuperReaction;
+  final bool initialSuperReaction;
 
   @override
   ConsumerState<EmojiPickerPanel> createState() => _EmojiPickerPanelState();
@@ -37,6 +41,8 @@ class _EmojiPickerPanelState extends ConsumerState<EmojiPickerPanel> {
   final _hovered = ValueNotifier<EmojiPick?>(null);
   final _active = ValueNotifier<Object>(EmojiCategory.smileys);
   String _query = '';
+  late bool _superReaction =
+      widget.allowSuperReaction && widget.initialSuperReaction;
   List<_Section> _sections = const [];
   bool _programmaticScroll = false;
   int _scrollToken = 0;
@@ -80,7 +86,16 @@ class _EmojiPickerPanelState extends ConsumerState<EmojiPickerPanel> {
           .read(settingsControllerProvider.notifier)
           .addRecentEmoji(pick.recentToken);
     }
-    widget.onPick(pick);
+    final result = _superReaction
+        ? EmojiPick(
+            name: pick.name,
+            char: pick.char,
+            id: pick.id,
+            imageUrl: pick.imageUrl,
+            superReaction: true,
+          )
+        : pick;
+    widget.onPick(result);
   }
 
   void _followScroll() {
@@ -198,6 +213,14 @@ class _EmojiPickerPanelState extends ConsumerState<EmojiPickerPanel> {
                   ),
                 ),
               ),
+              if (widget.allowSuperReaction) ...[
+                const SizedBox(width: 8),
+                _SuperReactionToggle(
+                  active: _superReaction,
+                  onToggle: () =>
+                      setState(() => _superReaction = !_superReaction),
+                ),
+              ],
               const SizedBox(width: 8),
               _SkinToneButton(
                 tone: tone,

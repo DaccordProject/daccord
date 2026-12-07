@@ -5,12 +5,14 @@ import 'package:bonfire/features/member/views/accord_member_avatar.dart';
 import 'package:bonfire/features/user/controllers/accord_users.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
+import 'package:bonfire/features/voice/utils/audio_output_support.dart';
 import 'package:bonfire/features/voice/utils/participant_display.dart';
+import 'package:bonfire/features/voice/utils/voice_logic.dart'
+    show isVoiceChannelFull, voiceOccupancyLabel, voiceUserLimit;
 import 'package:bonfire/features/voice/views/voice_settings_screen.dart';
 import 'package:bonfire/shared/utils/client_access.dart';
 import 'package:bonfire/theme/theme.dart';
 import 'package:collection/collection.dart' show IterableExtension;
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -64,6 +66,21 @@ class VoiceLobbyBody extends ConsumerWidget {
       voiceControllerProvider.select((v) => (v.channelId, v.spaceId)),
     );
     final elsewhere = activeChannelId != null && activeChannelId != channelId;
+    final currentChannel = spaceId == null
+        ? null
+        : ref.watch(
+            accordChannelsControllerProvider(serverKey, spaceId!).select(
+              (channels) =>
+                  channels?.firstWhereOrNull((c) => c.id == channelId),
+            ),
+          );
+    final stage = currentChannel?.type == 'stage';
+    final topic = currentChannel?.topic?.trim();
+    final userLimit = voiceUserLimit(currentChannel?.userLimit);
+    final occupancyLabel = (userLimit != null && userLimit > 0)
+        ? voiceOccupancyLabel(states.length, userLimit)
+        : null;
+    final channelFull = isVoiceChannelFull(states.length, userLimit);
     String? activeName;
     if (elsewhere && activeSpaceId != null) {
       activeName = ref.watch(
@@ -112,7 +129,7 @@ class VoiceLobbyBody extends ConsumerWidget {
                 .read(voiceControllerProvider.notifier)
                 .join(channelId, spaceId!),
       icon: const Icon(Icons.call),
-      label: const Text('Join Voice'),
+      label: Text(stage ? 'Join Stage' : 'Join Voice'),
     );
 
     final note = elsewhere
@@ -137,7 +154,7 @@ class VoiceLobbyBody extends ConsumerWidget {
         Row(
           children: [
             Icon(
-              Icons.volume_up,
+              stage ? Icons.podcasts : Icons.volume_up,
               size: compact ? 18 : 20,
               color: colors.primary,
             ),
@@ -145,7 +162,7 @@ class VoiceLobbyBody extends ConsumerWidget {
             Expanded(
               child: Text(
                 channelName == null || channelName!.isEmpty
-                    ? 'Voice channel'
+                    ? (stage ? 'Stage channel' : 'Voice channel')
                     : channelName!,
                 overflow: TextOverflow.ellipsis,
                 style:
@@ -155,9 +172,38 @@ class VoiceLobbyBody extends ConsumerWidget {
                         ?.copyWith(fontWeight: FontWeight.w700),
               ),
             ),
+            if (occupancyLabel != null)
+              Container(
+                key: const Key('voice-lobby-occupancy'),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: colors.background,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  channelFull ? '$occupancyLabel • Full' : occupancyLabel,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: channelFull ? colors.red : colors.gray,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
           ],
         ),
         const SizedBox(height: 4),
+        if (stage && topic != null && topic.isNotEmpty) ...[
+          Text(
+            topic,
+            maxLines: compact ? 1 : 2,
+            overflow: TextOverflow.ellipsis,
+            style:
+                (compact
+                        ? theme.textTheme.bodySmall
+                        : theme.textTheme.bodyMedium)
+                    ?.copyWith(color: colors.dirtyWhite),
+          ),
+          const SizedBox(height: 4),
+        ],
         Text(
           switch (states.length) {
             0 => "No one is here yet — you'd be the first.",
@@ -192,24 +238,34 @@ class VoiceLobbyBody extends ConsumerWidget {
           spacing: 8,
           runSpacing: 8,
           children: [
-            _PreJoinChip(
-              icon: selfMute ? Icons.mic_off : Icons.mic,
-              label: selfMute ? 'Joining muted' : 'Microphone will be live',
-            ),
-            const _PreJoinChip(
-              icon: Icons.videocam_off,
-              label: 'Camera starts off',
-            ),
-            if (!kIsWeb)
+            if (stage)
               const _PreJoinChip(
-                icon: Icons.screen_share_outlined,
-                label: 'Screen share available',
+                icon: Icons.groups,
+                label: 'You join the audience',
+              )
+            else ...[
+              _PreJoinChip(
+                icon: selfMute ? Icons.mic_off : Icons.mic,
+                label: selfMute ? 'Joining muted' : 'Microphone will be live',
               ),
+              const _PreJoinChip(
+                icon: Icons.videocam_off,
+                label: 'Camera starts off',
+              ),
+              if (canShareScreen)
+                const _PreJoinChip(
+                  icon: Icons.screen_share_outlined,
+                  label: 'Screen share available',
+                ),
+            ],
           ],
         ),
         SizedBox(height: compact ? 10 : 16),
         Text(
-          compact
+          stage
+              ? 'You listen from the audience. Raise your hand to ask to '
+                    'speak; a stage moderator can invite you up.'
+              : compact
               ? 'Turn your camera on or share a screen once you are in.'
               : 'Joining connects you to the call. Once in, you can mute, turn '
                     'your camera on, share a screen, and chat alongside the '

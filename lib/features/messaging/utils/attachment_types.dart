@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:bonfire/features/messaging/utils/voice_message.dart'
+    show isVoiceMessageFilename;
 import 'package:file_picker/file_picker.dart';
 
 /// How this client can render an attachment inline in the message list.
@@ -362,14 +364,28 @@ String resolveAttachmentMimeType(
 }) {
   final sniffed = sniffMimeType(bytes);
   final byExtension = attachmentTypeFor(filename)?.mimeType;
+  final normalizedPlatform = _isUselessMime(platformMimeType)
+      ? null
+      : platformMimeType!.trim().toLowerCase().split(';').first.trim();
   if (sniffed != null) {
     // A generic zip signature is weaker than a specific extension (.docx,
     // .apk and .epub are all zips), so let the table refine that one case.
-    if (sniffed != 'application/zip') return sniffed;
-    return byExtension ?? sniffed;
+    if (sniffed == 'application/zip') return byExtension ?? sniffed;
+    // MP4 and WebM containers carry either video or audio-only tracks; magic
+    // bytes alone cannot distinguish them, so keep an audio extension or
+    // explicit audio MIME (such as a voice message recording).
+    if (sniffed == 'video/mp4' &&
+        (byExtension == 'audio/mp4' || normalizedPlatform == 'audio/mp4')) {
+      return 'audio/mp4';
+    }
+    if (sniffed == 'video/webm' &&
+        (byExtension == 'audio/webm' || normalizedPlatform == 'audio/webm')) {
+      return 'audio/webm';
+    }
+    return sniffed;
   }
-  if (!_isUselessMime(platformMimeType)) {
-    return platformMimeType!.trim().toLowerCase();
+  if (normalizedPlatform != null) {
+    return normalizedPlatform;
   }
   return byExtension ?? kFallbackMimeType;
 }
@@ -385,8 +401,19 @@ AttachmentPreview attachmentPreviewFor({
   String? contentType,
   String filename = '',
 }) {
-  if (!_isUselessMime(contentType)) {
-    final mime = contentType!.trim().toLowerCase().split(';').first.trim();
+  final mime = _isUselessMime(contentType)
+      ? null
+      : contentType!.trim().toLowerCase().split(';').first.trim();
+  // Voice messages recorded in MP4/WebM containers may arrive labelled as
+  // video/mp4 or video/webm; render them in the inline audio player.
+  if (isVoiceMessageFilename(filename) &&
+      (mime == null ||
+          mime.startsWith('audio/') ||
+          mime == 'video/mp4' ||
+          mime == 'video/webm')) {
+    return AttachmentPreview.audio;
+  }
+  if (mime != null) {
     final known = _previewByMime[mime];
     if (known != null) return known;
     if (mime.startsWith('image/')) return AttachmentPreview.image;

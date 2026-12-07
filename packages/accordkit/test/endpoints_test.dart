@@ -48,6 +48,27 @@ void main() {
       final result = await UsersApi(rest).listRelationships();
       expect((result.data as List).single, isA<AccordRelationship>());
     });
+
+    test('registerDevice puts the fingerprint', () async {
+      rest = mockRest(log: log, responder: (_) => http.Response('', 204));
+      final result = await UsersApi(rest).registerDevice('ab' * 32);
+      expect(req.method, 'PUT');
+      expect(req.url.path, '/api/v1/users/@me/device');
+      expect(req.jsonBody, {'device_fingerprint': 'ab' * 32});
+      expect(result.ok, isTrue);
+    });
+
+    test('registerDevice surfaces a banned-device 403', () async {
+      rest = mockRest(
+        log: log,
+        responder: (_) =>
+            jsonError('forbidden', 'this device is banned', status: 403),
+      );
+      final result = await UsersApi(rest).registerDevice('ab' * 32);
+      expect(result.ok, isFalse);
+      expect(result.statusCode, 403);
+      expect(result.error?.message, 'this device is banned');
+    });
   });
 
   group('SpacesApi', () {
@@ -252,6 +273,30 @@ void main() {
       expect(req.url.path,
           '/api/v1/channels/5/messages/10/reactions/${Uri.encodeComponent('👍')}/@me');
     });
+
+    test('addSuper puts encoded custom emoji to super-reactions', () async {
+      rest = mockRest(log: log, responder: (_) => jsonData(null));
+      await ReactionsApi(rest).addSuper('5', '10', 'party:42');
+      expect(req.method, 'PUT');
+      expect(req.url.path,
+          '/api/v1/channels/5/messages/10/super-reactions/party%3A42');
+    });
+
+    test('addSuper puts encoded unicode emoji to super-reactions', () async {
+      rest = mockRest(log: log, responder: (_) => jsonData(null));
+      await ReactionsApi(rest).addSuper('5', '10', '🔥');
+      expect(req.method, 'PUT');
+      expect(req.url.path,
+          '/api/v1/channels/5/messages/10/super-reactions/${Uri.encodeComponent('🔥')}');
+    });
+
+    test('removeSuper deletes encoded emoji from super-reactions', () async {
+      rest = mockRest(log: log, responder: (_) => jsonData(null));
+      await ReactionsApi(rest).removeSuper('5', '10', '🔥');
+      expect(req.method, 'DELETE');
+      expect(req.url.path,
+          '/api/v1/channels/5/messages/10/super-reactions/${Uri.encodeComponent('🔥')}');
+    });
   });
 
   group('MembersApi', () {
@@ -387,6 +432,49 @@ void main() {
       expect(req.method, 'POST');
       expect(req.url.path, '/api/v1/channels/5/call/cancel');
     });
+
+    test('updateStage patches @me hand raise and deserializes voice state',
+        () async {
+      rest = mockRest(
+          log: log,
+          responder: (_) => jsonData({
+                'user_id': '1',
+                'space_id': '7',
+                'channel_id': '5',
+                'session_id': 's1',
+                'suppress': true,
+                'request_to_speak_timestamp': '2026-10-24T10:00:00Z',
+              }));
+      final result = await VoiceApi(rest)
+          .updateStage('7', '@me', requestToSpeak: true);
+      expect(req.method, 'PATCH');
+      expect(req.url.path, '/api/v1/spaces/7/voice-states/@me');
+      expect(req.jsonBody, {'request_to_speak': true});
+      final vs = result.data as AccordVoiceState;
+      expect(vs.suppress, isTrue);
+      expect(vs.requestToSpeakTimestamp, '2026-10-24T10:00:00Z');
+    });
+
+    test('updateStage patches target suppress without request_to_speak',
+        () async {
+      rest = mockRest(
+          log: log,
+          responder: (_) => jsonData({
+                'user_id': '2',
+                'space_id': '7',
+                'channel_id': '5',
+                'session_id': 's2',
+                'suppress': false,
+              }));
+      final result =
+          await VoiceApi(rest).updateStage('7', '2', suppress: false);
+      expect(req.method, 'PATCH');
+      expect(req.url.path, '/api/v1/spaces/7/voice-states/2');
+      expect(req.jsonBody, {'suppress': false});
+      final vs = result.data as AccordVoiceState;
+      expect(vs.suppress, isFalse);
+      expect(vs.requestToSpeakTimestamp, isNull);
+    });
   });
 
   group('DirectoryApi', () {
@@ -442,6 +530,71 @@ void main() {
       final result = await AdminApi(rest).listUsers();
       expect(req.url.path, '/api/v1/admin/users');
       expect((result.data as List).single, isA<AccordUser>());
+    });
+
+    final banJson = {
+      'id': '30',
+      'fingerprint': 'cd' * 32,
+      'user_id': '5',
+      'username': 'spammer',
+      'reason': 'spam',
+      'banned_by': '1',
+      'created_at': '2026-10-01T00:00:00Z',
+    };
+
+    test('banUserDevices posts the reason and types the bans', () async {
+      rest = mockRest(
+        log: log,
+        responder: (_) => jsonData({
+          'banned': 1,
+          'bans': [banJson],
+        }),
+      );
+      final result = await AdminApi(rest).banUserDevices('5', reason: 'spam');
+      expect(req.method, 'POST');
+      expect(req.url.path, '/api/v1/admin/users/5/device-bans');
+      expect(req.jsonBody, {'reason': 'spam'});
+      final data = result.data as Map<String, dynamic>;
+      expect(data['banned'], 1);
+      final ban = (data['bans'] as List).single as AccordDeviceBan;
+      expect(ban.username, 'spammer');
+      expect(ban.fingerprint, 'cd' * 32);
+    });
+
+    test('banUserDevices omits a missing reason', () async {
+      rest = mockRest(
+        log: log,
+        responder: (_) => jsonData({'banned': 0, 'bans': []}),
+      );
+      await AdminApi(rest).banUserDevices('5');
+      expect(req.jsonBody ?? const {}, isEmpty);
+    });
+
+    test('listDeviceBans forwards paging and deserializes', () async {
+      rest = mockRest(
+        log: log,
+        responder: (_) => jsonData([
+          {...banJson, 'user_id': null, 'username': null, 'reason': null},
+        ]),
+      );
+      final result = await AdminApi(rest)
+          .listDeviceBans(query: {'after': '30', 'limit': 50});
+      expect(req.method, 'GET');
+      expect(req.url.path, '/api/v1/admin/device-bans');
+      expect(req.url.queryParameters['after'], '30');
+      expect(req.url.queryParameters['limit'], '50');
+      final ban = (result.data as List).single as AccordDeviceBan;
+      expect(ban.userId, isNull);
+      expect(ban.username, isNull);
+      expect(ban.toJson().containsKey('reason'), isFalse);
+    });
+
+    test('deleteDeviceBan deletes by id', () async {
+      rest = mockRest(log: log, responder: (_) => http.Response('', 204));
+      final result = await AdminApi(rest).deleteDeviceBan('30');
+      expect(req.method, 'DELETE');
+      expect(req.url.path, '/api/v1/admin/device-bans/30');
+      expect(result.ok, isTrue);
     });
   });
 
@@ -586,6 +739,26 @@ void main() {
       );
       final ok = await ReportsApi(rest).createDirect({});
       expect(ReportsApi.reportRouteMissing(ok), isFalse);
+    });
+  });
+
+  group('ChannelsApi', () {
+    test('ack omits manual flag by default', () async {
+      rest = mockRest(log: log, responder: (_) => jsonData(null));
+      final result = await ChannelsApi(rest).ack('5', '42');
+      expect(result.ok, isTrue);
+      expect(req.method, 'POST');
+      expect(req.url.path, '/api/v1/channels/5/ack');
+      expect(req.jsonBody, {'message_id': '42'});
+    });
+
+    test('ack includes manual: true when requested', () async {
+      rest = mockRest(log: log, responder: (_) => jsonData(null));
+      final result = await ChannelsApi(rest).ack('5', '0', manual: true);
+      expect(result.ok, isTrue);
+      expect(req.method, 'POST');
+      expect(req.url.path, '/api/v1/channels/5/ack');
+      expect(req.jsonBody, {'message_id': '0', 'manual': true});
     });
   });
 

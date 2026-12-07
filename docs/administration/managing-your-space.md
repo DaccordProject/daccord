@@ -68,6 +68,14 @@ You can set per-channel permission overrides for specific roles:
 2. Go to Permissions.
 3. Add a role and set permissions to **Allow**, **Inherit**, or **Deny** for each permission.
 
+## Welcome Screen
+
+Open **Welcome screen** in space settings (needs Manage Space) to greet members
+the first time they open the space. Write a short description and recommend up
+to five channels, each with an emoji and a reason to go there. Turn on **Show
+to new members** to enable it. Each member sees it once per space; tapping a
+recommended channel opens it.
+
 ## Invites
 
 See [Invites](invites.md) for details on inviting people to your server.
@@ -77,3 +85,39 @@ See [Invites](invites.md) for details on inviting people to your server.
 Open **Arcade** in space settings to enable reviewed games and manage the
 space's Arcade. See [Managing Arcade](managing-arcade.md) for channel placement,
 notifications, idle cleanup, and custom extensions.
+
+## Webhooks
+
+A webhook lets another service post into a text or announcement channel —
+monitoring alerts, download notifications, or CI results. In **Space Settings →
+Webhooks** (requires the **Manage Webhooks** permission):
+
+1. Click **New webhook**, give it a name, and pick the channel it posts in.
+2. Webhook URLs are masked by default. Confirm to reveal or copy the secret URL,
+   then paste it into the service's notification settings.
+3. From the **⋮** menu you can rename the webhook, move it to another channel,
+   change or remove its avatar, or delete it.
+
+Keep webhook URLs secret: anyone who has the URL can post in that channel.
+Deleting a webhook immediately stops its URL from working while keeping messages
+it already posted. Messages from webhooks and bot accounts show an **APP** badge
+next to the author name.
+
+## Events
+
+Plan things for the space — a movie night in a voice or stage channel, or a
+meetup somewhere else. The **Events** row at the top of the channel list shows
+how many are coming up, and turns red with **LIVE** while one is under way.
+
+- **Create event** (needs **Manage Events** or **Manage Space**): pick a voice
+  or stage channel or type an external location, a name, a description, when it
+  starts and (required for an external event) when it ends, and optionally a
+  cover image.
+- Anyone can click **Interested** — on desktop and mobile apps you receive a
+  notification when it starts. **Add to calendar** exports a `.ics` file for
+  your calendar app across desktop, mobile, and web.
+- Events start automatically at their start time and end at their end time (or
+  12 hours later if open-ended). Managers can also **Start now**, **End event**,
+  **Edit**, **Cancel event**, or **Delete** from the event's menu.
+- While a voice or stage event is live, **Join** puts you directly into its
+  channel.

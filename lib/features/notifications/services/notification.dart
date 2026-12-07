@@ -13,6 +13,14 @@ const _androidChannel = AndroidNotificationChannel(
   playSound: true,
 );
 
+const _eventsAndroidChannel = AndroidNotificationChannel(
+  'events',
+  'Events',
+  description: 'Events you are interested in starting.',
+  importance: Importance.high,
+  playSound: true,
+);
+
 bool _initialized = false;
 bool _permissionRequested = false;
 int _nextNotificationId = DateTime.now().millisecondsSinceEpoch.remainder(
@@ -84,6 +92,7 @@ Future<void> initializeNotifications() async {
         AndroidFlutterLocalNotificationsPlugin
       >();
   await androidPlugin?.createNotificationChannel(_androidChannel);
+  await androidPlugin?.createNotificationChannel(_eventsAndroidChannel);
 
   _initialized = true;
 }
@@ -120,6 +129,39 @@ Future<void> requestNotificationPermissions() async {
   } catch (error, stackTrace) {
     // A denied or unavailable permission must never take down a sign-in.
     debugPrint('requestNotificationPermissions failed: $error\n$stackTrace');
+  }
+}
+
+/// Tells the user a scheduled event they're interested in has started. Safe to
+/// call on any platform — no-ops on web or before [initializeNotifications].
+Future<void> showEventNotification({
+  required String title,
+  required String body,
+}) async {
+  if (UniversalPlatform.isWeb || !_initialized) return;
+
+  const details = NotificationDetails(
+    android: AndroidNotificationDetails(
+      'events',
+      'Events',
+      channelDescription: 'Events you are interested in starting.',
+      importance: Importance.high,
+      priority: Priority.high,
+    ),
+    iOS: DarwinNotificationDetails(),
+    macOS: DarwinNotificationDetails(),
+    linux: LinuxNotificationDetails(),
+  );
+
+  try {
+    await flutterLocalNotificationsPlugin.show(
+      _nextNotificationId++,
+      title,
+      body,
+      details,
+    );
+  } catch (error) {
+    debugPrint('Failed to show notification: $error');
   }
 }
 

@@ -140,4 +140,136 @@ void main() {
       greaterThan(0),
     );
   });
+
+  test(
+    'mark unread rewinds, holds against automatic reads, then releases',
+    () async {
+      final bodies = <Map<String, dynamic>>[];
+      final api = client((request) async {
+        bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+        return http.Response('{"data":null}', 200);
+      });
+      receive('10', mention: false);
+      receive('11', mention: false);
+      reads.acknowledge(api, 'channel', '11');
+      await settle();
+      expect(snapshot().isUnread('channel'), isFalse);
+
+      final ok = await reads.markUnreadFrom(
+        api,
+        'channel',
+        '10',
+        spaceId: 'space',
+      );
+      expect(ok, isTrue);
+      expect(snapshot().isUnread('channel'), isTrue);
+      expect(snapshot().entries['channel']?.spaceId, 'space');
+      expect(bodies.last, {'message_id': '10', 'manual': true});
+
+      // Automatic reads from the open pane are ignored while held...
+      reads.acknowledge(api, 'channel', '11');
+      await settle();
+      expect(snapshot().isUnread('channel'), isTrue);
+      expect(reads.isHeld('channel'), isTrue);
+
+      // ...until the user leaves the channel.
+      reads.releaseHold('channel');
+      reads.acknowledge(api, 'channel', '11');
+      await settle();
+      expect(snapshot().isUnread('channel'), isFalse);
+      expect(bodies.last, {'message_id': '11'});
+    },
+  );
+
+  test(
+    'explicit acknowledge with releaseHold clears a held channel',
+    () async {
+      final bodies = <Map<String, dynamic>>[];
+      final api = client((request) async {
+        bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+        return http.Response('{"data":null}', 200);
+      });
+      receive('10', mention: false);
+      receive('11', mention: false);
+      await reads.markUnreadFrom(api, 'channel', '10');
+      expect(reads.isHeld('channel'), isTrue);
+      expect(snapshot().isUnread('channel'), isTrue);
+
+      reads.acknowledge(api, 'channel', '11', releaseHold: true);
+      await settle();
+      expect(reads.isHeld('channel'), isFalse);
+      expect(snapshot().isUnread('channel'), isFalse);
+      expect(bodies.last, {'message_id': '11'});
+    },
+  );
+
+  test('a remote mark unread moves the read position back', () {
+    reads.markUnread('channel', spaceId: 'space', messageId: '20');
+    reads.applyRemoteRead('channel', '20');
+    expect(snapshot().isUnread('channel'), isFalse);
+    reads.applyRemoteUnread('channel', '19');
+    expect(snapshot().isUnread('channel'), isTrue);
+    expect(snapshot().entries['channel']?.spaceId, 'space');
+    // And a plain remote read clears it again.
+    reads.applyRemoteRead('channel', '20');
+    expect(snapshot().isUnread('channel'), isFalse);
+  });
+
+  test('remote mark unread works even before a local latest message is known', () {
+    reads.applyRemoteUnread('channel', '0', spaceId: 'space');
+    expect(snapshot().isUnread('channel'), isTrue);
+    expect(snapshot().entries['channel']?.spaceId, 'space');
+    // An older out-of-order remote read cannot clear a newer manual unread.
+    reads.applyRemoteUnread('channel', '10', spaceId: 'space');
+    reads.applyRemoteRead('channel', '9');
+    expect(snapshot().isUnread('channel'), isTrue);
+    // A newer remote read clears it.
+    reads.applyRemoteRead('channel', '11');
+    expect(snapshot().isUnread('channel'), isFalse);
+  });
+
+  test(
+    'degrades gracefully when an older server rejects manual ack',
+    () async {
+      var requests = 0;
+      final api = client((request) async {
+        requests++;
+        return http.Response('{"error":"invalid message_id"}', 400);
+      });
+      receive('10', mention: false);
+      reads.applyRemoteRead('channel', '10');
+      expect(snapshot().isUnread('channel'), isFalse);
+
+      final ok = await reads.markUnreadFrom(api, 'channel', '0');
+      await settle();
+      expect(ok, isFalse);
+      // Local device still keeps the channel unread without retrying endlessly.
+      expect(snapshot().isUnread('channel'), isTrue);
+      expect(requests, 1);
+
+      // Reconnecting against the older server (which dropped the rewind)
+      // reconciles cleanly back to read.
+      reads.hydrate(const []);
+      expect(snapshot().isUnread('channel'), isFalse);
+    },
+  );
+
+  test(
+    'READY after offline manual mark-unread rewinds when no ack is pending',
+    () {
+      receive('20', mention: false);
+      reads.applyRemoteRead('channel', '20');
+      expect(snapshot().isUnread('channel'), isFalse);
+
+      reads.hydrate(const [
+        ReadEntry(
+          channelId: 'channel',
+          spaceId: 'space',
+          lastMessageId: '20',
+          lastReadMessageId: '10',
+        ),
+      ]);
+      expect(snapshot().isUnread('channel'), isTrue);
+    },
+  );
 }
