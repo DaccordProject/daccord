@@ -535,7 +535,8 @@ class _ConnectedBody extends ConsumerWidget {
 
     final voice = ref.read(voiceControllerProvider.notifier);
     Widget tileWidget(_Tile t) => _VideoTile(
-      key: tileKeys.putIfAbsent(t.tileKey, GlobalKey.new),
+      key: ValueKey(t.tileKey),
+      videoKey: tileKeys.putIfAbsent(t.tileKey, GlobalKey.new),
       fullScreen: fullScreen,
       videoBuilder: videoBuilder,
       tile: t,
@@ -731,6 +732,7 @@ class _GridLayout extends StatelessWidget {
 class _VideoTile extends StatelessWidget {
   const _VideoTile({
     super.key,
+    required this.videoKey,
     required this.tile,
     required this.speaking,
     required this.spotlighted,
@@ -740,6 +742,10 @@ class _VideoTile extends StatelessWidget {
     this.videoBuilder,
   });
 
+  /// Stable key for the video renderer subtree so moving a tile between the
+  /// grid and spotlight reparents the renderer without disposing it (or
+  /// reparenting overlay-backed widgets like [Tooltip]).
+  final GlobalKey videoKey;
   final bool fullScreen;
   final Widget Function(VideoTrack track, bool isScreen)? videoBuilder;
   final _Tile tile;
@@ -756,7 +762,6 @@ class _VideoTile extends StatelessWidget {
     final colors = BonfireThemeExtension.of(context);
     final initial = accordInitial(tile.name);
     return GestureDetector(
-      key: ValueKey(tile.tileKey),
       onDoubleTap: onDoubleTap,
       child: Container(
         clipBehavior: Clip.antiAlias,
@@ -779,6 +784,7 @@ class _VideoTile extends StatelessWidget {
                   _LiveCard(tile: tile, onWatch: onToggleWatch)
                 else if (tile.track != null)
                   ValueListenableBuilder<int>(
+                    key: videoKey,
                     valueListenable: voiceFullScreenOpen,
                     builder: (context, openFullScreen, _) =>
                         fullScreen || openFullScreen == 0
