@@ -202,6 +202,10 @@ class _AccordLoginScreenState extends ConsumerState<AccordLoginScreen> {
         .read(accordAuthProvider.notifier)
         .fetchRegistrationPolicy(server);
     if (!mounted) return;
+    final currentBase = ServerUri.parseServerUrl(
+      _serverController.text.trim(),
+    )?.server?.baseUrl;
+    if (currentBase != server.baseUrl) return;
     setState(() {
       _policyFetchedServer = server.baseUrl;
       _registrationPolicy = policy;

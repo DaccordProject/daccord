@@ -339,7 +339,7 @@ class _AddServerDialogState extends ConsumerState<_AddServerDialog>
     final server = _server;
     if (server == null || _policyFetchedServer == server.baseUrl) return;
     final policy = await _auth.fetchRegistrationPolicy(server);
-    if (!mounted) return;
+    if (!mounted || _server?.baseUrl != server.baseUrl) return;
     setState(() {
       _policyFetchedServer = server.baseUrl;
       _registrationPolicy = policy;

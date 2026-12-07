@@ -144,7 +144,10 @@ class ServerUri {
   static ({String origin, String code})? _extractHttpInvitePath(String text) {
     final candidate = text.contains('://') ? text : 'https://$text';
     final uri = Uri.tryParse(candidate);
-    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
+    if (uri == null ||
+        (uri.scheme != 'https' && uri.scheme != 'http') ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
       return null;
     }
     final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
@@ -153,10 +156,7 @@ class ServerUri {
         !_isAlphanumeric(segments[1])) {
       return null;
     }
-    final origin = uri.hasPort
-        ? '${uri.scheme}://${uri.host}:${uri.port}'
-        : '${uri.scheme}://${uri.host}';
-    return (origin: origin, code: segments[1]);
+    return (origin: uri.origin, code: segments[1]);
   }
 
   /// Returns the first command-line argument that parses as a supported

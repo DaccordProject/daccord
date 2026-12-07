@@ -273,6 +273,20 @@ void main() {
       expect(parsed, isNotNull);
       expect(parsed!.server?.baseUrl, 'https://chat.example.com');
       expect(parsed.invite, 'AbCd1234');
+
+      final ipv6 = ServerUri.parseServerUrl(
+        'http://[::1]:8080/invite/AbCd1234',
+      );
+      expect(ipv6, isNotNull);
+      expect(ipv6!.server?.baseUrl, 'http://[::1]:8080');
+      expect(ipv6.invite, 'AbCd1234');
+
+      expect(
+        ServerUri.parseServerUrl(
+          'https://evil@chat.example.com/invite/AbCd1234',
+        )?.invite,
+        isNull,
+      );
     });
   });
 
