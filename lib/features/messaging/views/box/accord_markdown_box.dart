@@ -1,5 +1,6 @@
 import 'package:bonfire/features/messaging/views/message_media_gate.dart';
 import 'package:bonfire/shared/utils/external_url.dart';
+import 'package:bonfire/shared/utils/in_app_links.dart';
 import 'package:bonfire/shared/utils/platform.dart';
 import 'package:bonfire/shared/utils/style/markdown/stylesheet.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -93,6 +94,8 @@ class _AccordMarkdownBoxState extends State<AccordMarkdownBox> {
       },
       onTapLink: (href, title) async {
         if (href == null) return;
+        // Message and channel daccord://navigate links open directly in the app.
+        if (InAppLinks.open(href)) return;
         await openExternalUrl(context, href);
       },
     );

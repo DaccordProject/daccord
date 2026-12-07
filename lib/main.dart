@@ -24,6 +24,7 @@ import 'package:bonfire/features/developer/controllers/mcp_server_controller.dar
 import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:bonfire/router/controller.dart';
 import 'package:bonfire/shared/app_info.dart';
+import 'package:bonfire/shared/utils/in_app_links.dart';
 import 'package:bonfire/shared/components/app_lifecycle_ticker_mode.dart';
 import 'package:bonfire/shared/components/app_shell.dart';
 import 'package:bonfire/shared/utils/rest_result_ext.dart';
@@ -205,6 +206,7 @@ class _MainWindowState extends ConsumerState<MainWindow> {
   void initState() {
     super.initState();
     _initDeepLinks();
+    InAppLinks.register(_handleUri);
     // An embedded chat room is someone else's page: no app tour or release
     // notes on top of it.
     if (ref.read(embedModeProvider)) return;
@@ -223,6 +225,7 @@ class _MainWindowState extends ConsumerState<MainWindow> {
 
   @override
   void dispose() {
+    InAppLinks.unregister(_handleUri);
     _linkSub?.cancel();
     super.dispose();
   }

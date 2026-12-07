@@ -3,9 +3,11 @@ import 'package:bonfire/features/messaging/views/box/accord_embed_box.dart';
 import 'package:bonfire/features/messaging/views/box/accord_markdown_box.dart';
 import 'package:bonfire/features/messaging/views/box/accord_message_markup.dart';
 import 'package:bonfire/features/messaging/views/message_media_gate.dart';
+import 'package:bonfire/shared/utils/in_app_links.dart';
 import 'package:bonfire/theme/app_theme.dart';
 import 'package:bonfire/theme/theme.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -154,6 +156,75 @@ void main() {
       find.textContaining('Load external image from tracker.example'),
       findsNWidgets(2),
     );
+  });
+
+  testWidgets('a bare daccord://navigate link renders as a clickable link', (
+    tester,
+  ) async {
+    final opened = <Uri>[];
+    void record(Uri uri) => opened.add(uri);
+    InAppLinks.register(record);
+    addTearDown(() => InAppLinks.unregister(record));
+
+    await tester.pumpWidget(
+      _host(
+        AccordMarkdownBox(
+          content: 'see daccord://navigate/1/2?msg=3. now',
+          syntaxExtensions: accordMarkupSyntaxes(),
+          elementBuilders: accordMarkupBuilders(),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    TapGestureRecognizer? recognizer;
+    String? linkedText;
+    for (final element in find.byType(RichText).evaluate()) {
+      (element.widget as RichText).text.visitChildren((span) {
+        if (span is TextSpan &&
+            (span.text ?? '').contains('daccord://navigate/1/2?msg=3') &&
+            span.recognizer is TapGestureRecognizer) {
+          linkedText = span.text;
+          recognizer = span.recognizer! as TapGestureRecognizer;
+          return false;
+        }
+        return true;
+      });
+    }
+    expect(linkedText, 'daccord://navigate/1/2?msg=3');
+    expect(recognizer, isNotNull);
+    recognizer!.onTap?.call();
+    await tester.pump();
+    expect(opened.map((u) => u.toString()), ['daccord://navigate/1/2?msg=3']);
+  });
+
+  testWidgets('non-navigate daccord:// links stay plain text (not autolinked)', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        AccordMarkdownBox(
+          content: 'see daccord://invite/abc@chat.example now',
+          syntaxExtensions: accordMarkupSyntaxes(),
+          elementBuilders: accordMarkupBuilders(),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    var linked = false;
+    for (final element in find.byType(RichText).evaluate()) {
+      (element.widget as RichText).text.visitChildren((span) {
+        if (span is TextSpan &&
+            (span.text ?? '').contains('daccord://invite/') &&
+            span.recognizer != null) {
+          linked = true;
+          return false;
+        }
+        return true;
+      });
+    }
+    expect(linked, isFalse);
   });
 
   testWidgets('a -# line renders as smaller, dimmed subtext', (tester) async {
