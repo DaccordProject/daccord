@@ -11,6 +11,11 @@ class AccordSettings {
   /// Default master-server directory URL (matches the reference client).
   static const String defaultMasterServerUrl = 'https://master.daccord.gg';
 
+  /// Default push-to-talk key: the one left of "1" (` on QWERTY, ² on
+  /// AZERTY), as a USB HID usage (`PhysicalKeyboardKey.backquote`).
+  static const int defaultPushToTalkKey = 0x00070035;
+  static const String defaultPushToTalkKeyLabel = '`';
+
   /// Per-channel notification levels — `channel_id → 'all' | 'mentions' |
   /// 'nothing'`. Missing entries fall back to the global default ("mentions").
   /// Mirrors the reference client's `Config.set_channel_notification_level`.
@@ -86,6 +91,9 @@ class AccordSettings {
     this.voiceAfkTimeoutMinutes = defaultAfkTimeoutMinutes,
     this.voiceAfkAutoMove = true,
     this.voiceRelayOnly = false,
+    this.pushToTalk = false,
+    this.pushToTalkKey = defaultPushToTalkKey,
+    this.pushToTalkKeyLabel = defaultPushToTalkKeyLabel,
     this.screenShareAudio = true,
     this.voiceNoiseSuppression = true,
     this.voiceEchoCancellation = true,
@@ -214,6 +222,17 @@ class AccordSettings {
 
   /// Require TURN relay candidates for all voice/video media connections.
   final bool voiceRelayOnly;
+
+  /// Push-to-talk: the mic transmits only while [pushToTalkKey] is held (or
+  /// the hold-to-talk button is pressed).
+  final bool pushToTalk;
+
+  /// The push-to-talk key as a physical-key USB HID usage, so the binding
+  /// follows the key's position whatever the keyboard layout.
+  final int pushToTalkKey;
+
+  /// How [pushToTalkKey] is shown (its label on the layout used to bind it).
+  final String pushToTalkKeyLabel;
 
   /// Share the shared browser tab or screen's audio alongside the video where
   /// the platform supports capturing it (desktop browsers).
@@ -369,6 +388,9 @@ class AccordSettings {
     int? voiceAfkTimeoutMinutes,
     bool? voiceAfkAutoMove,
     bool? voiceRelayOnly,
+    bool? pushToTalk,
+    int? pushToTalkKey,
+    String? pushToTalkKeyLabel,
     bool? screenShareAudio,
     bool? voiceNoiseSuppression,
     bool? voiceEchoCancellation,
@@ -429,6 +451,9 @@ class AccordSettings {
           voiceAfkTimeoutMinutes ?? this.voiceAfkTimeoutMinutes,
       voiceAfkAutoMove: voiceAfkAutoMove ?? this.voiceAfkAutoMove,
       voiceRelayOnly: voiceRelayOnly ?? this.voiceRelayOnly,
+      pushToTalk: pushToTalk ?? this.pushToTalk,
+      pushToTalkKey: pushToTalkKey ?? this.pushToTalkKey,
+      pushToTalkKeyLabel: pushToTalkKeyLabel ?? this.pushToTalkKeyLabel,
       screenShareAudio: screenShareAudio ?? this.screenShareAudio,
       voiceNoiseSuppression:
           voiceNoiseSuppression ?? this.voiceNoiseSuppression,
@@ -620,6 +645,9 @@ class AccordSettings {
     'voiceAfkTimeoutMinutes': voiceAfkTimeoutMinutes,
     'voiceAfkAutoMove': voiceAfkAutoMove,
     'voiceRelayOnly': voiceRelayOnly,
+    'pushToTalk': pushToTalk,
+    'pushToTalkKey': pushToTalkKey,
+    'pushToTalkKeyLabel': pushToTalkKeyLabel,
     'screenShareAudio': screenShareAudio,
     'voiceNoiseSuppression': voiceNoiseSuppression,
     'voiceEchoCancellation': voiceEchoCancellation,
@@ -658,6 +686,7 @@ class AccordSettings {
 
   factory AccordSettings.fromJson(Map<dynamic, dynamic> json) {
     final master = (json['masterServerUrl'] as String?)?.trim();
+    final pttLabel = (json['pushToTalkKeyLabel'] as String?)?.trim();
     return AccordSettings(
       themePreset: AppThemePreset.fromName(json['themePreset'] as String?),
       accentColor: (json['accentColor'] as num?)?.toInt(),
@@ -690,6 +719,12 @@ class AccordSettings {
           defaultAfkTimeoutMinutes,
       voiceAfkAutoMove: json['voiceAfkAutoMove'] as bool? ?? true,
       voiceRelayOnly: json['voiceRelayOnly'] as bool? ?? false,
+      pushToTalk: json['pushToTalk'] as bool? ?? false,
+      pushToTalkKey:
+          (json['pushToTalkKey'] as num?)?.toInt() ?? defaultPushToTalkKey,
+      pushToTalkKeyLabel: (pttLabel == null || pttLabel.isEmpty)
+          ? defaultPushToTalkKeyLabel
+          : pttLabel,
       screenShareAudio: json['screenShareAudio'] as bool? ?? true,
       voiceNoiseSuppression: json['voiceNoiseSuppression'] as bool? ?? true,
       voiceEchoCancellation: json['voiceEchoCancellation'] as bool? ?? true,

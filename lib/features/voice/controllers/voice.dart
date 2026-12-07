@@ -14,6 +14,9 @@ import 'package:bonfire/features/voice/utils/audio_output_support.dart';
 import 'package:bonfire/features/voice/utils/voice_logic.dart';
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart'
+    show AppLifecycleListener, AppLifecycleState, EditableText, FocusManager;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -35,6 +38,7 @@ class VoiceConnection {
     this.selfStream = false,
     this.speakingUserIds = const {},
     this.isAfk = false,
+    this.pushToTalkActive = false,
     this.error,
     this.tick = 0,
   });
@@ -61,6 +65,10 @@ class VoiceConnection {
   /// `idle`.
   final bool isAfk;
 
+  /// Whether push-to-talk is currently transmitting (while the bound key or
+  /// hold-to-talk button is held, plus the brief release tail).
+  final bool pushToTalkActive;
+
   /// Transient error message for the voice bar (auto-dismissed by the UI).
   final String? error;
 
@@ -81,6 +89,7 @@ class VoiceConnection {
     bool? selfStream,
     Set<String>? speakingUserIds,
     bool? isAfk,
+    bool? pushToTalkActive,
     String? error,
     bool clearError = false,
     int? tick,
@@ -96,6 +105,7 @@ class VoiceConnection {
       selfStream: selfStream ?? this.selfStream,
       speakingUserIds: speakingUserIds ?? this.speakingUserIds,
       isAfk: isAfk ?? this.isAfk,
+      pushToTalkActive: pushToTalkActive ?? this.pushToTalkActive,
       error: clearError ? null : (error ?? this.error),
       tick: tick ?? this.tick,
     );
@@ -156,12 +166,21 @@ class VoiceController extends _$VoiceController {
           audioOutputDeviceId: s.audioOutputDeviceId,
           outputVolume: s.outputVolume,
           inputVolume: s.inputVolume,
+          pushToTalk: s.pushToTalk,
+          pushToTalkKey: s.pushToTalkKey,
           audio: voiceAudioOptionsOf(s),
         ),
       ),
       (prev, next) {
         if (prev?.afkTimeoutMinutes != next.afkTimeoutMinutes) {
           _syncAfk();
+        }
+        if (prev?.pushToTalk != next.pushToTalk) {
+          _resetPushToTalk(notifySession: false);
+          unawaited(_session?.setPushToTalk(next.pushToTalk));
+        } else if (prev?.pushToTalkKey != next.pushToTalkKey && _pttKeyHeld) {
+          _pttKeyHeld = false;
+          _syncPushToTalkPressed();
         }
         final session = _session;
         if (session == null || !state.isConnected) return;
@@ -182,7 +201,15 @@ class VoiceController extends _$VoiceController {
         }
       },
     );
+    final keyHookAttached = _attachKeyHook();
+    final lifecycleListener = _attachLifecycleListener();
     ref.onDispose(() {
+      if (keyHookAttached) {
+        HardwareKeyboard.instance.removeHandler(_onKeyEvent);
+      }
+      lifecycleListener?.dispose();
+      _releasePushToTalk?.cancel();
+      _releasePushToTalk = null;
       _afkMonitor?.dispose();
       _afkMonitor = null;
       _session?.dispose();
@@ -279,6 +306,8 @@ class VoiceController extends _$VoiceController {
       clearError: true,
     );
     final settings = ref.read(settingsControllerProvider);
+    _resetPushToTalk(notifySession: false);
+    await _session!.setPushToTalk(settings.pushToTalk);
     // Flag the live call *before* the media session comes up, so no chime can
     // reconfigure the platform audio session underneath it.
     soundManager.voiceSessionActive = true;
@@ -330,6 +359,7 @@ class VoiceController extends _$VoiceController {
     final channelId = state.channelId;
     if (channelId == null) return;
     _reconnectAttempted = false;
+    _resetPushToTalk(notifySession: false);
     await _session?.disconnect();
     soundManager.voiceSessionActive = false;
     await _client?.voice.leave(channelId);
@@ -342,6 +372,7 @@ class VoiceController extends _$VoiceController {
   void setMute(bool muted) {
     _afkMonitor?.markActivity();
     if (!state.isConnected) return;
+    if (muted) _resetPushToTalk(notifySession: true);
     state = state.copyWith(selfMute: muted);
     soundManager.play(muted ? 'mute' : 'unmute');
     _sendVoiceStateUpdate();
@@ -492,6 +523,7 @@ class VoiceController extends _$VoiceController {
     if (!state.isConnected) return;
     if (leftChannel != null && state.channelId != leftChannel) return;
     _reconnectAttempted = false;
+    _resetPushToTalk(notifySession: false);
     await _session?.disconnect();
     soundManager.voiceSessionActive = false;
     state = const VoiceConnection();
@@ -503,7 +535,141 @@ class VoiceController extends _$VoiceController {
     ..onTracksChanged = _onSessionTracksChanged
     ..onRemoteStreamChanged = _onRemoteStreamChanged
     ..onStateChanged = _onSessionStateChanged
-    ..onDisconnected = _onSessionDisconnected;
+    ..onDisconnected = _onSessionDisconnected
+    ..setPushToTalk(ref.read(settingsControllerProvider).pushToTalk);
+
+  /// Pending close of the push-to-talk mic after release.
+  Timer? _releasePushToTalk;
+
+  bool _pttKeyHeld = false;
+  bool _pttButtonHeld = false;
+
+  /// Hooks [_onKeyEvent] into the app-wide keyboard. Returns false where no
+  /// services binding exists (pure-Dart tests), which have no keyboard anyway.
+  bool _attachKeyHook() {
+    try {
+      HardwareKeyboard.instance.addHandler(_onKeyEvent);
+      return true;
+    } on FlutterError {
+      return false;
+    }
+  }
+
+  /// Releases a held keyboard push-to-talk key if the app loses focus, since
+  /// the OS may swallow the matching key-up event while unfocused.
+  AppLifecycleListener? _attachLifecycleListener() {
+    try {
+      return AppLifecycleListener(
+        onStateChange: (lifecycleState) {
+          if (lifecycleState != AppLifecycleState.resumed && _pttKeyHeld) {
+            _pttKeyHeld = false;
+            _syncPushToTalkPressed();
+          }
+        },
+      );
+    } on FlutterError {
+      return null;
+    }
+  }
+
+  bool _isTextInputFocused() {
+    try {
+      final context = FocusManager.instance.primaryFocus?.context;
+      if (context == null) return false;
+      return context.widget is EditableText ||
+          context.findAncestorWidgetOfExactType<EditableText>() != null;
+    } on FlutterError {
+      return false;
+    }
+  }
+
+  /// Global key hook for push-to-talk. Never consumes the event, so the key
+  /// still behaves normally in text fields; non-modifier keys are suppressed
+  /// while a text input has focus.
+  bool _onKeyEvent(KeyEvent event) {
+    if (event is KeyRepeatEvent || !state.isConnected) return false;
+    final settings = ref.read(settingsControllerProvider);
+    if (!settings.pushToTalk ||
+        event.physicalKey.usbHidUsage != settings.pushToTalkKey) {
+      return false;
+    }
+    if (event is KeyDownEvent) {
+      if (!shouldTriggerPushToTalkKeyDown(
+        usbHidUsage: event.physicalKey.usbHidUsage,
+        textInputFocused: _isTextInputFocused(),
+      )) {
+        return false;
+      }
+      if (!_pttKeyHeld) {
+        _pttKeyHeld = true;
+        _syncPushToTalkPressed();
+      }
+    } else if (event is KeyUpEvent) {
+      if (_pttKeyHeld) {
+        _pttKeyHeld = false;
+        _syncPushToTalkPressed();
+      }
+    }
+    return false;
+  }
+
+  /// Hold-to-talk button pressed or released. Releasing keeps the mic open for
+  /// [pushToTalkReleaseDelay] so the last word isn't clipped.
+  void setPushToTalkPressed(bool pressed) {
+    _pttButtonHeld = pressed;
+    _syncPushToTalkPressed();
+  }
+
+  void _syncPushToTalkPressed() {
+    final session = _session;
+    final enabled = ref.read(settingsControllerProvider).pushToTalk;
+    if (!state.isConnected || state.selfMute || !enabled) {
+      _resetPushToTalk(notifySession: session != null);
+      return;
+    }
+    final held = _pttKeyHeld || _pttButtonHeld;
+    if (held) {
+      _releasePushToTalk?.cancel();
+      _releasePushToTalk = null;
+      _afkMonitor?.markActivity();
+      if (!state.pushToTalkActive) {
+        state = state.copyWith(pushToTalkActive: true);
+      }
+      if (session != null) {
+        unawaited(session.setPushToTalkPressed(true));
+      }
+    } else {
+      if (!state.pushToTalkActive && _releasePushToTalk == null) return;
+      _releasePushToTalk?.cancel();
+      _releasePushToTalk = Timer(pushToTalkReleaseDelay, () {
+        _releasePushToTalk = null;
+        if (!state.isConnected) return;
+        if (state.pushToTalkActive) {
+          state = state.copyWith(pushToTalkActive: false);
+        }
+        final current = _session;
+        if (current != null) {
+          unawaited(current.setPushToTalkPressed(false));
+        }
+      });
+    }
+  }
+
+  void _resetPushToTalk({required bool notifySession}) {
+    _releasePushToTalk?.cancel();
+    _releasePushToTalk = null;
+    _pttKeyHeld = false;
+    _pttButtonHeld = false;
+    if (state.pushToTalkActive) {
+      state = state.copyWith(pushToTalkActive: false);
+    }
+    if (notifySession) {
+      final session = _session;
+      if (session != null) {
+        unawaited(session.setPushToTalkPressed(false));
+      }
+    }
+  }
 
   /// High-frequency speaker churn (many times per second while anyone talks):
   /// only push a new state when the speaking set actually changed.
@@ -637,9 +803,10 @@ class VoiceController extends _$VoiceController {
   bool _micActive() {
     final session = _session;
     if (session == null || state.selfMute) return false;
+    final settings = ref.read(settingsControllerProvider);
+    if (settings.pushToTalk && !state.pushToTalkActive) return false;
     if (session.localIsSpeaking) return true;
-    final threshold = ref.read(settingsControllerProvider).speakingThreshold;
-    return session.localAudioLevel >= threshold;
+    return session.localAudioLevel >= settings.speakingThreshold;
   }
 
   void _onAfkChanged(bool afk) {

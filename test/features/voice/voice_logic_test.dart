@@ -20,6 +20,37 @@ void main() {
     });
   });
 
+  group('micTransmits', () {
+    test('follows the mute state when push-to-talk is off', () {
+      expect(
+        micTransmits(micWanted: true, pushToTalk: false, pttPressed: false),
+        isTrue,
+      );
+      expect(
+        micTransmits(micWanted: false, pushToTalk: false, pttPressed: true),
+        isFalse,
+      );
+    });
+
+    test('push-to-talk transmits only while pressed', () {
+      expect(
+        micTransmits(micWanted: true, pushToTalk: true, pttPressed: false),
+        isFalse,
+      );
+      expect(
+        micTransmits(micWanted: true, pushToTalk: true, pttPressed: true),
+        isTrue,
+      );
+    });
+
+    test('push-to-talk never overrides a self-mute', () {
+      expect(
+        micTransmits(micWanted: false, pushToTalk: true, pttPressed: true),
+        isFalse,
+      );
+    });
+  });
+
   group('VoiceAudioOptions', () {
     test('defaults keep every platform filter on at 96 kbps, no DTX, RED', () {
       const audio = VoiceAudioOptions();
@@ -82,6 +113,53 @@ void main() {
       expect(
         voiceAudioOptionsOf(const AccordSettings()),
         const VoiceAudioOptions(),
+      );
+    });
+  });
+
+  group('push-to-talk text-input focus guard', () {
+    test('allows function keys and Ctrl/Alt/Meta while typing', () {
+      expect(isPushToTalkAllowedWhileTyping(0x0007003a), isTrue); // F1
+      expect(isPushToTalkAllowedWhileTyping(0x00070045), isTrue); // F12
+      expect(isPushToTalkAllowedWhileTyping(0x00070068), isTrue); // F13
+      expect(isPushToTalkAllowedWhileTyping(0x00070073), isTrue); // F24
+      expect(isPushToTalkAllowedWhileTyping(0x000700e0), isTrue); // Control L
+      expect(isPushToTalkAllowedWhileTyping(0x000700e4), isTrue); // Control R
+      expect(isPushToTalkAllowedWhileTyping(0x000700e2), isTrue); // Alt L
+      expect(isPushToTalkAllowedWhileTyping(0x000700e6), isTrue); // Alt R
+      expect(isPushToTalkAllowedWhileTyping(0x000700e3), isTrue); // Meta L
+      expect(isPushToTalkAllowedWhileTyping(0x000700e7), isTrue); // Meta R
+    });
+
+    test('suppresses printable keys and Shift while typing', () {
+      expect(isPushToTalkAllowedWhileTyping(0x00070035), isFalse); // Backquote
+      expect(isPushToTalkAllowedWhileTyping(0x00070019), isFalse); // V
+      expect(isPushToTalkAllowedWhileTyping(0x0007002c), isFalse); // Space
+      expect(isPushToTalkAllowedWhileTyping(0x000700e1), isFalse); // Shift L
+      expect(isPushToTalkAllowedWhileTyping(0x000700e5), isFalse); // Shift R
+    });
+
+    test('triggers any key when no text input is focused', () {
+      expect(
+        shouldTriggerPushToTalkKeyDown(
+          usbHidUsage: 0x00070035,
+          textInputFocused: false,
+        ),
+        isTrue,
+      );
+      expect(
+        shouldTriggerPushToTalkKeyDown(
+          usbHidUsage: 0x00070035,
+          textInputFocused: true,
+        ),
+        isFalse,
+      );
+      expect(
+        shouldTriggerPushToTalkKeyDown(
+          usbHidUsage: 0x00070042, // F9
+          textInputFocused: true,
+        ),
+        isTrue,
       );
     });
   });

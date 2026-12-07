@@ -103,6 +103,36 @@ void main() {
     });
   });
 
+  group('push to talk', () {
+    test('defaults to off on the key left of 1', () {
+      final c = makeContainer();
+      expect(stateOf(c).pushToTalk, isFalse);
+      expect(stateOf(c).pushToTalkKey, AccordSettings.defaultPushToTalkKey);
+      expect(
+        stateOf(c).pushToTalkKeyLabel,
+        AccordSettings.defaultPushToTalkKeyLabel,
+      );
+    });
+
+    test('binding persists across a controller rebuild', () {
+      final c = makeContainer();
+      controllerOf(c)
+        ..setPushToTalk(true)
+        ..setPushToTalkKey(0x00070019, 'V');
+      final rebuilt = makeContainer();
+      expect(stateOf(rebuilt).pushToTalk, isTrue);
+      expect(stateOf(rebuilt).pushToTalkKey, 0x00070019);
+      expect(stateOf(rebuilt).pushToTalkKeyLabel, 'V');
+    });
+
+    test('blank key label falls back to question mark', () {
+      final c = makeContainer();
+      controllerOf(c).setPushToTalkKey(0x00070042, '   ');
+      expect(stateOf(c).pushToTalkKey, 0x00070042);
+      expect(stateOf(c).pushToTalkKeyLabel, '?');
+    });
+  });
+
   group('acceptRules', () {
     test('records acceptance and survives a controller rebuild', () {
       final c1 = makeContainer();

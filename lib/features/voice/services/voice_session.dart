@@ -43,6 +43,13 @@ class VoiceSession {
   /// platform honours setting volume on a capture track.
   double _inputGain = 1;
 
+  /// Whether the user wants the mic live (i.e. not self-muted).
+  bool _micWanted = false;
+
+  /// Push-to-talk: the mic only transmits while [_pttPressed].
+  bool _pushToTalk = false;
+  bool _pttPressed = false;
+
   /// Microphone processing/quality preferences, applied to every capture.
   VoiceAudioOptions _audio = const VoiceAudioOptions();
 
@@ -288,6 +295,8 @@ class VoiceSession {
     VoiceAudioOptions? audio,
   }) async {
     _deafened = selfDeaf;
+    _micWanted = !selfMute;
+    _pttPressed = false;
     _outputGain = voiceGain(outputVolume);
     _inputGain = voiceGain(inputVolume);
     if (audio != null) _audio = audio;
@@ -326,6 +335,7 @@ class VoiceSession {
           _audio.captureOptions(captureDeviceId),
         );
       } catch (e) {
+        _micWanted = false;
         _micError = describeMicFailure(e);
         debugPrint('LiveKit mic capture failed: $e');
       }
@@ -345,6 +355,7 @@ class VoiceSession {
         await _publishMic(room, track);
       }
       if (selfDeaf) await _applyDeafen(true);
+      await _applyTransmitGate();
       await _applyOutputDevice(audioOutputDeviceId);
       await _applyOutputGain();
       await _applyInputGain();
@@ -375,6 +386,7 @@ class VoiceSession {
         publishOptions: _audio.publishOptions,
       );
     } catch (e) {
+      _micWanted = false;
       _micError = describeMicFailure(e);
       debugPrint('LiveKit mic publish failed: $e');
       await _releaseTrack(track);
@@ -450,6 +462,8 @@ class VoiceSession {
   /// Leaves the channel (local intent — no auto-reconnect) but keeps the
   /// [Room] alive for reuse.
   Future<void> disconnect() async {
+    _pttPressed = false;
+    _micWanted = false;
     _watchedStreams.clear();
     final room = _room;
     if (room == null) return;
@@ -473,6 +487,7 @@ class VoiceSession {
   Future<String?> setMicEnabled(bool enabled) async {
     final participant = _room?.localParticipant;
     if (participant == null) return null;
+    _micWanted = enabled;
     try {
       final hasMic =
           participant.getTrackPublicationBySource(TrackSource.microphone) !=
@@ -520,11 +535,14 @@ class VoiceSession {
         _micError = null;
         // Unmuting restarts the capture track, which drops the applied gain.
         await _applyInputGain();
+        // In push-to-talk mode an unmute only arms the mic; the key opens it.
+        await _applyTransmitGate();
       }
       return null;
     } catch (e) {
       debugPrint('LiveKit mic toggle failed: $e');
       if (!enabled) return null;
+      _micWanted = false;
       return _micError = describeMicFailure(e);
     }
   }
@@ -732,27 +750,29 @@ class VoiceSession {
     await _guardMedia('input device', () async {
       if (deviceId.isNotEmpty) await rtc.Helper.selectAudioInput(deviceId);
       _inputDeviceId = normalizeDeviceId(deviceId);
-      final wasEnabled = participant.isMicrophoneEnabled();
+      final shouldCapture = _micWanted || participant.isMicrophoneEnabled();
       final captureOptions = _audio.captureOptions(_inputDeviceId);
       final track = _localMicTrack;
       if (track is LocalAudioTrack) {
         track.currentOptions = captureOptions;
-        if (wasEnabled) {
+        if (shouldCapture) {
           await track.restartTrack(captureOptions);
           _captureOptionsDirty = false;
           await _applyInputGain();
+          await _applyTransmitGate();
         } else {
           _captureOptionsDirty = true;
         }
         return;
       }
-      if (wasEnabled) {
+      if (shouldCapture) {
         await participant.setMicrophoneEnabled(false);
         await participant.setMicrophoneEnabled(
           true,
           audioCaptureOptions: captureOptions,
         );
         await _applyInputGain();
+        await _applyTransmitGate();
       }
     });
   }
@@ -762,6 +782,40 @@ class VoiceSession {
   /// web, which is where the settings page offers the picker.
   Future<void> setAudioOutputDevice(String deviceId) =>
       _applyOutputDevice(deviceId);
+
+  /// Switches push-to-talk on or off. On, the mic stays closed until
+  /// [setPushToTalkPressed]`(true)`; off, it follows the mute state again.
+  Future<void> setPushToTalk(bool enabled) async {
+    _pushToTalk = enabled;
+    _pttPressed = false;
+    await _applyTransmitGate();
+  }
+
+  /// The push-to-talk key (or button) went down / up.
+  Future<void> setPushToTalkPressed(bool pressed) async {
+    if (_pttPressed == pressed) return;
+    _pttPressed = pressed;
+    await _applyTransmitGate();
+  }
+
+  /// Opens or closes the published mic for push-to-talk without stopping the
+  /// capture, so pressing the key transmits instantly. A self-muted mic is left
+  /// alone: push-to-talk never overrides mute.
+  Future<void> _applyTransmitGate() async {
+    final track = _localMicTrack;
+    if (track is! LocalAudioTrack || !_micWanted) return;
+    final open = micTransmits(
+      micWanted: _micWanted,
+      pushToTalk: _pushToTalk,
+      pttPressed: _pttPressed,
+    );
+    await _guardMedia(
+      'push-to-talk',
+      () => open
+          ? track.unmute(stopOnMute: false)
+          : track.mute(stopOnMute: false),
+    );
+  }
 
   /// Applies new microphone processing and quality preferences. Processing
   /// changes restart an active capture immediately (or defer until unmute

@@ -15,6 +15,42 @@ import 'package:livekit_client/livekit_client.dart'
 double voiceGain(num volumePercent) =>
     (volumePercent / 100).clamp(0.0, 2.0).toDouble();
 
+/// Whether the microphone should transmit right now: the user hasn't muted
+/// it, and in push-to-talk mode the key or hold-to-talk button is active.
+bool micTransmits({
+  required bool micWanted,
+  required bool pushToTalk,
+  required bool pttPressed,
+}) => micWanted && (!pushToTalk || pttPressed);
+
+/// Delay before push-to-talk closes the mic after release, so the end of the
+/// last word isn't clipped.
+const Duration pushToTalkReleaseDelay = Duration(milliseconds: 200);
+
+/// Whether the physical key [usbHidUsage] may trigger push-to-talk even while
+/// a text input has focus: non-typing modifier keys (Ctrl, Alt, Meta) and
+/// function keys (F1–F24). Printable keys (including the default backquote)
+/// and Shift are suppressed while typing.
+bool isPushToTalkAllowedWhileTyping(int usbHidUsage) {
+  final isFunctionKey =
+      (usbHidUsage >= 0x0007003a && usbHidUsage <= 0x00070045) || // F1–F12
+      (usbHidUsage >= 0x00070068 && usbHidUsage <= 0x00070073); // F13–F24
+  if (isFunctionKey) return true;
+  return usbHidUsage == 0x000700e0 || // Control Left
+      usbHidUsage == 0x000700e2 || // Alt Left
+      usbHidUsage == 0x000700e3 || // Meta Left
+      usbHidUsage == 0x000700e4 || // Control Right
+      usbHidUsage == 0x000700e6 || // Alt Right
+      usbHidUsage == 0x000700e7; // Meta Right
+}
+
+/// Whether a push-to-talk key press should open transmission given the current
+/// text-input focus state.
+bool shouldTriggerPushToTalkKeyDown({
+  required int usbHidUsage,
+  required bool textInputFocused,
+}) => !textInputFocused || isPushToTalkAllowedWhileTyping(usbHidUsage);
+
 /// Publish options for a screen share's sound: music bitrate in stereo and no
 /// DTX, which would cut quiet passages of a video or game.
 const AudioPublishOptions screenShareAudioPublishOptions = AudioPublishOptions(

@@ -5,6 +5,8 @@ import 'package:bonfire/features/authentication/repositories/accord_auth.dart';
 import 'package:bonfire/features/member/controllers/accord_members.dart';
 import 'package:bonfire/features/server/controllers/connections.dart';
 import 'package:bonfire/features/server/models/accord_server.dart';
+import 'package:bonfire/features/settings/controllers/settings.dart';
+import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/user/controllers/accord_users.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
@@ -91,6 +93,11 @@ class _FakeMembers extends AccordMembersController {
       const {};
 }
 
+class _FakeSettings extends SettingsController {
+  @override
+  AccordSettings build() => const AccordSettings();
+}
+
 Future<void> _pumpVoiceView(
   WidgetTester tester, {
   required Map<String, AccordVoiceState> states,
@@ -115,6 +122,7 @@ Future<void> _pumpVoiceView(
       overrides: [
         accordAuthProvider.overrideWith(() => _FakeAuth(client)),
         connectionsControllerProvider.overrideWith(_ActiveConnections.new),
+        settingsControllerProvider.overrideWith(_FakeSettings.new),
         voiceControllerProvider.overrideWith(
           () => _ConnectedVoice(watched: watched),
         ),
