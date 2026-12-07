@@ -134,8 +134,8 @@ class SettingsController extends _$SettingsController {
     _update(state.copyWith(videoFps: fps));
   }
 
-  /// Sets the screen-share capture resolution index (0 = 720p, 1 = 1080p,
-  /// 2 = 1440p). Independent of the camera resolution.
+  /// Sets the screen-share capture resolution index (0 = 480p, 1 = 720p,
+  /// 2 = 1080p, 3 = 1440p, 4 = 2160p). Independent of the camera resolution.
   void setScreenShareResolution(int index) => _update(
     state.copyWith(
       screenShareResolution: index.clamp(
@@ -168,6 +168,9 @@ class SettingsController extends _$SettingsController {
 
   void setVoiceRelayOnly(bool enabled) =>
       _update(state.copyWith(voiceRelayOnly: enabled));
+
+  void setScreenShareAudio(bool enabled) =>
+      _update(state.copyWith(screenShareAudio: enabled));
 
   void setInputVolume(int volume) =>
       _update(state.copyWith(inputVolume: volume.clamp(0, 200)));

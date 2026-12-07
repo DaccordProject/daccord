@@ -355,14 +355,16 @@ void main() {
     test('the selection survives a controller rebuild', () {
       final c1 = makeContainer();
       controllerOf(c1)
-        ..setScreenShareResolution(1)
+        ..setScreenShareResolution(2)
         ..setScreenShareFps(30)
-        ..setScreenShareMotionPriority(false);
+        ..setScreenShareMotionPriority(false)
+        ..setScreenShareAudio(false);
 
       final s = stateOf(makeContainer());
-      expect(s.screenShareResolution, 1);
+      expect(s.screenShareResolution, 2);
       expect(s.screenShareFps, 30);
       expect(s.screenShareMotionPriority, isFalse);
+      expect(s.screenShareAudio, isFalse);
     });
 
     test('changing screen-share quality leaves the camera alone', () {
@@ -370,7 +372,7 @@ void main() {
       controllerOf(c)
         ..setVideoResolution(2)
         ..setVideoFps(30)
-        ..setScreenShareResolution(0)
+        ..setScreenShareResolution(1)
         ..setScreenShareFps(60);
       final s = stateOf(c);
       expect(s.videoResolution, 2);

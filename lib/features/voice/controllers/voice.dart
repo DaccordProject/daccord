@@ -10,6 +10,7 @@ import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/features/voice/services/afk_monitor.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
+import 'package:bonfire/features/voice/utils/audio_output_support.dart';
 import 'package:bonfire/features/voice/utils/voice_logic.dart';
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
@@ -417,6 +418,7 @@ class VoiceController extends _$VoiceController {
         fps: settings.screenShareFps,
         bitrate: settings.screenShareBitrate,
         motionPriority: settings.screenShareMotionPriority,
+        withAudio: canShareScreenAudio && settings.screenShareAudio,
       );
       if (started != true) return;
     } else {

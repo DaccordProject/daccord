@@ -26,11 +26,13 @@ class AccordSettings {
   static const List<int> videoFpsOptions = [15, 30, 60];
 
   /// Screen-share capture resolution labels, indexed by [screenShareResolution].
-  /// Separate from the camera ladder: 480p makes shared UI text unreadable.
+  /// 480p is available for weak uplinks; shared text is harder to read at it.
   static const List<String> screenShareResolutionLabels = [
+    '480p',
     '720p',
     '1080p',
     '1440p',
+    '2160p (4K)',
   ];
 
   /// Selectable screen-share frame rates.
@@ -38,7 +40,7 @@ class AccordSettings {
 
   /// Default screen-share resolution index (720p): roughly half the pixel rate
   /// of 1080p60, so most machines and links can sustain it at 60 fps.
-  static const int defaultScreenShareResolution = 0;
+  static const int defaultScreenShareResolution = 1;
 
   /// Default screen-share frame rate; see [screenShareFps].
   static const int defaultScreenShareFps = 60;
@@ -84,6 +86,7 @@ class AccordSettings {
     this.voiceAfkTimeoutMinutes = defaultAfkTimeoutMinutes,
     this.voiceAfkAutoMove = true,
     this.voiceRelayOnly = false,
+    this.screenShareAudio = true,
     this.recentEmoji = const [],
     this.masterServerUrl = defaultMasterServerUrl,
     this.channelNotifications = const <String, String>{},
@@ -153,7 +156,8 @@ class AccordSettings {
   final int videoFps;
 
   /// Screen-share capture resolution index into [screenShareResolutionLabels]
-  /// (0 = 720p, 1 = 1080p, 2 = 1440p), independent of [videoResolution].
+  /// (0 = 480p, 1 = 720p, 2 = 1080p, 3 = 1440p, 4 = 2160p), independent of
+  /// [videoResolution].
   final int screenShareResolution;
 
   /// Screen-share capture frame rate (one of [screenShareFpsOptions]).
@@ -204,6 +208,10 @@ class AccordSettings {
 
   /// Require TURN relay candidates for all voice/video media connections.
   final bool voiceRelayOnly;
+
+  /// Share the shared browser tab or screen's audio alongside the video where
+  /// the platform supports capturing it (desktop browsers).
+  final bool screenShareAudio;
 
   /// Most-recently-used emoji tokens (unicode chars or `name:id` custom refs),
   /// most-recent first.
@@ -335,6 +343,7 @@ class AccordSettings {
     int? voiceAfkTimeoutMinutes,
     bool? voiceAfkAutoMove,
     bool? voiceRelayOnly,
+    bool? screenShareAudio,
     List<String>? recentEmoji,
     String? masterServerUrl,
     Map<String, String>? channelNotifications,
@@ -388,6 +397,7 @@ class AccordSettings {
           voiceAfkTimeoutMinutes ?? this.voiceAfkTimeoutMinutes,
       voiceAfkAutoMove: voiceAfkAutoMove ?? this.voiceAfkAutoMove,
       voiceRelayOnly: voiceRelayOnly ?? this.voiceRelayOnly,
+      screenShareAudio: screenShareAudio ?? this.screenShareAudio,
       recentEmoji: recentEmoji ?? this.recentEmoji,
       masterServerUrl: masterServerUrl ?? this.masterServerUrl,
       channelNotifications: channelNotifications ?? this.channelNotifications,
@@ -464,10 +474,14 @@ class AccordSettings {
   /// [screenShareResolution].
   (int, int) get screenShareDimensions {
     switch (screenShareResolution) {
-      case 1:
-        return (1920, 1080);
+      case 0:
+        return (854, 480);
       case 2:
+        return (1920, 1080);
+      case 3:
         return (2560, 1440);
+      case 4:
+        return (3840, 2160);
       default:
         return (1280, 720);
     }
@@ -502,8 +516,10 @@ class AccordSettings {
   /// rates scale sub-linearly: less-correlated frames each cost more.
   int get screenShareBitrate {
     final base = switch (screenShareResolution) {
-      1 => 6000000, // 1080p60
-      2 => 9000000, // 1440p60
+      0 => 1500000, // 480p60
+      2 => 6000000, // 1080p60
+      3 => 9000000, // 1440p60
+      4 => 16000000, // 2160p60
       _ => 3000000, // 720p60
     };
     final scale = screenShareFps <= 15
@@ -547,7 +563,7 @@ class AccordSettings {
     'sfxVolume': sfxVolume,
     'videoResolution': videoResolution,
     'videoFps': videoFps,
-    'screenShareResolution': screenShareResolution,
+    'screenShareQuality': screenShareResolution,
     'screenShareFps': screenShareFps,
     'screenShareMotionPriority': screenShareMotionPriority,
     'audioInputDeviceId': audioInputDeviceId,
@@ -559,6 +575,7 @@ class AccordSettings {
     'voiceAfkTimeoutMinutes': voiceAfkTimeoutMinutes,
     'voiceAfkAutoMove': voiceAfkAutoMove,
     'voiceRelayOnly': voiceRelayOnly,
+    'screenShareAudio': screenShareAudio,
     'recentEmoji': recentEmoji,
     'masterServerUrl': masterServerUrl,
     'channelNotifications': channelNotifications,
@@ -602,12 +619,7 @@ class AccordSettings {
       videoFps: (json['videoFps'] as num?)?.toInt() ?? 30,
       // Missing screen-share keys use the motion-friendly defaults, not the
       // camera values.
-      screenShareResolution:
-          (json['screenShareResolution'] as num?)?.toInt().clamp(
-            0,
-            screenShareResolutionLabels.length - 1,
-          ) ??
-          defaultScreenShareResolution,
+      screenShareResolution: _screenShareQualityFrom(json),
       screenShareFps:
           screenShareFpsOptions.contains(
             (json['screenShareFps'] as num?)?.toInt(),
@@ -627,6 +639,7 @@ class AccordSettings {
           defaultAfkTimeoutMinutes,
       voiceAfkAutoMove: json['voiceAfkAutoMove'] as bool? ?? true,
       voiceRelayOnly: json['voiceRelayOnly'] as bool? ?? false,
+      screenShareAudio: json['screenShareAudio'] as bool? ?? true,
       recentEmoji: [
         for (final e in (json['recentEmoji'] as List? ?? const []))
           e.toString(),
@@ -703,4 +716,16 @@ class AccordSettings {
           defaultChannelListWidth,
     );
   }
+}
+
+/// Decodes the saved screen-share quality. `screenShareQuality` indexes the
+/// ladder with 480p at 0; the older `screenShareResolution` started at 720p,
+/// one step up. Out-of-range values are clamped; nothing saved uses the
+/// default.
+int _screenShareQualityFrom(Map<dynamic, dynamic> json) {
+  final current = (json['screenShareQuality'] as num?)?.toInt();
+  final legacy = (json['screenShareResolution'] as num?)?.toInt();
+  final index = current ?? (legacy == null ? null : legacy + 1);
+  if (index == null) return AccordSettings.defaultScreenShareResolution;
+  return index.clamp(0, AccordSettings.screenShareResolutionLabels.length - 1);
 }

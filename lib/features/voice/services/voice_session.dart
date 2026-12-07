@@ -398,40 +398,41 @@ class VoiceSession {
     int? fps,
     int? bitrate,
     bool motionPriority = true,
+    bool withAudio = false,
   }) async {
     final participant = _room?.localParticipant;
     if (participant == null) return false;
 
     if (!enabled) {
-      await _guardMedia(
-        'screen share',
-        () => participant.setScreenShareEnabled(false),
-      );
+      await _guardMedia('screen share', () async {
+        await participant.setScreenShareEnabled(false);
+        final screenAudio = participant.getTrackPublicationBySource(
+          TrackSource.screenShareAudio,
+        );
+        if (screenAudio != null) {
+          await participant.removePublishedTrack(screenAudio.sid);
+        }
+      });
       return true;
     }
 
-    final resolvedFps = fps ?? defaultScreenShareFps;
-    final resolvedBitrate = bitrate ?? defaultScreenShareBitrate;
-    final dimensions = (width != null && height != null)
-        ? VideoDimensions(width, height)
-        : const VideoDimensions(1280, 720);
-    final encoding = VideoEncoding(
-      maxBitrate: resolvedBitrate,
-      maxFramerate: resolvedFps,
-    );
-    final options = ScreenShareCaptureOptions(
-      sourceId: (sourceId != null && sourceId.isNotEmpty) ? sourceId : null,
-      maxFrameRate: resolvedFps.toDouble(),
-      params: VideoParameters(dimensions: dimensions, encoding: encoding),
+    final config = buildScreenShareCaptureConfig(
+      sourceId: sourceId,
+      width: width,
+      height: height,
+      fps: fps,
+      bitrate: bitrate,
+      withAudio: withAudio,
     );
 
     return _guardMedia(
       'screen share',
       () => _publishScreenShare(
         participant,
-        options: options,
-        encoding: encoding,
+        options: config.options,
+        encoding: config.encoding,
         motionPriority: motionPriority,
+        withAudio: withAudio,
       ),
     );
   }
@@ -452,6 +453,7 @@ class VoiceSession {
     required ScreenShareCaptureOptions options,
     required VideoEncoding encoding,
     required bool motionPriority,
+    bool withAudio = false,
   }) async {
     // Games want frames; slides/code want pixels. LiveKit's own default for a
     // screen-share track is `maintainResolution`, i.e. exactly the wrong half
@@ -468,24 +470,49 @@ class VoiceSession {
     if (existing != null || isIOS) {
       await participant.setScreenShareEnabled(
         true,
+        captureScreenAudio: withAudio && !isIOS,
         screenShareCaptureOptions: options,
       );
       await _applyScreenShareDegradation(participant, degradation);
       return;
     }
 
-    final track = await LocalVideoTrack.createScreenShareTrack(options);
-    await participant.publishVideoTrack(
-      track,
-      publishOptions: VideoPublishOptions(
-        screenShareEncoding: encoding,
-        // One layer, all of the budget. Simulcast would split the bitrate
-        // across a half-resolution duplicate and double the encode cost — a
-        // bad trade when the whole point is sustaining 60 fps at full detail.
-        simulcast: false,
-        degradationPreference: degradation,
-      ),
-    );
+    // With audio, the platform capture prompt may also return the shared
+    // tab/screen sound (desktop browsers); elsewhere it is video only.
+    final tracks = withAudio
+        ? await LocalVideoTrack.createScreenShareTracksWithAudio(options)
+        : <LocalTrack>[await LocalVideoTrack.createScreenShareTrack(options)];
+    final track = tracks.whereType<LocalVideoTrack>().first;
+    final audioTracks = tracks.whereType<LocalAudioTrack>().toList();
+    try {
+      await participant.publishVideoTrack(
+        track,
+        publishOptions: VideoPublishOptions(
+          screenShareEncoding: encoding,
+          // One layer, all of the budget. Simulcast would split the bitrate
+          // across a half-resolution duplicate and double the encode cost — a
+          // bad trade when the whole point is sustaining 60 fps at full detail.
+          simulcast: false,
+          degradationPreference: degradation,
+        ),
+      );
+    } catch (_) {
+      for (final t in tracks) {
+        await _releaseTrack(t);
+      }
+      rethrow;
+    }
+    for (final audio in audioTracks) {
+      try {
+        await participant.publishAudioTrack(
+          audio,
+          publishOptions: screenShareAudioPublishOptions,
+        );
+      } catch (e) {
+        debugPrint('LiveKit screen-share audio publish failed: $e');
+        await _releaseTrack(audio);
+      }
+    }
   }
 
   /// Applies [preference] to the published screen-share sender, for the paths
@@ -705,6 +732,35 @@ class VoiceSession {
       debugPrint('LiveKit teardown error: $e');
     }
   }
+}
+
+/// Builds the [ScreenShareCaptureOptions] and [VideoEncoding] for a screen
+/// share from the chosen target dimensions, frame rate, and bitrate ceiling.
+({ScreenShareCaptureOptions options, VideoEncoding encoding})
+buildScreenShareCaptureConfig({
+  String? sourceId,
+  int? width,
+  int? height,
+  int? fps,
+  int? bitrate,
+  bool withAudio = false,
+}) {
+  final resolvedFps = fps ?? defaultScreenShareFps;
+  final resolvedBitrate = bitrate ?? defaultScreenShareBitrate;
+  final dimensions = (width != null && height != null)
+      ? VideoDimensions(width, height)
+      : const VideoDimensions(1280, 720);
+  final encoding = VideoEncoding(
+    maxBitrate: resolvedBitrate,
+    maxFramerate: resolvedFps,
+  );
+  final options = ScreenShareCaptureOptions(
+    sourceId: (sourceId != null && sourceId.isNotEmpty) ? sourceId : null,
+    maxFrameRate: resolvedFps.toDouble(),
+    captureScreenAudio: withAudio,
+    params: VideoParameters(dimensions: dimensions, encoding: encoding),
+  );
+  return (options: options, encoding: encoding);
 }
 
 /// Keep the policy explicit on every initial connection and reconnect.
