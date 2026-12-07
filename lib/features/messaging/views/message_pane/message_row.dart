@@ -549,11 +549,9 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
       null => false,
     };
     final authorName = _authorName;
+    final desktopLayout = shouldUseDesktopLayout(context);
     final showHoverActions =
-        !(_editing ||
-            widget.selecting ||
-            ephemeral ||
-            !shouldUseDesktopLayout(context));
+        !(_editing || widget.selecting || ephemeral || !desktopLayout);
     Widget hoverActionsFor(bool hovered) => _HoverActions(
       // Floated (see below), the bar is only built while hovered, so it
       // doesn't need to fade itself out.
@@ -600,29 +598,37 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
             ? null
             : (d) => _showActionsMenu(message, d.globalPosition),
         onTap: widget.selecting ? widget.onToggleSelected : null,
-        child: Container(
-          padding: widget.mentionsMe
-              ? EdgeInsets.fromLTRB(13, topGap, 6, bottomGap)
-              : EdgeInsets.only(top: topGap, bottom: bottomGap),
-          decoration: widget.selected
-              ? BoxDecoration(color: colors.primary.withValues(alpha: 0.14))
-              : widget.highlighted
-              ? BoxDecoration(
-                  color: colors.primary.withValues(alpha: 0.22),
-                  border: widget.mentionsMe
-                      ? Border(
-                          left: BorderSide(color: colors.primary, width: 3),
-                        )
-                      : null,
-                )
-              : widget.mentionsMe
-              ? BoxDecoration(
-                  color: colors.primary.withValues(alpha: 0.08),
-                  border: Border(
-                    left: BorderSide(color: colors.primary, width: 3),
-                  ),
-                )
-              : null,
+        child: ValueListenableBuilder<bool>(
+          valueListenable: _hover,
+          builder: (_, hovered, child) => Container(
+            padding: widget.mentionsMe
+                ? EdgeInsets.fromLTRB(13, topGap, 6, bottomGap)
+                : EdgeInsets.only(top: topGap, bottom: bottomGap),
+            decoration: widget.selected
+                ? BoxDecoration(color: colors.primary.withValues(alpha: 0.14))
+                : widget.highlighted
+                ? BoxDecoration(
+                    color: colors.primary.withValues(alpha: 0.22),
+                    border: widget.mentionsMe
+                        ? Border(
+                            left: BorderSide(color: colors.primary, width: 3),
+                          )
+                        : null,
+                  )
+                : widget.mentionsMe
+                ? BoxDecoration(
+                    color: colors.primary.withValues(alpha: 0.08),
+                    border: Border(
+                      left: BorderSide(color: colors.primary, width: 3),
+                    ),
+                  )
+                : hovered && desktopLayout
+                ? BoxDecoration(
+                    color: Color.lerp(colors.background, colors.darkGray, 0.18),
+                  )
+                : const BoxDecoration(),
+            child: child,
+          ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1217,7 +1223,9 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
             )
             .ensure,
       );
-      final content = accordMessageText(referenced, authorName: name);
+      final content = plainMessagePreview(
+        accordMessageText(referenced, authorName: name),
+      );
       preview = content.isEmpty
           ? (referenced.stickers.isNotEmpty
                 ? referenced.stickers.map((s) => s.name).join(', ')

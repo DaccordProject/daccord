@@ -687,7 +687,7 @@ void main() {
             suppressed: true,
             stage: true,
           ),
-          child: const VoiceBar(),
+          child: const VoiceBar(showAudioControls: true),
         ),
       );
       await tester.pump();

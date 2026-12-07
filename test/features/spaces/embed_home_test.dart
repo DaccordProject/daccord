@@ -150,15 +150,19 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('the full app shows the space rail and account switching', (
+  testWidgets('the full app shows the space rail and user panel controls', (
     tester,
   ) async {
     await mount(tester);
     expect(find.byTooltip('Direct messages'), findsOneWidget);
-    expect(find.byTooltip('Switch account'), findsOneWidget);
     expect(find.byTooltip('Explore public spaces'), findsOneWidget);
-    expect(find.byTooltip('Settings'), findsOneWidget);
-    expect(find.byTooltip('Log out'), findsOneWidget);
+    expect(find.byKey(const Key('user-panel')), findsOneWidget);
+    expect(find.byTooltip('User settings'), findsOneWidget);
+
+    await tester.tap(find.text('operator'));
+    await tester.pumpAndSettle();
+    expect(find.text('Switch account'), findsOneWidget);
+    expect(find.text('Log out'), findsOneWidget);
   });
 
   testWidgets('embed mode keeps only the signed-in user\'s own controls', (
@@ -168,6 +172,7 @@ void main() {
     expect(find.byTooltip('Switch account'), findsNothing);
     expect(find.byTooltip('Explore public spaces'), findsNothing);
     expect(find.byTooltip('Direct messages'), findsNothing);
+    expect(find.byKey(const Key('user-panel')), findsNothing);
     expect(find.byTooltip('Settings'), findsOneWidget);
     expect(find.byTooltip('Log out'), findsOneWidget);
   });

@@ -21,6 +21,7 @@ import 'package:bonfire/features/channels/utils/channel_sort.dart';
 import 'package:bonfire/features/developer/services/mcp_home_bridge.dart';
 import 'package:bonfire/features/member/controllers/accord_members.dart';
 import 'package:bonfire/features/member/views/accord_member_list.dart';
+import 'package:bonfire/features/member/views/accord_member_popout.dart';
 import 'package:bonfire/features/member/views/profile_extras.dart'
     show StreamerModeBar;
 import 'package:bonfire/features/member/views/remote_origin_badge.dart';
@@ -57,6 +58,7 @@ import 'package:bonfire/features/spaces/views/welcome_screen.dart'
     show WelcomeScreenGate;
 import 'package:bonfire/features/spaces/views/rail_draggable.dart';
 import 'package:bonfire/features/user/views/self_status_button.dart';
+import 'package:bonfire/features/user/views/user_panel.dart';
 import 'package:bonfire/features/user/views/accord_direct_messages.dart';
 import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:bonfire/features/settings/models/accord_settings.dart';
@@ -74,6 +76,7 @@ import 'package:bonfire/shared/components/horizontal_wheel_scroll.dart';
 import 'package:bonfire/shared/components/server_unreachable.dart';
 import 'package:bonfire/shared/app_info.dart';
 import 'package:bonfire/shared/models/server_entity_key.dart';
+import 'package:bonfire/shared/utils/platform.dart';
 import 'package:bonfire/shared/utils/pointer_anchor.dart';
 import 'package:bonfire/shared/utils/rest_result_ext.dart';
 import 'package:bonfire/shared/utils/text_prompt_dialog.dart';
@@ -168,6 +171,7 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
     _pendingChannelName = widget.initialChannelName;
     _pendingMessageId = widget.initialMessageId;
     mcpHomeBridge.registerAll(_mcpNavHandlers());
+    trackMemberPopoutAnchor();
     trackPointerAnchor();
     HardwareKeyboard.instance.addHandler(_onGlobalKey);
     // Landing here directly — a web reload or a shared `/spaces?channel=…`
@@ -205,6 +209,8 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
 
   @override
   void dispose() {
+    threadPanelHost.attached = false;
+    threadPanelHost.close();
     HardwareKeyboard.instance.removeHandler(_onGlobalKey);
     mcpHomeBridge.clear();
     accordVisibleChannel = null;
@@ -805,6 +811,8 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
 
     final shownSpaceId = effectiveSpaceId;
 
+    void switchAccount() => context.push('/switcher');
+    void openSettings() => context.push('/settings');
     Future<void> logout() async {
       if (!await confirmLogout(context)) return;
       if (!context.mounted) return;
@@ -814,24 +822,19 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
     // Embedded on another site (lib/features/embed/embed_mode.dart): one space,
     // so the space list, DMs, discovery and account switching give way to a
     // compact account column.
-    final rail = ref.watch(embedModeProvider)
-        ? _EmbedRail(
-            onOpenSettings: () => context.push('/settings'),
-            onLogout: logout,
-          )
+    final embed = ref.watch(embedModeProvider);
+    final rail = embed
+        ? _EmbedRail(onOpenSettings: openSettings, onLogout: logout)
         : OnboardingAnchor(
             anchor: OnboardingAnchorId.spaceRail,
             child: _SpaceRail(
               selectedSpaceId: effectiveSpaceId,
               onSelect: _selectSpace,
               onAddServer: () => showAddServerDialog(context),
-              onSwitchAccount: () => context.push('/switcher'),
-              onOpenSettings: () => context.push('/settings'),
-              onLogout: logout,
             ),
           );
 
-    Widget channelList({required bool inDrawer}) => OnboardingAnchor(
+    Widget channelListBody({required bool inDrawer}) => OnboardingAnchor(
       anchor: OnboardingAnchorId.channelList,
       child: _ChannelList(
         spaceId: effectiveSpaceId,
@@ -840,6 +843,7 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
             ?.name,
         channels: channels,
         selectedChannelId: shownChannelId,
+        showVoiceAudioControls: embed,
         onSearchSelect: (selection) {
           _openSearchSelection(selection);
           if (inDrawer) _scaffoldKey.currentState?.closeDrawer();
@@ -854,6 +858,19 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
               },
       ),
     );
+
+    Widget channelList({required bool inDrawer}) => embed
+        ? channelListBody(inDrawer: inDrawer)
+        : Column(
+            children: [
+              Expanded(child: channelListBody(inDrawer: inDrawer)),
+              UserPanel(
+                onOpenSettings: openSettings,
+                onSwitchAccount: switchAccount,
+                onLogout: logout,
+              ),
+            ],
+          );
 
     // [membersButton] is the escape hatch for the medium layout, where the
     // roster has been pushed into the end drawer to keep the message column
@@ -931,6 +948,18 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
             _expandedLayout = null;
           }
           final layout = _expandedLayout ?? resolved;
+          // Threads open beside the channel only on desktop layouts with enough
+          // horizontal room to keep the message column readable.
+          final threadPanelWidth =
+              !expanded &&
+                  layout.showsSidebarInline &&
+                  shouldUseDesktopLayout(context)
+              ? resolveThreadPanelWidth(
+                  width: constraints.maxWidth,
+                  channelListWidth: layout.channelListWidth,
+                )
+              : null;
+          threadPanelHost.attached = threadPanelWidth != null;
           if (layout.showsSidebarInline) {
             final channelWidth = layout.channelListWidth;
             final panes = Stack(
@@ -976,11 +1005,28 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
                         expanded: expanded,
                       ),
                     ),
-                    if (!expanded &&
-                        layout.showsMemberListInline &&
-                        hasMembers &&
-                        _memberListVisible)
-                      AccordMemberList(spaceId: effectiveSpaceId),
+                    if (!expanded)
+                      ValueListenableBuilder<ThreadPanelRequest?>(
+                        valueListenable: threadPanelHost,
+                        builder: (context, thread, _) {
+                          // An open thread for the active channel takes the
+                          // member list's place on wide desktop layouts.
+                          if (threadPanelWidth != null &&
+                              thread != null &&
+                              thread.channelId == shownChannelId) {
+                            return _ThreadSidePanel(
+                              request: thread,
+                              width: threadPanelWidth,
+                            );
+                          }
+                          if (layout.showsMemberListInline &&
+                              hasMembers &&
+                              _memberListVisible) {
+                            return AccordMemberList(spaceId: effectiveSpaceId);
+                          }
+                          return const SizedBox.shrink();
+                        },
+                      ),
                   ],
                 ),
                 pip,
@@ -1139,4 +1185,37 @@ AccordChannel? resolveDeepLinkChannel(
   if (channelName == null || channelName.isEmpty) return null;
   final matches = channels.where((channel) => channel.name == channelName);
   return matches.length == 1 ? matches.single : null;
+}
+
+/// A thread shown beside the active channel on desktop layouts, filling a
+/// responsive column with a divider along its left edge.
+class _ThreadSidePanel extends StatelessWidget {
+  const _ThreadSidePanel({required this.request, required this.width});
+
+  final ThreadPanelRequest request;
+  final double width;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = BonfireThemeExtension.of(context);
+    return Container(
+      key: ValueKey('thread-panel-${request.root.id}'),
+      width: width,
+      decoration: BoxDecoration(
+        color: colors.background,
+        border: Border(left: BorderSide(color: colors.foreground)),
+      ),
+      child: AccordThreadPane(
+        key: ValueKey(request.root.id),
+        channelId: request.channelId,
+        spaceId: request.spaceId,
+        root: request.root,
+        canManageMessages: request.canManageMessages,
+        onUserTap: request.onUserTap,
+        onUserContextMenu: request.onUserContextMenu,
+        panel: true,
+        onClose: threadPanelHost.close,
+      ),
+    );
+  }
 }

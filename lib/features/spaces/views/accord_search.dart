@@ -339,7 +339,9 @@ class _SearchDialogState extends ConsumerState<_SearchDialog>
           user: users[message.authorId],
           ensure: ensureUser,
         );
-        final content = accordMessageText(message, authorName: name);
+        final content = plainMessagePreview(
+          accordMessageText(message, authorName: name),
+        );
         final channelName = channels
             ?.firstWhereOrNull((c) => c.id == message.channelId)
             ?.name;

@@ -47,7 +47,7 @@ class _EmbedRail extends StatelessWidget {
     final colors = BonfireThemeExtension.of(context);
     return Container(
       width: 72,
-      color: colors.background,
+      color: colors.darkGray,
       child: Column(
         children: [
           const Spacer(),
@@ -74,9 +74,6 @@ class _SpaceRail extends ConsumerWidget {
     required this.selectedSpaceId,
     required this.onSelect,
     required this.onAddServer,
-    required this.onSwitchAccount,
-    required this.onOpenSettings,
-    required this.onLogout,
   });
 
   final String? selectedSpaceId;
@@ -84,9 +81,6 @@ class _SpaceRail extends ConsumerWidget {
   /// Called with the owning server's connection key and the selected space id.
   final void Function(String serverKey, String spaceId) onSelect;
   final VoidCallback onAddServer;
-  final VoidCallback onSwitchAccount;
-  final VoidCallback onOpenSettings;
-  final VoidCallback onLogout;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -145,7 +139,7 @@ class _SpaceRail extends ConsumerWidget {
       ),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-        child: Divider(color: colors.darkGray, height: 2, thickness: 2),
+        child: Divider(color: colors.foreground, height: 2, thickness: 2),
       ),
     ];
     // A drop zone for the track at [anchorId] (null = end of the list), so a
@@ -253,7 +247,7 @@ class _SpaceRail extends ConsumerWidget {
 
     return Container(
       width: 72,
-      color: colors.background,
+      color: colors.darkGray,
       child: Column(
         children: [
           Expanded(
@@ -262,30 +256,12 @@ class _SpaceRail extends ConsumerWidget {
               children: railItems,
             ),
           ),
+          // Status, account switching, settings and log out live in UserPanel
+          // at the foot of the channel column.
           IconButton(
             tooltip: 'Explore public spaces',
             onPressed: () => showAccordDiscovery(context),
-            icon: Icon(Icons.explore, size: 22, color: colors.dirtyWhite),
-          ),
-          const SelfStatusButton(),
-          IconButton(
-            tooltip: 'Switch account',
-            onPressed: onSwitchAccount,
-            icon: Icon(
-              Icons.switch_account,
-              color: colors.dirtyWhite,
-              size: 20,
-            ),
-          ),
-          IconButton(
-            tooltip: 'Settings',
-            onPressed: onOpenSettings,
-            icon: Icon(Icons.settings, color: colors.dirtyWhite, size: 20),
-          ),
-          IconButton(
-            tooltip: 'Log out',
-            onPressed: onLogout,
-            icon: Icon(Icons.logout, color: colors.dirtyWhite, size: 20),
+            icon: Icon(Icons.explore, size: 22, color: colors.green),
           ),
           const SizedBox(height: 8),
         ],

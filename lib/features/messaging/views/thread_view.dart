@@ -9,6 +9,7 @@ import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:bonfire/shared/utils/client_access.dart';
 import 'package:bonfire/features/channels/controllers/accord_channels.dart';
 import 'package:bonfire/features/spaces/controllers/spaces.dart';
+import 'package:bonfire/features/spaces/models/home_layout.dart';
 import 'package:bonfire/features/member/controllers/accord_members.dart';
 import 'package:bonfire/features/member/utils/member_display.dart';
 import 'package:bonfire/features/user/controllers/accord_users.dart';
@@ -24,6 +25,7 @@ import 'package:bonfire/features/spaces/utils/message_time.dart';
 import 'package:bonfire/shared/components/async_state_views.dart';
 import 'package:bonfire/shared/components/context_menu.dart';
 import 'package:bonfire/shared/utils/confirm_dialog.dart';
+import 'package:bonfire/shared/utils/platform.dart';
 import 'package:bonfire/shared/utils/rest_result_ext.dart';
 import 'package:bonfire/shared/utils/restore_failed_send.dart';
 import 'package:bonfire/theme/theme.dart';
@@ -31,15 +33,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Opens a thread/forum-post view as a modal dialog: the [root] message at the
-/// top, its replies below, and a composer that posts replies into the thread
-/// (`thread_id`). Used for ad-hoc threads off regular messages; forum channels
-/// embed [AccordThreadPane] inline in the message area instead.
+/// Opens a thread/forum-post view: the [root] message at the top, its replies
+/// below, and a composer that posts replies into the thread (`thread_id`). Used
+/// for ad-hoc threads off regular messages; forum channels embed
+/// [AccordThreadPane] inline in the message area instead.
 ///
 /// [canManageMessages] gates moderator actions (delete others' replies). When
 /// the root post is edited or deleted from inside the view the returned future
 /// completes with a [ThreadResult] so the caller (the forum index) can refresh
 /// its row; `null` means nothing changed.
+///
+/// On desktop layouts, when the home screen hosts a side panel with room for it
+/// and [context] is not itself inside a dialog, the thread opens in that side
+/// panel beside the channel instead of a modal; the future then completes when
+/// the panel closes. On mobile/narrow layouts it opens as a centered dialog.
 Future<ThreadResult?> showAccordThread(
   BuildContext context, {
   required String channelId,
@@ -49,9 +56,26 @@ Future<ThreadResult?> showAccordThread(
   ValueChanged<AccordUser>? onUserTap,
   void Function(AccordUser user, Offset? globalPosition)? onUserContextMenu,
 }) {
+  final inDialog = ModalRoute.of(context) is PopupRoute;
+  final hasSidePanelRoom =
+      shouldUseDesktopLayout(context) &&
+      MediaQuery.sizeOf(context).width >= kHomeThreadPanelBreakpoint;
+  if (hasSidePanelRoom && threadPanelHost.attached && !inDialog) {
+    final request = ThreadPanelRequest(
+      channelId: channelId,
+      spaceId: spaceId,
+      root: root,
+      canManageMessages: canManageMessages,
+      onUserTap: onUserTap,
+      onUserContextMenu: onUserContextMenu,
+    );
+    threadPanelHost.open(request);
+    return request._done.future;
+  }
   return showDialog<ThreadResult>(
     context: context,
     builder: (dialogContext) => Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 560, maxHeight: 680),
         child: AccordThreadPane(
@@ -68,6 +92,52 @@ Future<ThreadResult?> showAccordThread(
     ),
   );
 }
+
+/// A thread shown in the home screen's desktop side panel.
+class ThreadPanelRequest {
+  ThreadPanelRequest({
+    required this.channelId,
+    required this.spaceId,
+    required this.root,
+    required this.canManageMessages,
+    this.onUserTap,
+    this.onUserContextMenu,
+  });
+
+  final String channelId;
+  final String? spaceId;
+  final AccordMessage root;
+  final bool canManageMessages;
+  final ValueChanged<AccordUser>? onUserTap;
+  final void Function(AccordUser user, Offset? globalPosition)?
+  onUserContextMenu;
+  final Completer<ThreadResult?> _done = Completer<ThreadResult?>();
+}
+
+/// The side-panel slot the home screen offers threads. [attached] is set by the
+/// home screen while its layout has room for the side panel.
+class ThreadPanelHost extends ValueNotifier<ThreadPanelRequest?> {
+  ThreadPanelHost() : super(null);
+
+  bool attached = false;
+
+  void open(ThreadPanelRequest request) {
+    final previous = value;
+    value = request;
+    if (previous != null && !previous._done.isCompleted) {
+      previous._done.complete(null);
+    }
+  }
+
+  void close([ThreadResult? result]) {
+    final current = value;
+    if (current == null) return;
+    value = null;
+    if (!current._done.isCompleted) current._done.complete(result);
+  }
+}
+
+final threadPanelHost = ThreadPanelHost();
 
 /// The outcome of a thread view, reported back to the forum index so it can
 /// reflect a root-post edit or removal without a full reload.
@@ -103,6 +173,7 @@ class AccordThreadPane extends ConsumerStatefulWidget {
     this.onUserTap,
     this.onUserContextMenu,
     this.dialog = false,
+    this.panel = false,
   });
 
   final String channelId;
@@ -117,6 +188,10 @@ class AccordThreadPane extends ConsumerStatefulWidget {
   /// When true, renders with dialog chrome (close icon, shrink-wrapped); when
   /// false, fills the available area with a back arrow.
   final bool dialog;
+
+  /// When true (the home screen's side panel), fills the column like the inline
+  /// view but closes with an × like the dialog.
+  final bool panel;
 
   @override
   ConsumerState<AccordThreadPane> createState() => _AccordThreadPaneState();
@@ -427,9 +502,12 @@ class _AccordThreadPaneState extends ConsumerState<AccordThreadPane> {
           child: Row(
             children: [
               IconButton(
-                tooltip: dialog ? 'Close' : 'Back',
+                tooltip: dialog || widget.panel ? 'Close' : 'Back',
                 onPressed: _close,
-                icon: Icon(dialog ? Icons.close : Icons.arrow_back, size: 18),
+                icon: Icon(
+                  dialog || widget.panel ? Icons.close : Icons.arrow_back,
+                  size: 18,
+                ),
               ),
               const SizedBox(width: 4),
               Icon(Icons.forum, size: 18, color: colors.dirtyWhite),

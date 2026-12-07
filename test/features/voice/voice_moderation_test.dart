@@ -556,7 +556,7 @@ void main() {
       ],
       child: MaterialApp(
         theme: buildAppTheme(AppThemePreset.dark),
-        home: const Scaffold(body: VoiceBar()),
+        home: const Scaffold(body: VoiceBar(showAudioControls: true)),
       ),
     );
 

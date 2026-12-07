@@ -242,9 +242,8 @@ class _PinnedMessagesDialogState extends ConsumerState<_PinnedMessagesDialog> {
                         user: user,
                         ensure: ensureUser,
                       );
-                      final content = accordMessageText(
-                        message,
-                        authorName: name,
+                      final content = plainMessagePreview(
+                        accordMessageText(message, authorName: name),
                       );
                       final author = member?.user ?? user;
                       final appBadge = accordMessageHasAppBadge(

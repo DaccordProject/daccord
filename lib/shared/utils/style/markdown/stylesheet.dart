@@ -5,6 +5,7 @@ import 'package:markdown_viewer/markdown_viewer.dart';
 
 MarkdownStyle getMarkdownStyleSheet(BuildContext context) {
   final palette = BonfireThemeExtension.of(context);
+  final dark = Theme.of(context).brightness == Brightness.dark;
   // Body text follows the theme's high-emphasis colour, like the rest of the
   // app's typography. It was hard-coded to #EBEBEB, which is ~1:1 on the Light
   // theme's background and left message text effectively invisible.
@@ -26,7 +27,15 @@ MarkdownStyle getMarkdownStyleSheet(BuildContext context) {
       color: palette.foreground,
       borderRadius: BorderRadius.circular(8),
     ),
-    codeSpan: codeStyle.copyWith(backgroundColor: palette.foreground),
+    // Visibly distinct from the message pane in every theme: darkening over
+    // `foreground` gives inline code clear separation on Dark, Midnight, and
+    // Light alike while maintaining WCAG AA contrast.
+    codeSpan: codeStyle.copyWith(
+      backgroundColor: Color.alphaBlend(
+        dark ? const Color(0x47000000) : const Color(0x18000000),
+        palette.foreground,
+      ),
+    ),
     list: TextStyle(
       fontSize: 14.5,
       fontWeight: FontWeight.w500,
