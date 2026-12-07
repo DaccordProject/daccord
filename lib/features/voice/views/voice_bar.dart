@@ -175,15 +175,16 @@ class _VoiceBarState extends ConsumerState<VoiceBar> {
                   onPressed: () =>
                       ref.read(voiceControllerProvider.notifier).toggleDeafen(),
                 ),
-                _VoiceButton(
-                  icon: voice.selfVideo ? Icons.videocam_off : Icons.videocam,
-                  tooltip: voice.selfVideo ? 'Stop camera' : 'Camera',
-                  active: voice.selfVideo,
-                  activeColor: colors.green,
-                  onPressed: () =>
-                      ref.read(voiceControllerProvider.notifier).toggleVideo(),
-                ),
-                if (!kIsWeb)
+                if (!voice.inStageAudience)
+                  _VoiceButton(
+                    icon: voice.selfVideo ? Icons.videocam_off : Icons.videocam,
+                    tooltip: voice.selfVideo ? 'Stop camera' : 'Camera',
+                    active: voice.selfVideo,
+                    activeColor: colors.green,
+                    onPressed: () =>
+                        ref.read(voiceControllerProvider.notifier).toggleVideo(),
+                  ),
+                if (!kIsWeb && !voice.inStageAudience)
                   _VoiceButton(
                     icon: voice.selfStream
                         ? Icons.stop_screen_share
@@ -193,7 +194,9 @@ class _VoiceBarState extends ConsumerState<VoiceBar> {
                     activeColor: colors.green,
                     onPressed: () => toggleScreenShareWithPicker(context, ref),
                   ),
-                if (canUseSoundboard && spaceId != null)
+                if (canUseSoundboard &&
+                    spaceId != null &&
+                    !voice.inStageAudience)
                   _VoiceButton(
                     icon: Icons.graphic_eq,
                     tooltip: 'Soundboard',

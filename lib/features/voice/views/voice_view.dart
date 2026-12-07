@@ -12,11 +12,15 @@ import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart'
     show VoiceSession;
 import 'package:bonfire/features/voice/utils/participant_display.dart';
+import 'package:bonfire/features/voice/utils/stage_logic.dart';
 import 'package:bonfire/features/voice/views/screen_share_picker.dart';
+import 'package:bonfire/features/voice/views/stage_view.dart';
 import 'package:bonfire/features/voice/views/voice_moderation_menu.dart';
 import 'package:bonfire/features/voice/views/voice_settings_screen.dart';
 import 'package:bonfire/features/voice/views/voice_text_panel.dart';
 import 'package:bonfire/shared/components/horizontal_wheel_scroll.dart';
+import 'package:bonfire/shared/utils/platform.dart';
+import 'package:bonfire/shared/utils/rest_result_ext.dart';
 import 'package:bonfire/theme/theme.dart';
 import 'package:bonfire/features/member/views/accord_member_avatar.dart';
 import 'package:bonfire/features/voice/views/voice_lobby.dart';
@@ -225,7 +229,13 @@ class _VoiceChannelViewState extends ConsumerState<VoiceChannelView> {
       ),
       child: Row(
         children: [
-          Icon(Icons.volume_up, size: 18, color: colors.dirtyWhite),
+          Icon(
+            watchIsStage(ref, widget.spaceId, widget.channelId)
+                ? Icons.podcasts
+                : Icons.volume_up,
+            size: 18,
+            color: colors.dirtyWhite,
+          ),
           const SizedBox(width: 6),
           Expanded(
             child: Text(
@@ -338,12 +348,17 @@ class _ConnectedBody extends ConsumerWidget {
     required this.spaceId,
     required this.spotlightUserId,
     required this.onToggleSpotlight,
+    this.only,
   });
 
   final String channelId;
   final String? spaceId;
   final String? spotlightUserId;
   final ValueChanged<String> onToggleSpotlight;
+
+  /// Only these participants get tiles (a stage's speakers); everyone when
+  /// null. When set, the body is laid out as a plain call grid.
+  final Set<String>? only;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -369,9 +384,27 @@ class _ConnectedBody extends ConsumerWidget {
     final cdnUrl = ref.watchCdnUrl();
     final myId = ref.watchUserId();
     final session = ref.read(voiceControllerProvider.notifier).session;
+    final stage = only == null && watchIsStage(ref, spaceId, channelId);
+    if (stage && spaceId != null) {
+      final speakers = stageSpeakers(states);
+      return StageView(
+        channelId: channelId,
+        spaceId: spaceId!,
+        speakers: speakers,
+        speakersGrid: _ConnectedBody(
+          channelId: channelId,
+          spaceId: spaceId,
+          spotlightUserId: spotlightUserId,
+          onToggleSpotlight: onToggleSpotlight,
+          only: {for (final s in speakers) s.userId},
+        ),
+      );
+    }
 
     final tiles = _buildTiles(
-      states: states,
+      states: only == null
+          ? states
+          : states.where((s) => only!.contains(s.userId)),
       members: members,
       users: users,
       cdnUrl: cdnUrl,
@@ -677,16 +710,59 @@ class _ControlBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = BonfireThemeExtension.of(context);
+    final desktop = shouldUseDesktopLayout(context);
     final voice = ref.watch(voiceControllerProvider);
     final notifier = ref.read(voiceControllerProvider.notifier);
+    final serverKey = ref.watchActiveServerKey() ?? '';
+    final stage = watchIsStage(ref, spaceId, channelId);
+    final myId = ref.watchUserId();
+    final me = stage
+        ? ref.watch(
+            voiceStatesControllerProvider(
+              serverKey,
+            ).select((cache) => cache[channelId]?[myId]),
+          )
+        : null;
+    final inAudience = stage && (me?.suppress ?? true);
+    final moderator = stage
+        ? watchVoiceModerationRights(ref, spaceId, channelId: channelId).mute
+        : false;
+    final canRequestToSpeak = stage
+        ? watchCanRequestToSpeak(ref, spaceId, channelId)
+        : false;
+    final stageAction = stage
+        ? stageActionFor(
+            me,
+            moderator: moderator,
+            canRequestToSpeak: canRequestToSpeak,
+          )
+        : null;
+    if (stage) {
+      ref.listen(
+        voiceStatesControllerProvider(
+          serverKey,
+        ).select((cache) => cache[channelId]?[myId]?.suppress),
+        (prev, next) {
+          if (prev == true && next == false) {
+            showInfoSnack(context, 'You’re on stage — you can speak now.');
+          }
+        },
+      );
+    }
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      width: double.infinity,
+      padding: EdgeInsets.symmetric(
+        horizontal: desktop ? 12 : 8,
+        vertical: 8,
+      ),
       decoration: BoxDecoration(
         color: colors.foreground,
         border: Border(top: BorderSide(color: colors.background, width: 1)),
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        spacing: desktop ? 12 : 6,
+        runSpacing: 8,
         children: [
           _ControlButton(
             icon: voice.selfMute || !voice.canSpeak ? Icons.mic_off : Icons.mic,
@@ -708,14 +784,45 @@ class _ControlBar extends ConsumerWidget {
             activeColor: colors.red,
             onPressed: notifier.toggleDeafen,
           ),
-          _ControlButton(
-            icon: voice.selfVideo ? Icons.videocam_off : Icons.videocam,
-            tooltip: voice.selfVideo ? 'Stop camera' : 'Camera',
-            active: voice.selfVideo,
-            activeColor: colors.green,
-            onPressed: notifier.toggleVideo,
-          ),
-          if (!kIsWeb)
+          if (stageAction != null && spaceId != null)
+            _ControlButton(
+              key: const Key('stage-action'),
+              icon: switch (stageAction) {
+                StageAction.raiseHand => Icons.back_hand_outlined,
+                StageAction.lowerHand => Icons.back_hand,
+                StageAction.speak => Icons.mic_external_on,
+                StageAction.leaveStage => Icons.group,
+              },
+              tooltip: switch (stageAction) {
+                StageAction.raiseHand => 'Raise hand to speak',
+                StageAction.lowerHand => 'Lower hand',
+                StageAction.speak => 'Speak on stage',
+                StageAction.leaveStage => 'Move to audience',
+              },
+              active: stageAction == StageAction.lowerHand,
+              activeColor: colors.primary,
+              onPressed: () {
+                final update = stageUpdateFor(stageAction);
+                updateStage(
+                  context,
+                  ref,
+                  serverKey: serverKey,
+                  spaceId: spaceId!,
+                  userId: '@me',
+                  suppress: update.suppress,
+                  requestToSpeak: update.requestToSpeak,
+                );
+              },
+            ),
+          if (!inAudience)
+            _ControlButton(
+              icon: voice.selfVideo ? Icons.videocam_off : Icons.videocam,
+              tooltip: voice.selfVideo ? 'Stop camera' : 'Camera',
+              active: voice.selfVideo,
+              activeColor: colors.green,
+              onPressed: notifier.toggleVideo,
+            ),
+          if (!kIsWeb && !inAudience)
             _ControlButton(
               icon: voice.selfStream
                   ? Icons.stop_screen_share
@@ -751,6 +858,7 @@ class _ControlBar extends ConsumerWidget {
 
 class _ControlButton extends StatelessWidget {
   const _ControlButton({
+    super.key,
     required this.icon,
     required this.tooltip,
     required this.active,
@@ -767,19 +875,16 @@ class _ControlButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = BonfireThemeExtension.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      child: Material(
-        color: active ? activeColor : colors.darkGray,
-        shape: const CircleBorder(),
-        child: IconButton(
-          tooltip: tooltip,
-          onPressed: onPressed,
-          icon: Icon(
-            icon,
-            size: 20,
-            color: active ? Colors.white : colors.dirtyWhite,
-          ),
+    return Material(
+      color: active ? activeColor : colors.darkGray,
+      shape: const CircleBorder(),
+      child: IconButton(
+        tooltip: tooltip,
+        onPressed: onPressed,
+        icon: Icon(
+          icon,
+          size: 20,
+          color: active ? Colors.white : colors.dirtyWhite,
         ),
       ),
     );

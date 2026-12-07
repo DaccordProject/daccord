@@ -6,7 +6,9 @@ import 'package:bonfire/features/member/utils/permissions.dart';
 import 'package:bonfire/features/spaces/controllers/role_preview.dart';
 import 'package:bonfire/features/spaces/controllers/spaces.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
+import 'package:bonfire/features/voice/utils/stage_logic.dart';
 import 'package:bonfire/features/voice/utils/voice_logic.dart';
+import 'package:bonfire/features/voice/views/stage_view.dart';
 import 'package:bonfire/shared/utils/client_access.dart';
 import 'package:bonfire/shared/utils/platform.dart';
 import 'package:bonfire/shared/utils/rest_result_ext.dart';
@@ -210,7 +212,8 @@ List<AccordChannel> voiceMoveTargets(
   String currentChannelId,
 ) => [
   for (final channel in channels)
-    if (channel.type == 'voice' && channel.id != currentChannelId) channel,
+    if (isVoiceChannelType(channel.type) && channel.id != currentChannelId)
+      channel,
 ];
 
 /// A participant a moderator is dragging to another voice channel.
@@ -455,7 +458,12 @@ class _VoiceModerationPanelState extends ConsumerState<VoiceModerationPanel> {
                     );
                     final full = isVoiceChannelFull(count, channel.userLimit);
                     return ListTile(
-                      leading: Icon(Icons.volume_up, color: colors.gray),
+                      leading: Icon(
+                        channel.type == 'stage'
+                            ? Icons.podcasts
+                            : Icons.volume_up,
+                        color: colors.gray,
+                      ),
                       title: Text(
                         channel.name ?? channel.id,
                         overflow: TextOverflow.ellipsis,
@@ -499,6 +507,12 @@ class _VoiceModerationPanelState extends ConsumerState<VoiceModerationPanel> {
       voiceStatesControllerProvider(widget.serverKey),
     );
     final voiceState = voiceCache[widget.channelId]?[widget.userId];
+    final stage = watchIsStage(
+      ref,
+      widget.spaceId,
+      widget.channelId,
+      serverKey: widget.serverKey,
+    );
     final serverMuted = voiceState?.mute ?? false;
     final serverDeafened = voiceState?.deaf ?? false;
 
@@ -534,6 +548,32 @@ class _VoiceModerationPanelState extends ConsumerState<VoiceModerationPanel> {
             onChanged: _busy
                 ? null
                 : (value) => _update({'mute': value ?? false}),
+          ),
+        if (rights.mute && stage && voiceState != null)
+          ListTile(
+            key: const Key('voice-mod-stage'),
+            dense: !useSheet,
+            enabled: !_busy,
+            leading: Icon(
+              voiceState.suppress ? Icons.mic_external_on : Icons.group,
+              size: 18,
+              color: colors.dirtyWhite,
+            ),
+            title: Text(
+              voiceState.suppress ? 'Invite to Speak' : 'Move to Audience',
+            ),
+            onTap: () async {
+              setState(() => _busy = true);
+              await updateStage(
+                context,
+                ref,
+                serverKey: widget.serverKey,
+                spaceId: widget.spaceId,
+                userId: widget.userId,
+                suppress: !voiceState.suppress,
+              );
+              if (mounted) setState(() => _busy = false);
+            },
           ),
         if (rights.deafen)
           CheckboxListTile(
@@ -577,7 +617,13 @@ class _VoiceModerationPanelState extends ConsumerState<VoiceModerationPanel> {
                     value: channel.id,
                     child: Row(
                       children: [
-                        Icon(Icons.volume_up, size: 16, color: colors.gray),
+                        Icon(
+                          channel.type == 'stage'
+                              ? Icons.podcasts
+                              : Icons.volume_up,
+                          size: 16,
+                          color: colors.gray,
+                        ),
                         const SizedBox(width: 8),
                         Flexible(
                           child: Text(

@@ -547,4 +547,33 @@ void main() {
       expect(s.volume, 1.0);
     });
   });
+
+  group('AccordVoiceState stage fields', () {
+    test('parses suppress and request_to_speak_timestamp and round-trips', () {
+      final vs = AccordVoiceState.fromJson({
+        'user_id': '42',
+        'space_id': '7',
+        'channel_id': '9',
+        'session_id': 'sess-1',
+        'suppress': true,
+        'request_to_speak_timestamp': '2026-10-24T10:00:00Z',
+      });
+      expect(vs.suppress, isTrue);
+      expect(vs.requestToSpeakTimestamp, '2026-10-24T10:00:00Z');
+      final json = vs.toJson();
+      expect(json['suppress'], isTrue);
+      expect(json['request_to_speak_timestamp'], '2026-10-24T10:00:00Z');
+    });
+
+    test('omits request_to_speak_timestamp when unset', () {
+      final vs = AccordVoiceState.fromJson({
+        'user_id': '42',
+        'session_id': 'sess-1',
+        'suppress': true,
+      });
+      expect(vs.suppress, isTrue);
+      expect(vs.requestToSpeakTimestamp, isNull);
+      expect(vs.toJson().containsKey('request_to_speak_timestamp'), isFalse);
+    });
+  });
 }
