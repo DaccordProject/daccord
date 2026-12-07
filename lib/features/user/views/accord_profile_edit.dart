@@ -1,12 +1,20 @@
 import 'package:bonfire/shared/utils/client_access.dart';
 import 'dart:typed_data';
+import 'package:bonfire/shared/utils/platform.dart';
 import 'package:bonfire/shared/utils/rest_result_ext.dart';
 import 'package:bonfire/shared/utils/responsive_dialog.dart';
 
 import 'package:accordkit/accordkit.dart';
 import 'package:bonfire/features/authentication/repositories/accord_auth.dart';
 import 'package:bonfire/features/member/controllers/accord_members.dart';
+import 'package:bonfire/features/member/controllers/profile_extras.dart';
 import 'package:bonfire/features/member/utils/member_display.dart';
+import 'package:bonfire/features/member/views/profile_extras.dart'
+    show
+        ProfileThemePreview,
+        profileColor,
+        profileOnColor,
+        profileThemePalette;
 import 'package:bonfire/features/server/controllers/connections.dart';
 import 'package:bonfire/features/user/controllers/accord_users.dart';
 import 'package:bonfire/shared/components/async_state_views.dart';
@@ -46,6 +54,12 @@ class _ProfileEdit extends ConsumerStatefulWidget {
 class _ProfileEditState extends ConsumerState<_ProfileEdit> {
   final _displayName = TextEditingController();
   final _bio = TextEditingController();
+  final _pronouns = TextEditingController();
+
+  /// Profile theme colours (`0xRRGGBB`), null when unset.
+  int? _themePrimary;
+  int? _themeAccent;
+  bool _extrasLoaded = false;
   bool _busy = false;
   bool _loaded = false;
   String? _error;
@@ -89,6 +103,7 @@ class _ProfileEditState extends ConsumerState<_ProfileEdit> {
   void dispose() {
     _displayName.dispose();
     _bio.dispose();
+    _pronouns.dispose();
     super.dispose();
   }
 
@@ -102,7 +117,15 @@ class _ProfileEditState extends ConsumerState<_ProfileEdit> {
       _displayName.text = session.username;
     }
     final result = await client.users.getMe();
+    final extras = await client.profiles.get('@me');
     if (!mounted) return;
+    final mine = extras.data;
+    if (extras.ok && mine is AccordProfileExtras) {
+      _pronouns.text = mine.pronouns ?? '';
+      _themePrimary = mine.themePrimary;
+      _themeAccent = mine.themeAccent;
+      _extrasLoaded = true;
+    }
     final data = result.data;
     if (result.ok && data is AccordUser) {
       _displayName.text = data.displayName ?? data.username;
@@ -162,6 +185,33 @@ class _ProfileEditState extends ConsumerState<_ProfileEdit> {
     }
     final result = await client.users.updateMe(body);
     if (!mounted) return;
+    if (result.ok && _extrasLoaded) {
+      final pronouns = _pronouns.text.trim();
+      final extras = await client.profiles.updateMine({
+        'pronouns': pronouns.isEmpty ? null : pronouns,
+        'theme_primary': _themePrimary,
+        'theme_accent': _themeAccent,
+      });
+      if (!mounted) return;
+      if (!extras.ok) {
+        setState(() {
+          _busy = false;
+          _error = extras.errorOr('Failed to save pronouns and theme');
+        });
+        return;
+      }
+      final updatedUser = result.data is AccordUser
+          ? (result.data as AccordUser).id
+          : _conn?.session.userId;
+      if (updatedUser != null && updatedUser.isNotEmpty) {
+        final targetKey =
+            widget.serverKey ?? ref.readActiveServerKey() ?? '';
+        ref.invalidate(profileExtrasProvider(targetKey, updatedUser));
+        if (_isActiveServer && targetKey.isNotEmpty) {
+          ref.invalidate(profileExtrasProvider('', updatedUser));
+        }
+      }
+    }
     setState(() => _busy = false);
     if (!result.ok) {
       setState(() => _error = result.errorOr('Failed to save profile'));
@@ -225,11 +275,17 @@ class _ProfileEditState extends ConsumerState<_ProfileEdit> {
         ? null
         : (session?.server.name ?? session?.server.baseUrl);
 
+    final isDesktop = shouldUseDesktopLayout(context);
+
     return Dialog(
       child: ConstrainedBox(
-        constraints: dialogConstraints(context, maxWidth: 460, maxHeight: 600),
+        constraints: dialogConstraints(
+          context,
+          maxWidth: isDesktop ? 500 : 460,
+          maxHeight: 680,
+        ),
         child: Padding(
-          padding: const EdgeInsets.all(20),
+          padding: EdgeInsets.all(isDesktop ? 20 : 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -265,93 +321,140 @@ class _ProfileEditState extends ConsumerState<_ProfileEdit> {
                   child: LoadingView(),
                 )
               else ...[
-                Center(
-                  child: Stack(
-                    children: [
-                      TickerAwareCircleAvatar(
-                        radius: 40,
-                        backgroundColor: previewBg,
-                        foregroundImage: _newAvatarBytes != null
-                            ? MemoryImage(_newAvatarBytes!)
-                            : (avatarUrl != null
-                                  ? CachedNetworkImageProvider(avatarUrl)
-                                  : null),
-                        child: (_newAvatarBytes == null && avatarUrl == null)
-                            ? Text(
-                                accordInitial(session?.username),
-                                style: TextStyle(
-                                  fontSize: 24,
-                                  color: accordOnColor(previewBg),
+                // Scroll only the form fields so Cancel/Save remain anchored
+                // and reachable on short or narrow viewports.
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Center(
+                          child: Stack(
+                            children: [
+                              TickerAwareCircleAvatar(
+                                radius: 40,
+                                backgroundColor: previewBg,
+                                foregroundImage: _newAvatarBytes != null
+                                    ? MemoryImage(_newAvatarBytes!)
+                                    : (avatarUrl != null
+                                          ? CachedNetworkImageProvider(
+                                              avatarUrl,
+                                            )
+                                          : null),
+                                child:
+                                    (_newAvatarBytes == null &&
+                                        avatarUrl == null)
+                                    ? Text(
+                                        accordInitial(session?.username),
+                                        style: TextStyle(
+                                          fontSize: 24,
+                                          color: accordOnColor(previewBg),
+                                        ),
+                                      )
+                                    : null,
+                              ),
+                              Positioned(
+                                right: -4,
+                                bottom: -4,
+                                child: IconButton(
+                                  tooltip: 'Change avatar',
+                                  onPressed: _busy ? null : _pickAvatar,
+                                  icon: const Icon(Icons.camera_alt, size: 18),
+                                  style: IconButton.styleFrom(
+                                    backgroundColor: colors.darkGray,
+                                  ),
                                 ),
-                              )
-                            : null,
-                      ),
-                      Positioned(
-                        right: -4,
-                        bottom: -4,
-                        child: IconButton(
-                          tooltip: 'Change avatar',
-                          onPressed: _busy ? null : _pickAvatar,
-                          icon: const Icon(Icons.camera_alt, size: 18),
-                          style: IconButton.styleFrom(
-                            backgroundColor: colors.darkGray,
+                              ),
+                            ],
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: _displayName,
-                  enabled: !_busy,
-                  decoration: const InputDecoration(labelText: 'Display name'),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _bio,
-                  enabled: !_busy,
-                  minLines: 3,
-                  maxLines: 6,
-                  decoration: const InputDecoration(
-                    labelText: 'Bio',
-                    hintText: 'A short bio shown on your profile',
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Avatar background',
-                    style: theme.textTheme.bodySmall!.copyWith(
-                      color: colors.dirtyWhite,
+                        const SizedBox(height: 16),
+                        TextField(
+                          controller: _displayName,
+                          enabled: !_busy,
+                          decoration: const InputDecoration(
+                            labelText: 'Display name',
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _bio,
+                          enabled: !_busy,
+                          minLines: 3,
+                          maxLines: 6,
+                          decoration: const InputDecoration(
+                            labelText: 'Bio',
+                            hintText: 'A short bio shown on your profile',
+                          ),
+                        ),
+                        if (_extrasLoaded) ...[
+                          const SizedBox(height: 12),
+                          TextField(
+                            key: const Key('profile-pronouns'),
+                            controller: _pronouns,
+                            enabled: !_busy,
+                            maxLength: 40,
+                            decoration: const InputDecoration(
+                              labelText: 'Pronouns',
+                              hintText: 'e.g. she/her, they/them',
+                            ),
+                          ),
+                          ProfileThemePreview(
+                            themePrimary: _themePrimary,
+                            themeAccent: _themeAccent,
+                          ),
+                          _ThemeColorRow(
+                            label: 'Profile theme — main colour',
+                            value: _themePrimary,
+                            enabled: !_busy,
+                            onChanged: (c) => setState(() => _themePrimary = c),
+                          ),
+                          _ThemeColorRow(
+                            label: 'Profile theme — accent colour',
+                            value: _themeAccent,
+                            enabled: !_busy,
+                            onChanged: (c) => setState(() => _themeAccent = c),
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            'Avatar background',
+                            style: theme.textTheme.bodySmall!.copyWith(
+                              color: colors.dirtyWhite,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            ColorSwatchChip(
+                              color: accordIdColor(session?.userId ?? ''),
+                              selected: _accentColor == null,
+                              transparent: true,
+                              label: 'Transparent (auto)',
+                              onTap: _busy
+                                  ? null
+                                  : () => setState(() => _accentColor = null),
+                            ),
+                            for (final (argb, _) in avatarColorPalette)
+                              ColorSwatchChip(
+                                color: Color(argb),
+                                selected: _accentColor == argb,
+                                label: null,
+                                onTap: _busy
+                                    ? null
+                                    : () => setState(() => _accentColor = argb),
+                              ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    ColorSwatchChip(
-                      color: accordIdColor(session?.userId ?? ''),
-                      selected: _accentColor == null,
-                      transparent: true,
-                      label: 'Transparent (auto)',
-                      onTap: _busy
-                          ? null
-                          : () => setState(() => _accentColor = null),
-                    ),
-                    for (final (argb, _) in avatarColorPalette)
-                      ColorSwatchChip(
-                        color: Color(argb),
-                        selected: _accentColor == argb,
-                        label: null,
-                        onTap: _busy
-                            ? null
-                            : () => setState(() => _accentColor = argb),
-                      ),
-                  ],
                 ),
                 if (_error != null) ...[
                   const SizedBox(height: 10),
@@ -384,6 +487,69 @@ class _ProfileEditState extends ConsumerState<_ProfileEdit> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// A row of profile theme colour swatches, plus "none", with WCAG-contrasted
+/// check icons so light swatches remain readable in both light and dark themes.
+class _ThemeColorRow extends StatelessWidget {
+  const _ThemeColorRow({
+    required this.label,
+    required this.value,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final String label;
+  final int? value;
+  final bool enabled;
+  final ValueChanged<int?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = BonfireThemeExtension.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall!.copyWith(color: colors.dirtyWhite),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              ColorSwatchChip(
+                color: colors.darkGray,
+                selected: value == null,
+                size: 28,
+                borderWidth: 2,
+                icon: value == null ? Icons.check : Icons.block,
+                iconColor: colors.gray,
+                iconSize: 15,
+                label: 'None',
+                onTap: enabled ? () => onChanged(null) : null,
+              ),
+              for (final color in profileThemePalette)
+                ColorSwatchChip(
+                  color: profileColor(color),
+                  selected: value == color,
+                  size: 28,
+                  borderWidth: 2,
+                  iconSize: 15,
+                  iconColor: profileOnColor(profileColor(color)),
+                  onTap: enabled ? () => onChanged(color) : null,
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }

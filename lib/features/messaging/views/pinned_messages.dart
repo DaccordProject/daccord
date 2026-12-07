@@ -1,11 +1,12 @@
 import 'package:bonfire/shared/utils/client_access.dart';
 import 'package:accordkit/accordkit.dart';
 import 'package:bonfire/features/member/controllers/accord_members.dart';
-import 'package:bonfire/features/member/utils/member_display.dart';
 import 'package:bonfire/features/user/controllers/accord_users.dart';
 import 'package:bonfire/features/messaging/controllers/accord_messages.dart';
 import 'package:bonfire/features/messaging/utils/message_visibility.dart';
 import 'package:bonfire/features/messaging/utils/message_display.dart';
+import 'package:bonfire/features/messaging/views/message_author_header.dart';
+import 'package:bonfire/features/spaces/utils/message_time.dart';
 import 'package:bonfire/features/spaces/views/accord_reports.dart';
 import 'package:bonfire/shared/components/async_state_views.dart';
 import 'package:bonfire/shared/utils/rest_result_ext.dart';
@@ -22,6 +23,7 @@ Future<void> showPinnedMessages(
   required bool canManage,
   ValueChanged<AccordUser>? onUserTap,
   void Function(AccordUser user, Offset? globalPosition)? onUserContextMenu,
+  ValueChanged<AccordMessage>? onJump,
 }) {
   return showDialog<void>(
     context: context,
@@ -31,6 +33,7 @@ Future<void> showPinnedMessages(
       canManage: canManage,
       onUserTap: onUserTap,
       onUserContextMenu: onUserContextMenu,
+      onJump: onJump,
     ),
   );
 }
@@ -42,6 +45,7 @@ class _PinnedMessagesDialog extends ConsumerStatefulWidget {
     required this.canManage,
     required this.onUserTap,
     required this.onUserContextMenu,
+    this.onJump,
   });
 
   final String channelId;
@@ -50,6 +54,9 @@ class _PinnedMessagesDialog extends ConsumerStatefulWidget {
   final ValueChanged<AccordUser>? onUserTap;
   final void Function(AccordUser user, Offset? globalPosition)?
   onUserContextMenu;
+
+  /// Scrolls the pane to the pinned message (closing the dialog first).
+  final ValueChanged<AccordMessage>? onJump;
 
   @override
   ConsumerState<_PinnedMessagesDialog> createState() =>
@@ -105,23 +112,36 @@ class _PinnedMessagesDialogState extends ConsumerState<_PinnedMessagesDialog> {
     );
   }
 
-  /// A pinned row's trailing actions: Report for anyone else's message, Unpin
-  /// where the user may manage them. Null when there is neither.
+  /// A pinned row's trailing actions: Jump (when [onJump] is provided), Report
+  /// for anyone else's message, and Unpin where the user may manage them. Null
+  /// when there is none.
   Widget? _rowActions(
     AccordMessage message,
     String authorName, {
     required String? currentUserId,
   }) {
     final actions = <Widget>[
+      if (widget.onJump case final onJump?)
+        IconButton(
+          tooltip: 'Jump to message',
+          visualDensity: VisualDensity.compact,
+          onPressed: () {
+            Navigator.of(context).pop();
+            onJump(message);
+          },
+          icon: const Icon(Icons.north_east, size: 18),
+        ),
       if (message.authorId != currentUserId)
         IconButton(
           tooltip: 'Report',
+          visualDensity: VisualDensity.compact,
           onPressed: () => _report(message, authorName),
           icon: const Icon(Icons.flag_outlined, size: 18),
         ),
       if (widget.canManage)
         IconButton(
           tooltip: 'Unpin',
+          visualDensity: VisualDensity.compact,
           onPressed: () => _unpin(message),
           icon: const Icon(Icons.push_pin_outlined, size: 18),
         ),
@@ -214,20 +234,29 @@ class _PinnedMessagesDialogState extends ConsumerState<_PinnedMessagesDialog> {
                     separatorBuilder: (_, _) => const Divider(height: 1),
                     itemBuilder: (context, index) {
                       final message = pins[index];
-                      final name = accordAuthorName(
-                        message.authorId,
-                        members: members,
-                        users: users,
+                      final member = members?[message.authorId];
+                      final user = users[message.authorId];
+                      final name = accordMessageAuthorName(
+                        message,
+                        member: member,
+                        user: user,
                         ensure: ensureUser,
                       );
                       final content = plainMessagePreview(
                         accordMessageText(message, authorName: name),
                       );
-                      final author =
-                          members?[message.authorId]?.user ??
-                          users[message.authorId];
+                      final author = member?.user ?? user;
+                      final appBadge = accordMessageHasAppBadge(
+                        message,
+                        member: member,
+                        user: user,
+                      );
+                      final timestamp = messageTimestampFromIso(
+                        message.timestamp,
+                      );
                       Widget authorName = Text(
                         name,
+                        overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.titleSmall,
                       );
                       if (author != null &&
@@ -262,12 +291,32 @@ class _PinnedMessagesDialogState extends ConsumerState<_PinnedMessagesDialog> {
                         // (see #198). The unpin handler already captures its
                         // message rather than reading it back from the row.
                         key: ValueKey(message.id),
-                        title: authorName,
+                        title: Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 6,
+                          runSpacing: 2,
+                          children: [
+                            authorName,
+                            if (appBadge) const AppBadge(),
+                            if (timestamp.isNotEmpty)
+                              Text(
+                                timestamp,
+                                style: Theme.of(context).textTheme.labelSmall!
+                                    .copyWith(color: colors.gray),
+                              ),
+                          ],
+                        ),
                         subtitle: Text(
                           content.isEmpty ? '(attachment)' : content,
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                         ),
+                        onTap: widget.onJump == null
+                            ? null
+                            : () {
+                                Navigator.of(context).pop();
+                                widget.onJump!(message);
+                              },
                         trailing: _rowActions(
                           message,
                           name,

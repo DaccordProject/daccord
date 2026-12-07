@@ -9,12 +9,14 @@ import 'package:bonfire/features/spaces/controllers/spaces.dart';
 import 'package:bonfire/features/spaces/views/accord_soundboard.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart';
+import 'package:bonfire/features/voice/utils/audio_output_support.dart';
 import 'package:bonfire/features/voice/views/mic_level_meter.dart';
+import 'package:bonfire/features/voice/views/push_to_talk_button.dart';
 import 'package:bonfire/features/voice/views/screen_share_picker.dart';
+import 'package:bonfire/features/voice/views/voice_connection_info.dart';
 import 'package:bonfire/features/voice/views/voice_settings_screen.dart';
 import 'package:bonfire/theme/theme.dart';
 import 'package:collection/collection.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -115,6 +117,15 @@ class _VoiceBarState extends ConsumerState<VoiceBar> {
       if (channelName != null) channelName,
       if (spaceName != null) spaceName,
     ].join(' / ');
+    // Only read while the mic is live, like the level meter below.
+    final pttSettings = voice.selfMute
+        ? null
+        : ref.watch(
+            settingsControllerProvider.select(
+              (s) => (enabled: s.pushToTalk, keyLabel: s.pushToTalkKeyLabel),
+            ),
+          );
+    final pushToTalk = pttSettings?.enabled ?? false;
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -131,52 +142,78 @@ class _VoiceBarState extends ConsumerState<VoiceBar> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              InkWell(
-                onTap: widget.onTapStatus,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 2),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          color: statusColor,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Tooltip(
-                          message: where.isEmpty
-                              ? statusText
-                              : '$statusText — $where',
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                statusText,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.labelMedium!
-                                    .copyWith(
-                                      color: statusColor,
-                                      fontWeight: FontWeight.w700,
-                                    ),
+              Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      onTap: widget.onTapStatus,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                color: statusColor,
+                                shape: BoxShape.circle,
                               ),
-                              if (where.isNotEmpty)
-                                Text(
-                                  where,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.labelSmall!
-                                      .copyWith(color: colors.gray),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Tooltip(
+                                message: where.isEmpty
+                                    ? statusText
+                                    : '$statusText — $where',
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      statusText,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelMedium!
+                                          .copyWith(
+                                            color: statusColor,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                    ),
+                                    if (where.isNotEmpty)
+                                      Text(
+                                        where,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelSmall!
+                                            .copyWith(color: colors.gray),
+                                      ),
+                                  ],
                                 ),
-                            ],
-                          ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
+                    ),
                   ),
-                ),
+                  IconButton(
+                    key: const Key('voice-bar-connection-info'),
+                    tooltip: 'Connection info',
+                    onPressed: () => showVoiceConnectionInfo(context),
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 28,
+                      minHeight: 28,
+                    ),
+                    icon: Icon(
+                      Icons.network_check,
+                      size: 16,
+                      color: colors.gray,
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 4),
               if (voice.sessionState == VoiceSessionState.failed)
@@ -191,35 +228,48 @@ class _VoiceBarState extends ConsumerState<VoiceBar> {
                 children: [
                   if (widget.showAudioControls) ...[
                     _VoiceButton(
-                      icon: voice.selfMute ? Icons.mic_off : Icons.mic,
-                      tooltip: voice.selfMute ? 'Unmute' : 'Mute',
-                      active: voice.selfMute,
+                      key: const Key('voice-bar-mute'),
+                      icon: voice.selfMute || !voice.canSpeak
+                          ? Icons.mic_off
+                          : Icons.mic,
+                      tooltip:
+                          voice.speakBlockedReason ??
+                          (voice.selfMute ? 'Unmute' : 'Mute'),
+                      active: voice.selfMute || !voice.canSpeak,
                       activeColor: colors.red,
                       onPressed: () => ref
                           .read(voiceControllerProvider.notifier)
                           .toggleMute(),
                     ),
                     _VoiceButton(
-                      icon: voice.selfDeaf ? Icons.headset_off : Icons.headset,
-                      tooltip: voice.selfDeaf ? 'Undeafen' : 'Deafen',
-                      active: voice.selfDeaf,
+                      key: const Key('voice-bar-deafen'),
+                      icon: voice.selfDeaf || voice.serverDeaf
+                          ? Icons.headset_off
+                          : Icons.headset,
+                      tooltip: voice.serverDeaf
+                          ? 'A moderator has deafened you.'
+                          : (voice.selfDeaf ? 'Undeafen' : 'Deafen'),
+                      active: voice.selfDeaf || voice.serverDeaf,
                       activeColor: colors.red,
                       onPressed: () => ref
                           .read(voiceControllerProvider.notifier)
                           .toggleDeafen(),
                     ),
                   ],
-                  _VoiceButton(
-                    key: const Key('voice-bar-camera'),
-                    icon: voice.selfVideo ? Icons.videocam_off : Icons.videocam,
-                    tooltip: voice.selfVideo ? 'Stop camera' : 'Camera',
-                    active: voice.selfVideo,
-                    activeColor: colors.green,
-                    onPressed: () => ref
-                        .read(voiceControllerProvider.notifier)
-                        .toggleVideo(),
-                  ),
-                  if (!kIsWeb)
+                  if (!voice.inStageAudience)
+                    _VoiceButton(
+                      key: const Key('voice-bar-camera'),
+                      icon: voice.selfVideo
+                          ? Icons.videocam_off
+                          : Icons.videocam,
+                      tooltip: voice.selfVideo ? 'Stop camera' : 'Camera',
+                      active: voice.selfVideo,
+                      activeColor: colors.green,
+                      onPressed: () => ref
+                          .read(voiceControllerProvider.notifier)
+                          .toggleVideo(),
+                    ),
+                  if (canShareScreen && !voice.inStageAudience)
                     _VoiceButton(
                       icon: voice.selfStream
                           ? Icons.stop_screen_share
@@ -232,7 +282,9 @@ class _VoiceBarState extends ConsumerState<VoiceBar> {
                       onPressed: () =>
                           toggleScreenShareWithPicker(context, ref),
                     ),
-                  if (canUseSoundboard && spaceId != null)
+                  if (canUseSoundboard &&
+                      spaceId != null &&
+                      !voice.inStageAudience)
                     _VoiceButton(
                       icon: Icons.graphic_eq,
                       tooltip: 'Soundboard',
@@ -264,8 +316,20 @@ class _VoiceBarState extends ConsumerState<VoiceBar> {
                   ),
                 ],
               ),
+              if (pushToTalk) ...[
+                const SizedBox(height: 6),
+                PushToTalkButton(
+                  key: const Key('push-to-talk-button'),
+                  compact: true,
+                  active: voice.pushToTalkActive,
+                  keyLabel: pttSettings!.keyLabel,
+                  onChanged: (pressed) => ref
+                      .read(voiceControllerProvider.notifier)
+                      .setPushToTalkPressed(pressed),
+                ),
+              ],
               // Live mic-activity meter — shows the user their input is picked up.
-              if (!voice.selfMute) ...[
+              if (!voice.selfMute && voice.canSpeak) ...[
                 const SizedBox(height: 6),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 2),

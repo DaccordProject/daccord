@@ -4,8 +4,10 @@ import 'package:bonfire/shared/utils/client_access.dart';
 import 'package:bonfire/shared/utils/rest_result_ext.dart';
 import 'package:bonfire/features/channels/controllers/accord_channels.dart';
 import 'package:bonfire/features/channels/views/channel_permissions.dart';
+import 'package:bonfire/features/voice/utils/stage_logic.dart';
 import 'package:bonfire/theme/theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// The channel types a user can create from the UI. Categories group other
@@ -13,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 const _channelTypes = <({String value, String label, IconData icon})>[
   (value: 'text', label: 'Text', icon: Icons.tag),
   (value: 'voice', label: 'Voice', icon: Icons.volume_up),
+  (value: 'stage', label: 'Stage', icon: Icons.podcasts),
   (value: 'forum', label: 'Forum', icon: Icons.forum),
   (value: 'announcement', label: 'Announcement', icon: Icons.campaign),
   (value: 'arcade', label: 'Arcade', icon: Icons.sports_esports_outlined),
@@ -136,6 +139,10 @@ class _ChannelEditorDialogState extends ConsumerState<_ChannelEditorDialog> {
   late String? _parentId = widget.channel?.parentId ?? widget.parentId;
   late bool _nsfw = widget.channel?.nsfw ?? false;
   late int _rateLimit = widget.channel?.rateLimitSeconds ?? 0;
+  late int _userLimit = widget.channel?.userLimitCount ?? 0;
+  late final TextEditingController _userLimitController = TextEditingController(
+    text: _userLimit > 0 ? '$_userLimit' : '',
+  );
   bool _busy = false;
   String? _error;
 
@@ -145,6 +152,7 @@ class _ChannelEditorDialogState extends ConsumerState<_ChannelEditorDialog> {
   void dispose() {
     _name.dispose();
     _topic.dispose();
+    _userLimitController.dispose();
     super.dispose();
   }
 
@@ -155,6 +163,21 @@ class _ChannelEditorDialogState extends ConsumerState<_ChannelEditorDialog> {
     if (name.isEmpty) {
       setState(() => _error = 'Name is required');
       return;
+    }
+    var parsedUserLimit = 0;
+    if (isVoiceChannelType(_type)) {
+      final rawLimit = _userLimitController.text.trim();
+      if (rawLimit.isNotEmpty) {
+        final parsed = int.tryParse(rawLimit);
+        if (parsed == null || parsed < 0 || parsed > AccordChannel.maxUserLimit) {
+          setState(
+            () => _error =
+                'User limit must be between 0 and ${AccordChannel.maxUserLimit}',
+          );
+          return;
+        }
+        parsedUserLimit = parsed;
+      }
     }
     final client = _client;
     if (client == null) return;
@@ -181,6 +204,7 @@ class _ChannelEditorDialogState extends ConsumerState<_ChannelEditorDialog> {
           'type': _type,
         if (supportsModeration) 'nsfw': _nsfw,
         if (supportsModeration) 'rate_limit': _rateLimit,
+        if (isVoiceChannelType(_type)) 'user_limit': parsedUserLimit,
       };
       ok = await controller.updateChannel(client, widget.channel!.id, data);
     } else {
@@ -191,6 +215,8 @@ class _ChannelEditorDialogState extends ConsumerState<_ChannelEditorDialog> {
         if (_parentId != null && _type != 'category') 'parent_id': _parentId,
         if (supportsModeration && _nsfw) 'nsfw': true,
         if (supportsModeration && _rateLimit > 0) 'rate_limit': _rateLimit,
+        if (isVoiceChannelType(_type) && parsedUserLimit > 0)
+          'user_limit': parsedUserLimit,
       };
       ok = await controller.createChannel(client, data) != null;
     }
@@ -261,7 +287,7 @@ class _ChannelEditorDialogState extends ConsumerState<_ChannelEditorDialog> {
     return Dialog(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -309,6 +335,25 @@ class _ChannelEditorDialogState extends ConsumerState<_ChannelEditorDialog> {
                   onNsfwChanged: (v) => setState(() => _nsfw = v),
                   onRateLimitChanged: (v) =>
                       setState(() => _rateLimit = v ?? 0),
+                ),
+              if (isVoiceChannelType(_type))
+                _VoiceUserLimitField(
+                  controller: _userLimitController,
+                  userLimit: _userLimit,
+                  busy: _busy,
+                  onSliderChanged: (v) => setState(() {
+                    _userLimit = v;
+                    _userLimitController.text = v > 0 ? '$v' : '';
+                  }),
+                  onTextChanged: (text) {
+                    final parsed = int.tryParse(text.trim()) ?? 0;
+                    setState(
+                      () => _userLimit = parsed.clamp(
+                        0,
+                        AccordChannel.maxUserLimit,
+                      ),
+                    );
+                  },
                 ),
               if (_isEdit && _type != 'category')
                 _PermissionsButtonRow(
@@ -580,6 +625,88 @@ class _ChannelModerationFields extends StatelessWidget {
               ),
           ],
           onChanged: busy ? null : onRateLimitChanged,
+        ),
+      ],
+    );
+  }
+}
+
+/// Voice channel participant cap editor: numeric input synced with a 0–99
+/// slider (0 = unlimited).
+class _VoiceUserLimitField extends StatelessWidget {
+  const _VoiceUserLimitField({
+    required this.controller,
+    required this.userLimit,
+    required this.busy,
+    required this.onSliderChanged,
+    required this.onTextChanged,
+  });
+
+  final TextEditingController controller;
+  final int userLimit;
+  final bool busy;
+  final ValueChanged<int> onSliderChanged;
+  final ValueChanged<String> onTextChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final sliderValue = userLimit.clamp(0, AccordChannel.maxUserLimit);
+    final summary = userLimit <= 0
+        ? 'Unlimited'
+        : userLimit == 1
+        ? '1 user'
+        : '$userLimit users';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: Text('User limit', style: theme.textTheme.bodyMedium),
+            ),
+            Text(summary, style: theme.textTheme.labelMedium),
+          ],
+        ),
+        Row(
+          children: [
+            Expanded(
+              child: Slider(
+                key: const Key('channel-user-limit-slider'),
+                value: sliderValue.toDouble(),
+                min: 0,
+                max: AccordChannel.maxUserLimit.toDouble(),
+                divisions: AccordChannel.maxUserLimit,
+                label: summary,
+                onChanged: busy ? null : (v) => onSliderChanged(v.round()),
+              ),
+            ),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 72,
+              child: TextField(
+                key: const Key('channel-user-limit-input'),
+                controller: controller,
+                enabled: !busy,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                textAlign: TextAlign.center,
+                decoration: const InputDecoration(
+                  hintText: '0',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: onTextChanged,
+              ),
+            ),
+          ],
+        ),
+        Text(
+          '0 = unlimited (max ${AccordChannel.maxUserLimit}). Moderators with '
+          'Move Members can bypass the limit.',
+          style: theme.textTheme.bodySmall,
         ),
       ],
     );

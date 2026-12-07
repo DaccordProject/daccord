@@ -71,7 +71,8 @@ class UserPanel extends ConsumerWidget {
         : (rawUsername.isNotEmpty && rawUsername != name ? rawUsername : '');
     final voice = ref.watch(voiceControllerProvider);
     final voiceNotifier = ref.read(voiceControllerProvider.notifier);
-    final muted = voice.selfMute || voice.selfDeaf;
+    final muted = voice.selfMute || voice.selfDeaf || !voice.canSpeak;
+    final deafened = voice.selfDeaf || voice.serverDeaf;
 
     return Container(
       key: const Key('user-panel'),
@@ -141,16 +142,20 @@ class UserPanel extends ConsumerWidget {
           ),
           _PanelButton(
             key: const Key('user-panel-mute'),
-            tooltip: voice.selfMute ? 'Unmute' : 'Mute',
+            tooltip:
+                voice.speakBlockedReason ??
+                (voice.selfMute ? 'Unmute' : 'Mute'),
             icon: muted ? Icons.mic_off : Icons.mic,
             active: muted,
             onPressed: voiceNotifier.toggleMute,
           ),
           _PanelButton(
             key: const Key('user-panel-deafen'),
-            tooltip: voice.selfDeaf ? 'Undeafen' : 'Deafen',
-            icon: voice.selfDeaf ? Icons.headset_off : Icons.headset,
-            active: voice.selfDeaf,
+            tooltip: voice.serverDeaf
+                ? 'A moderator has deafened you.'
+                : (voice.selfDeaf ? 'Undeafen' : 'Deafen'),
+            icon: deafened ? Icons.headset_off : Icons.headset,
+            active: deafened,
             onPressed: voiceNotifier.toggleDeafen,
           ),
           _PanelButton(

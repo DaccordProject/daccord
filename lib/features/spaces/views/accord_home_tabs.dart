@@ -118,16 +118,12 @@ class _TabStripState extends ConsumerState<_TabStrip> {
             label: label,
             active: tab.key == activeKey,
             iconUrl: iconUrl,
-            isArcade:
-                ref
-                    .watch(
-                      accordChannelsControllerProvider(
-                        tab.serverKey,
-                        tab.spaceId,
-                      ),
-                    )
-                    ?.any((c) => c.id == tab.channelId && c.type == 'arcade') ??
-                false,
+            channelType: ref
+                .watch(
+                  accordChannelsControllerProvider(tab.serverKey, tab.spaceId),
+                )
+                ?.firstWhereOrNull((c) => c.id == tab.channelId)
+                ?.type,
             onTap: () => widget.onSelect(tab),
             onClose: () =>
                 ref.read(openTabsControllerProvider.notifier).close(tab.key),
@@ -278,7 +274,7 @@ class _TabChip extends StatelessWidget {
     required this.label,
     required this.active,
     required this.iconUrl,
-    this.isArcade = false,
+    this.channelType,
     required this.onTap,
     required this.onClose,
     required this.onContextMenu,
@@ -288,7 +284,7 @@ class _TabChip extends StatelessWidget {
   final String label;
   final bool active;
   final String? iconUrl;
-  final bool isArcade;
+  final String? channelType;
   final VoidCallback onTap;
   final VoidCallback onClose;
   final void Function(Offset globalPos) onContextMenu;
@@ -331,7 +327,14 @@ class _TabChip extends StatelessWidget {
                   const SizedBox(width: 6),
                 ] else ...[
                   Icon(
-                    isArcade ? Icons.sports_esports_outlined : Icons.tag,
+                    switch (channelType) {
+                      'arcade' => Icons.sports_esports_outlined,
+                      'voice' => Icons.volume_up,
+                      'stage' => Icons.podcasts,
+                      'forum' => Icons.forum,
+                      'announcement' => Icons.campaign,
+                      _ => Icons.tag,
+                    },
                     size: 14,
                     color: colors.gray,
                   ),

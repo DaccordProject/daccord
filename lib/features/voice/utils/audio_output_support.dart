@@ -32,3 +32,32 @@ bool? debugCanPickAudioOutputDevice;
 bool get canPickAudioOutputDevice =>
     debugCanPickAudioOutputDevice ??
     (!kIsWeb && defaultTargetPlatform != TargetPlatform.iOS);
+
+/// Forces [canShareScreen] in tests, which cannot pretend to run on another
+/// platform. Null in production.
+@visibleForTesting
+bool? debugCanShareScreen;
+
+/// Whether this platform can share its screen. Native desktop and mobile use
+/// flutter_webrtc's capturers; desktop browsers use `getDisplayMedia`. Mobile
+/// browsers have no display capture (LiveKit refuses it there).
+bool get canShareScreen =>
+    debugCanShareScreen ??
+    (!kIsWeb ||
+        !(defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS));
+
+/// Forces [canShareScreenAudio] in tests, which cannot pretend to run on
+/// another platform. Null in production.
+@visibleForTesting
+bool? debugCanShareScreenAudio;
+
+/// Whether this platform supports capturing tab or screen audio alongside a
+/// screen share.
+///
+/// LiveKit's `captureScreenAudio` maps to `getDisplayMedia({ audio: true })`,
+/// which desktop browsers (e.g. Chrome/Edge) support for tab and system audio.
+/// Native desktop and mobile builds share video only for now, so the toggle is
+/// only surfaced where it actually works.
+bool get canShareScreenAudio =>
+    debugCanShareScreenAudio ?? (kIsWeb && canShareScreen);

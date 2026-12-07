@@ -77,4 +77,141 @@ void main() {
       );
     });
   });
+
+  group('accordCanModerateMember', () {
+    final roles = [
+      AccordRole(id: 'everyone', position: 0),
+      AccordRole(id: 'helper', position: 2),
+      AccordRole(id: 'mod', position: 5),
+      AccordRole(id: 'admin', position: 10),
+    ];
+    final space = AccordSpace(id: 's1', ownerId: 'owner', roles: roles);
+
+    test('higher role outranks lower role and plain member', () {
+      expect(
+        accordCanModerateMember(
+          space: space,
+          selfMember: AccordMember(userId: 'u-mod', roles: ['mod']),
+          targetMember: AccordMember(userId: 'u-helper', roles: ['helper']),
+          roles: roles,
+          currentUserId: 'u-mod',
+          targetUserId: 'u-helper',
+        ),
+        isTrue,
+      );
+      expect(
+        accordCanModerateMember(
+          space: space,
+          selfMember: AccordMember(userId: 'u-mod', roles: ['mod']),
+          targetMember: AccordMember(userId: 'u-plain'),
+          roles: roles,
+          currentUserId: 'u-mod',
+          targetUserId: 'u-plain',
+        ),
+        isTrue,
+      );
+    });
+
+    test('blocks lateral, upward, and owner targets for non-admins', () {
+      expect(
+        accordCanModerateMember(
+          space: space,
+          selfMember: AccordMember(userId: 'u-mod', roles: ['mod']),
+          targetMember: AccordMember(userId: 'u-mod2', roles: ['mod']),
+          roles: roles,
+          currentUserId: 'u-mod',
+          targetUserId: 'u-mod2',
+        ),
+        isFalse,
+      );
+      expect(
+        accordCanModerateMember(
+          space: space,
+          selfMember: AccordMember(userId: 'u-mod', roles: ['mod']),
+          targetMember: AccordMember(userId: 'u-admin', roles: ['admin']),
+          roles: roles,
+          currentUserId: 'u-mod',
+          targetUserId: 'u-admin',
+        ),
+        isFalse,
+      );
+      expect(
+        accordCanModerateMember(
+          space: space,
+          selfMember: AccordMember(userId: 'u-admin', roles: ['admin']),
+          targetMember: AccordMember(userId: 'owner'),
+          roles: roles,
+          currentUserId: 'u-admin',
+          targetUserId: 'owner',
+        ),
+        isFalse,
+      );
+    });
+
+    test('owner, instance admin, and self pass hierarchy', () {
+      expect(
+        accordCanModerateMember(
+          space: space,
+          selfMember: AccordMember(userId: 'owner'),
+          targetMember: AccordMember(userId: 'u-admin', roles: ['admin']),
+          roles: roles,
+          currentUserId: 'owner',
+          targetUserId: 'u-admin',
+        ),
+        isTrue,
+      );
+      expect(
+        accordCanModerateMember(
+          space: space,
+          selfMember: AccordMember(userId: 'u-inst'),
+          targetMember: AccordMember(userId: 'owner'),
+          roles: roles,
+          currentUserId: 'u-inst',
+          targetUserId: 'owner',
+          currentUserIsAdmin: true,
+        ),
+        isTrue,
+      );
+      expect(
+        accordCanModerateMember(
+          space: space,
+          selfMember: AccordMember(userId: 'u-mod', roles: ['mod']),
+          targetMember: AccordMember(userId: 'u-mod', roles: ['mod']),
+          roles: roles,
+          currentUserId: 'u-mod',
+          targetUserId: 'u-mod',
+        ),
+        isTrue,
+      );
+    });
+
+    test('role preview uses preview role position instead of admin bypass', () {
+      expect(
+        accordCanModerateMember(
+          space: space,
+          selfMember: AccordMember(userId: 'owner'),
+          targetMember: AccordMember(userId: 'u-admin', roles: ['admin']),
+          roles: roles,
+          currentUserId: 'owner',
+          targetUserId: 'u-admin',
+          currentUserIsAdmin: true,
+          previewRoleId: 'mod',
+        ),
+        isFalse,
+      );
+      expect(
+        accordCanModerateMember(
+          space: space,
+          selfMember: AccordMember(userId: 'owner'),
+          targetMember: AccordMember(userId: 'u-helper', roles: ['helper']),
+          roles: roles,
+          currentUserId: 'owner',
+          targetUserId: 'u-helper',
+          currentUserIsAdmin: true,
+          previewRoleId: 'mod',
+        ),
+        isTrue,
+      );
+    });
+  });
 }

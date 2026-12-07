@@ -6,6 +6,7 @@ import 'package:bonfire/shared/utils/rest_result_ext.dart';
 import 'package:bonfire/shared/utils/self_loading_list.dart';
 import 'package:bonfire/features/authentication/models/accord_auth_state.dart';
 import 'package:bonfire/features/authentication/repositories/accord_auth.dart';
+import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:bonfire/theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -165,6 +166,9 @@ class _InvitesDialogState extends ConsumerState<_InvitesDialog>
   Widget build(BuildContext context) {
     final colors = BonfireThemeExtension.of(context);
     final theme = Theme.of(context);
+    final streamerMode = ref.watch(
+      settingsControllerProvider.select((s) => s.streamerMode),
+    );
     final invites = items;
     return Dialog(
       child: ConstrainedBox(
@@ -196,6 +200,7 @@ class _InvitesDialogState extends ConsumerState<_InvitesDialog>
                   Expanded(
                     child: DropdownButtonFormField<int>(
                       initialValue: _expirySeconds,
+                      isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Expire after',
                         isDense: true,
@@ -205,7 +210,10 @@ class _InvitesDialogState extends ConsumerState<_InvitesDialog>
                         for (final p in _expiryPresets)
                           DropdownMenuItem(
                             value: p.seconds,
-                            child: Text(p.label),
+                            child: Text(
+                              p.label,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                       ],
                       onChanged: _creating
@@ -217,6 +225,7 @@ class _InvitesDialogState extends ConsumerState<_InvitesDialog>
                   Expanded(
                     child: DropdownButtonFormField<int>(
                       initialValue: _maxUses,
+                      isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Max uses',
                         isDense: true,
@@ -224,7 +233,13 @@ class _InvitesDialogState extends ConsumerState<_InvitesDialog>
                       ),
                       items: [
                         for (final p in _maxUsesPresets)
-                          DropdownMenuItem(value: p.uses, child: Text(p.label)),
+                          DropdownMenuItem(
+                            value: p.uses,
+                            child: Text(
+                              p.label,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
                       ],
                       onChanged: _creating
                           ? null
@@ -370,7 +385,7 @@ class _InvitesDialogState extends ConsumerState<_InvitesDialog>
                                 }),
                               ),
                               title: Text(
-                                invite.code,
+                                streamerMode ? '••••••••' : invite.code,
                                 style: theme.textTheme.titleSmall,
                               ),
                               subtitle: Text(

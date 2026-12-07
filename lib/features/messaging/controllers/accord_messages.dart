@@ -77,8 +77,15 @@ class AccordMessagesController extends _$AccordMessagesController {
     _resetReactorRefreshes();
     isLoadingOlder = false;
     hasMoreOlder = true;
+    hasMoreNewer = false;
+    _inFlightLoad = null;
+    _inFlightOlder = null;
     ref.onDispose(_history.reset);
     ref.onDispose(_resetReactorRefreshes);
+    ref.onDispose(() {
+      _inFlightLoad = null;
+      _inFlightOlder = null;
+    });
     final key = (serverKey: serverKey, channelId: channelId);
     activeMessageChannels.add(key);
     ref.onDispose(() => activeMessageChannels.remove(key));
@@ -104,6 +111,15 @@ class AccordMessagesController extends _$AccordMessagesController {
   /// older history to fetch. UI hides its "load older" affordance when set.
   bool hasMoreOlder = true;
 
+  /// True when [state] holds a detached historical window loaded via `around`
+  /// (jumping to a message far behind the live tail). Live gateway appends are
+  /// suppressed while set so they don't create a timeline gap, and the pane
+  /// offers a "Jump to present" action that calls [reload].
+  bool hasMoreNewer = false;
+
+  Future<void>? _inFlightLoad;
+  Future<int>? _inFlightOlder;
+
   final _history = HistoryRequests();
 
   bool _owns(HistoryRequest request, AccordClient client) =>
@@ -111,7 +127,15 @@ class AccordMessagesController extends _$AccordMessagesController {
       _history.owns(request) &&
       ref.isCurrentAccordClient(serverKey, client);
 
-  Future<void> _load(AccordClient client, String channelId) async {
+  Future<void> _load(AccordClient client, String channelId) {
+    final future = _runLoad(client, channelId);
+    _inFlightLoad = future;
+    return future.whenComplete(() {
+      if (identical(_inFlightLoad, future)) _inFlightLoad = null;
+    });
+  }
+
+  Future<void> _runLoad(AccordClient client, String channelId) async {
     if (!ref.mounted || !ref.isCurrentAccordClient(serverKey, client)) return;
     final request = _history.begin();
     isLoadingOlder = false;
@@ -129,6 +153,7 @@ class AccordMessagesController extends _$AccordMessagesController {
         return;
       }
       hasMoreOlder = list.length >= _pageSize;
+      hasMoreNewer = false;
       final rows = _history.reconcile(list.reversed, state ?? const []);
       final pending = _replayReactions(rows);
       _snapshotGeneration++;
@@ -171,11 +196,24 @@ class AccordMessagesController extends _$AccordMessagesController {
   /// and a no-op once [hasMoreOlder] is false. Returns the number of new
   /// messages loaded (0 means "no more"). Mirrors the reference client's
   /// scroll-up pagination via the `before` cursor.
-  Future<int> loadOlder(AccordClient client) async {
-    if (!ref.mounted || !ref.isCurrentAccordClient(serverKey, client)) return 0;
-    if (_history.isLoading || !hasMoreOlder) return 0;
+  Future<int> loadOlder(AccordClient client) {
+    if (!ref.mounted || !ref.isCurrentAccordClient(serverKey, client)) {
+      return Future.value(0);
+    }
+    if (_history.isLoading || !hasMoreOlder) return Future.value(0);
     final current = state;
-    if (current == null || current.isEmpty) return 0;
+    if (current == null || current.isEmpty) return Future.value(0);
+    final future = _runLoadOlder(client, current);
+    _inFlightOlder = future;
+    return future.whenComplete(() {
+      if (identical(_inFlightOlder, future)) _inFlightOlder = null;
+    });
+  }
+
+  Future<int> _runLoadOlder(
+    AccordClient client,
+    List<AccordMessage> current,
+  ) async {
     final request = _history.begin();
     isLoadingOlder = true;
     // Bump state so widgets watching the list rebuild and can show a spinner.
@@ -215,6 +253,122 @@ class AccordMessagesController extends _$AccordMessagesController {
     }
   }
 
+  /// Ensures [messageId] is loaded in [state] so the pane can scroll to and
+  /// highlight it.
+  ///
+  /// Waits for any in-flight initial load first, walks backwards contiguously
+  /// up to [maxOlderPages] via [loadOlder] when attached to live history, and
+  /// falls back to an `around` window when the target lies further back (or
+  /// when already viewing a detached historical window). Returns true once
+  /// [messageId] is present in [state], or false if it cannot be loaded into
+  /// the channel timeline.
+  Future<bool> ensureMessageLoaded(
+    AccordClient client,
+    String messageId, {
+    int maxOlderPages = 6,
+  }) async {
+    if (!ref.mounted || !ref.isCurrentAccordClient(serverKey, client)) {
+      return false;
+    }
+
+    if (state == null && _inFlightLoad != null) {
+      await _inFlightLoad;
+      if (!ref.mounted || !ref.isCurrentAccordClient(serverKey, client)) {
+        return false;
+      }
+    }
+
+    if (state == null) {
+      await _load(client, channelId);
+      if (!ref.mounted || !ref.isCurrentAccordClient(serverKey, client)) {
+        return false;
+      }
+    }
+
+    if (_containsMessage(messageId)) return true;
+
+    if (_inFlightOlder != null) {
+      await _inFlightOlder;
+      if (!ref.mounted || !ref.isCurrentAccordClient(serverKey, client)) {
+        return false;
+      }
+      if (_containsMessage(messageId)) return true;
+    }
+
+    if (!hasMoreNewer) {
+      for (var page = 0; page < maxOlderPages && hasMoreOlder; page++) {
+        final loaded = await loadOlder(client);
+        if (!ref.mounted || !ref.isCurrentAccordClient(serverKey, client)) {
+          return false;
+        }
+        if (_containsMessage(messageId)) return true;
+        if (loaded <= 0) break;
+      }
+      if (!hasMoreOlder) return false;
+    }
+
+    return _loadAround(client, messageId);
+  }
+
+  bool _containsMessage(String messageId) =>
+      state?.any((m) => m.id == messageId) ?? false;
+
+  Future<bool> _loadAround(AccordClient client, String messageId) async {
+    if (!ref.mounted || !ref.isCurrentAccordClient(serverKey, client)) {
+      return false;
+    }
+    if (_history.isLoading) return false;
+    final request = _history.begin();
+    isLoadingOlder = true;
+    final previous = state;
+    if (previous != null) state = [...previous];
+    try {
+      final result = await client.messages.list(
+        channelId,
+        query: {'limit': _pageSize, 'around': messageId},
+      );
+      if (!_owns(request, client)) return false;
+      final page = result.listOrLog<AccordMessage>(
+        'messages around $messageId in $channelId',
+      );
+      if (page == null || page.isEmpty) return false;
+      // REST returns newest-first within the page; display is oldest-first.
+      final window = _history.reconcile(page.reversed, const []);
+      if (!window.any((m) => m.id == messageId)) return false;
+
+      final current = state ?? previous ?? const <AccordMessage>[];
+      final overlapsCurrent =
+          !hasMoreNewer &&
+          window.any((m) => current.any((c) => c.id == m.id));
+      if (overlapsCurrent) {
+        final knownIds = current.map((m) => m.id).toSet();
+        final older = window.where((m) => knownIds.add(m.id)).toList();
+        final pending = _replayReactions(older);
+        state = [...older, ...current];
+        _refreshReactors(client, pending);
+        return true;
+      }
+
+      hasMoreNewer = true;
+      hasMoreOlder = true;
+      final pending = _replayReactions(window);
+      _snapshotGeneration++;
+      state = window;
+      _refreshReactors(client, pending);
+      return true;
+    } catch (error) {
+      debugPrint('Failed to load messages around $messageId: $error');
+      return false;
+    } finally {
+      if (_owns(request, client)) {
+        _history.finish(request);
+        isLoadingOlder = false;
+        final s = state;
+        if (s != null) state = [...s];
+      }
+    }
+  }
+
   /// Sends [content] via `messages.create`. Returns null on success, or the
   /// server's own failure (message plus, for a 429, its `retry_after`) —
   /// used by the no-attachments path of [sendWithAttachments].
@@ -238,7 +392,68 @@ class AccordMessagesController extends _$AccordMessagesController {
       return SendFailure.fromResult(result, 'Failed to send message.');
     }
     final message = result.data;
+    if (message is AccordMessage) {
+      if (hasMoreNewer) {
+        unawaited(reload(client));
+      } else {
+        addMessage(message);
+      }
+    }
+    return null;
+  }
+
+  /// Posts a poll to this channel. Returns null on success, or the reason it
+  /// failed.
+  Future<String?> createPoll(
+    AccordClient client, {
+    required String question,
+    required List<String> answers,
+    bool allowMultiselect = false,
+    int durationHours = 24,
+  }) async {
+    final result = await client.polls.create(channelId, {
+      'question': question.trim(),
+      'answers': [
+        for (final answer in answers) {'text': answer.trim()},
+      ],
+      'allow_multiselect': allowMultiselect,
+      'duration_hours': durationHours,
+    });
+    if (!ref.mounted) return null;
+    if (!result.ok) {
+      return result.errorMessageOr('Failed to create the poll.');
+    }
+    final message = result.data;
     if (message is AccordMessage) addMessage(message);
+    return null;
+  }
+
+  /// Votes for (or, with [remove], withdraws the vote for) [answerId] in the
+  /// poll on [messageId]. Returns null on success, or the reason it failed.
+  Future<String?> votePoll(
+    AccordClient client,
+    String messageId,
+    int answerId, {
+    bool remove = false,
+  }) async {
+    final result = remove
+        ? await client.polls.unvote(channelId, messageId, answerId)
+        : await client.polls.vote(channelId, messageId, answerId);
+    if (!ref.mounted) return null;
+    if (!result.ok) return result.errorMessageOr('Vote failed.');
+    final message = result.data;
+    if (message is AccordMessage) updateMessage(message);
+    return null;
+  }
+
+  /// Ends the poll on [messageId] immediately. Returns null on success, or the
+  /// reason it failed.
+  Future<String?> endPoll(AccordClient client, String messageId) async {
+    final result = await client.polls.expire(channelId, messageId);
+    if (!ref.mounted) return null;
+    if (!result.ok) return result.errorMessageOr('Could not end the poll.');
+    final message = result.data;
+    if (message is AccordMessage) updateMessage(message);
     return null;
   }
 
@@ -384,7 +599,11 @@ class AccordMessagesController extends _$AccordMessagesController {
     }
     final upload = result.data;
     if (upload is AccordMessageUpload) {
-      addMessage(upload.message);
+      if (hasMoreNewer) {
+        unawaited(reload(client));
+      } else {
+        addMessage(upload.message);
+      }
       if (upload.hasPendingAttachments) {
         ref
             .read(pendingUploadsControllerProvider(serverKey).notifier)
@@ -397,6 +616,7 @@ class AccordMessagesController extends _$AccordMessagesController {
   /// Appends a newly-received message, ignoring duplicates (e.g. the gateway
   /// echo of a message we just sent).
   void addMessage(AccordMessage message) {
+    if (hasMoreNewer) return;
     final current = state ?? const <AccordMessage>[];
     if (current.any((m) => m.id == message.id)) return;
     _history.add(message);
@@ -404,6 +624,15 @@ class AccordMessagesController extends _$AccordMessagesController {
   }
 
   void updateMessage(AccordMessage message) {
+    // Edits don't carry viewer-local poll/reaction state or super reactions;
+    // they're kept in sync by their own events.
+    final previous = state?.firstWhereOrNull((m) => m.id == message.id);
+    if (previous != null) {
+      keepViewerState(message, previous);
+      if (message.superReactions.isEmpty) {
+        message.superReactions = [...previous.superReactions];
+      }
+    }
     _history.update(message);
     final next = state?.replaceById(message, (m) => m.id);
     if (next != null) state = next;
@@ -414,6 +643,79 @@ class AccordMessagesController extends _$AccordMessagesController {
     final current = state;
     if (current == null) return;
     state = current.removeById(messageId, (m) => m.id);
+  }
+
+  // ── Super reactions ────────────────────────────────────────────────────────
+
+  /// Applies a super reaction change: a `super_reaction.*` event, or our own
+  /// optimistic toggle (whose echo is then a no-op).
+  void applySuperReaction(
+    String messageId,
+    String emoji, {
+    required bool added,
+    required bool isOwn,
+  }) {
+    final current = state;
+    final message = current?.firstWhereOrNull((m) => m.id == messageId);
+    if (current == null || message == null) return;
+    final key = _superReactionKey(emoji);
+    final list = [...message.superReactions];
+    final i = list.indexWhere((r) => _superReactionKey(r.emoji) == key);
+    final existing = i < 0 ? null : list[i];
+    final next = applySuperReactionChange(
+      existing,
+      key,
+      added: added,
+      isOwn: isOwn,
+    );
+    if (identical(next, existing)) return;
+    if (i < 0) {
+      list.add(next!);
+    } else if (next == null) {
+      list.removeAt(i);
+    } else {
+      list[i] = next;
+    }
+    message.superReactions = list;
+    state = [...current];
+  }
+
+  /// Adds or removes our super reaction [emoji] (a reaction token), reverting
+  /// on failure. Returns null on success, or why it failed.
+  Future<String?> toggleSuperReaction(
+    AccordClient client,
+    String messageId,
+    String emoji,
+  ) async {
+    final message = state?.firstWhereOrNull((m) => m.id == messageId);
+    if (message == null) return null;
+    final key = _superReactionKey(emoji);
+    final adding =
+        !(message.superReactions
+                .firstWhereOrNull((r) => _superReactionKey(r.emoji) == key)
+                ?.me ??
+            false);
+    applySuperReaction(messageId, key, added: adding, isOwn: true);
+    final result = adding
+        ? await client.reactions.addSuper(channelId, messageId, key)
+        : await client.reactions.removeSuper(channelId, messageId, key);
+    if (!ref.mounted) return null;
+    if (!result.ok) {
+      debugPrint(
+        'Failed to toggle super reaction on $messageId: ${result.error}',
+      );
+      applySuperReaction(messageId, key, added: !adding, isOwn: true);
+      return result.errorMessageOr(
+        adding ? 'Failed to super react.' : 'Failed to remove super reaction.',
+      );
+    }
+    return null;
+  }
+
+  String _superReactionKey(String emoji) {
+    final parsed = parseEmojiToken(emoji);
+    if (parsed.id != null) return emoji;
+    return resolveEmojiGlyph(parsed.name);
   }
 
   // ── Reactions ──────────────────────────────────────────────────────────────
@@ -796,4 +1098,42 @@ class AccordMessagesController extends _$AccordMessagesController {
     if (id != null && id.isNotEmpty) return name;
     return resolveEmojiGlyph(parseEmojiToken(name).name);
   }
+}
+
+/// One super reaction aggregate after a change: [current] itself when nothing
+/// changes (our own echo), null once it's gone.
+AccordSuperReaction? applySuperReactionChange(
+  AccordSuperReaction? current,
+  String emoji, {
+  required bool added,
+  required bool isOwn,
+}) {
+  if (added) {
+    if (current == null) {
+      return AccordSuperReaction(emoji: emoji, count: 1, me: isOwn);
+    }
+    if (isOwn && current.me) return current;
+    return AccordSuperReaction(
+      emoji: emoji,
+      count: current.count + 1,
+      me: current.me || isOwn,
+    );
+  }
+  if (current == null || (isOwn && !current.me)) return current;
+  if (current.count <= 1) return null;
+  return AccordSuperReaction(
+    emoji: emoji,
+    count: current.count - 1,
+    me: isOwn ? false : current.me,
+  );
+}
+
+/// Carries per-viewer state that a broadcast `message.update` omits from the
+/// copy already shown: an update without reactions keeps the known ones, and a
+/// poll broadcast (counts only) keeps which answers the signed-in user picked.
+void keepViewerState(AccordMessage next, AccordMessage previous) {
+  next.reactions ??= previous.reactions;
+  final poll = next.poll;
+  final previousPoll = previous.poll;
+  if (poll != null && previousPoll != null) poll.adoptMineFrom(previousPoll);
 }

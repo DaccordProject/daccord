@@ -21,7 +21,10 @@ import 'package:bonfire/features/spaces/views/accord_emoji_management.dart';
 import 'package:bonfire/features/spaces/views/accord_reports.dart';
 import 'package:bonfire/features/spaces/views/accord_role_management.dart';
 import 'package:bonfire/features/spaces/views/accord_soundboard.dart';
+import 'package:bonfire/features/messaging/views/stickers.dart';
 import 'package:bonfire/features/spaces/views/accord_transfer_ownership.dart';
+import 'package:bonfire/features/spaces/views/accord_webhooks.dart';
+import 'package:bonfire/features/spaces/views/welcome_screen.dart';
 import 'package:bonfire/shared/components/escape_to_close.dart';
 import 'package:bonfire/shared/components/image_crop_dialog.dart';
 import 'package:bonfire/theme/theme.dart';
@@ -431,6 +434,7 @@ class _SpaceSettingsState extends ConsumerState<_SpaceSettings> {
       perms,
       AccordPermission.manageEmojis,
     );
+    final canManageStickers = canManageEmojis || canManageSpace;
     final canUseSoundboard = accordHasPermission(
       perms,
       AccordPermission.useSoundboard,
@@ -438,6 +442,10 @@ class _SpaceSettingsState extends ConsumerState<_SpaceSettings> {
     final canManageSoundboard = accordHasPermission(
       perms,
       AccordPermission.manageSoundboard,
+    );
+    final canManageWebhooks = accordHasPermission(
+      perms,
+      AccordPermission.manageWebhooks,
     );
     final bannerUrl = space == null
         ? null
@@ -551,11 +559,22 @@ class _SpaceSettingsState extends ConsumerState<_SpaceSettings> {
               subtitle: const Text('Attachment rules and moderation review'),
               onTap: () => showAutomodPanel(context, widget.spaceId),
             ),
+          if (canManageSpace)
+            ListTile(
+              key: const Key('space-settings-welcome'),
+              leading: const Icon(Icons.waving_hand_outlined),
+              title: const Text('Welcome screen'),
+              subtitle: const Text('Greet new members and point them around'),
+              onTap: () =>
+                  showWelcomeScreenEditor(context, spaceId: widget.spaceId),
+            ),
           if (canManageRoles ||
               canViewAuditLog ||
               canModerate ||
               canManageEmojis ||
-              canUseSoundboard) ...[
+              canManageStickers ||
+              canUseSoundboard ||
+              canManageWebhooks) ...[
             const Divider(height: 24),
             _ManagementSection(
               spaceId: widget.spaceId,
@@ -563,8 +582,10 @@ class _SpaceSettingsState extends ConsumerState<_SpaceSettings> {
               canViewAuditLog: canViewAuditLog,
               canModerate: canModerate,
               canManageEmojis: canManageEmojis,
+              canManageStickers: canManageStickers,
               canUseSoundboard: canUseSoundboard,
               canManageSoundboard: canManageSoundboard,
+              canManageWebhooks: canManageWebhooks,
             ),
           ],
           if (isOwner) ...[

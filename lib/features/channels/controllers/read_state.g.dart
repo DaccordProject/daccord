@@ -98,7 +98,7 @@ final class ReadStateControllerProvider
 }
 
 String _$readStateControllerHash() =>
-    r'e60d400cbf7b0f662db53b37b113f8087ebf14b9';
+    r'ff772aa5e95e764d6dbed32b4a7bd37134f8175d';
 
 /// Client-side read/unread tracker, one instance per connected server (keyed by
 /// `serverKey`, i.e. `userId@baseUrl`) so snowflake IDs that collide across

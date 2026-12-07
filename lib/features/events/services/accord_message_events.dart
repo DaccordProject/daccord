@@ -12,6 +12,7 @@ import 'package:bonfire/features/messaging/controllers/typing.dart';
 import 'package:bonfire/features/messaging/controllers/withdrawn_attachments.dart';
 import 'package:bonfire/features/messaging/utils/attachment_withdrawal.dart';
 import 'package:bonfire/features/messaging/utils/emoji_catalog.dart';
+import 'package:bonfire/features/messaging/utils/interaction_logic.dart';
 import 'package:bonfire/features/notifications/services/notification.dart';
 import 'package:bonfire/features/notifications/services/sound.dart';
 import 'package:bonfire/features/notifications/utils/notification_gate.dart';
@@ -89,6 +90,10 @@ void bindMessageEvents(
             )
             .addMessage(message);
       }
+      // Ephemeral interaction responses exist only in this session and are
+      // never stored on the server, so they must not advance read cursors or
+      // trigger unread indicators.
+      if (isEphemeralMessage(message)) return;
       if (isDirectMessage) {
         ref
             .read(dmChannelsControllerProvider(serverKey).notifier)
@@ -139,7 +144,7 @@ void bindMessageEvents(
       // server's READY `unread` list can't re-light the channel.
       final tracker = ref.read(readStateControllerProvider(serverKey).notifier);
       final fresh = tracker.receiveMessage(message.channelId, message.id);
-      if (isOwn || isVisibleChannel) {
+      if ((isOwn || isVisibleChannel) && !tracker.isHeld(message.channelId)) {
         tracker.acknowledge(client, message.channelId, message.id);
       } else if (fresh) {
         tracker.markUnread(
@@ -157,6 +162,7 @@ void bindMessageEvents(
       // active connection, which owns that pointer.
       final notify = MessageNotificationGate.shouldNotify(
         notificationsEnabled: settings.notificationsEnabled,
+        streamerMode: settings.streamerMode,
         fromBlockedUser: blockedAuthor,
         suppressEveryone: settings.suppressEveryone,
         isOwnMessage: isOwn,
@@ -194,6 +200,7 @@ void bindMessageEvents(
       // never for our own messages, a muted space or a silenced channel. A DM
       // chimes like a mention.
       if (settings.soundsEnabled &&
+          !settings.streamerMode &&
           !spaceMuted &&
           !isOwn &&
           !blockedAuthor &&
@@ -400,16 +407,32 @@ void bindMessageEvents(
   );
 
   // ── Read-state sync (multi-device) ───────────────────────────────────────
-  // The server echoes our acks to our other sessions; acks only ever clear.
+  // The server echoes our acks to our other sessions; manual acks ("mark
+  // unread") move the read cursor backwards.
   subs.add(
     client.onReadStateUpdate.listen((data) {
       final channelId = data['channel_id']?.toString();
       if (channelId == null || channelId.isEmpty) return;
       final messageId = data['last_read_message_id']?.toString();
       if (messageId == null || messageId.isEmpty) return;
-      ref
-          .read(readStateControllerProvider(serverKey).notifier)
-          .applyRemoteRead(channelId, messageId);
+      final tracker = ref.read(readStateControllerProvider(serverKey).notifier);
+      if (data['manual'] == true) {
+        final spaceId = data['space_id']?.toString();
+        final lastMessageId = data['last_message_id']?.toString();
+        final mentions = (data['mention_count'] as num?)?.toInt();
+        tracker.applyRemoteUnread(
+          channelId,
+          messageId,
+          spaceId: (spaceId != null && spaceId.isNotEmpty) ? spaceId : null,
+          lastMessageId: (lastMessageId != null && lastMessageId.isNotEmpty)
+              ? lastMessageId
+              : null,
+          mentions: mentions,
+          hold: isActive() && isAccordChannelVisible(serverKey, channelId),
+        );
+      } else {
+        tracker.applyRemoteRead(channelId, messageId);
+      }
     }),
   );
 
@@ -458,6 +481,54 @@ void bindMessageEvents(
   );
   subs.add(
     client.onReactionRemove.listen((d) => applyReactionEvent(d, added: false)),
+  );
+
+  String superReactionEmoji(Map<String, dynamic> data) {
+    final raw = data['emoji'];
+    if (raw is String) return raw;
+    if (raw is Map) {
+      final name = raw['name']?.toString() ?? '';
+      final id = raw['id']?.toString();
+      if (id != null && id.isNotEmpty) return '$name:$id';
+      return name;
+    }
+    return '';
+  }
+
+  void applySuperReactionEvent(
+    Map<String, dynamic> data, {
+    required bool added,
+  }) {
+    if (!isActive()) return;
+    final channelId = data['channel_id']?.toString();
+    final messageId = data['message_id']?.toString();
+    final emoji = superReactionEmoji(data);
+    if (channelId == null || messageId == null || emoji.isEmpty) return;
+    if (!activeMessageChannels.contains((
+      serverKey: serverKey,
+      channelId: channelId,
+    ))) {
+      return;
+    }
+    ref
+        .read(accordMessagesControllerProvider(serverKey, channelId).notifier)
+        .applySuperReaction(
+          messageId,
+          emoji,
+          added: added,
+          isOwn: isSelf(data['user_id']?.toString()),
+        );
+  }
+
+  subs.add(
+    client.onSuperReactionAdd.listen(
+      (d) => applySuperReactionEvent(d, added: true),
+    ),
+  );
+  subs.add(
+    client.onSuperReactionRemove.listen(
+      (d) => applySuperReactionEvent(d, added: false),
+    ),
   );
   subs.add(
     client.onReactionClear.listen((data) {

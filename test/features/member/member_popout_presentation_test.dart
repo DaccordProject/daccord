@@ -6,6 +6,8 @@ import 'package:bonfire/features/member/controllers/accord_members.dart';
 import 'package:bonfire/features/member/views/accord_member_popout.dart';
 import 'package:bonfire/features/server/controllers/connections.dart';
 import 'package:bonfire/features/server/models/accord_server.dart';
+import 'package:bonfire/features/settings/controllers/settings.dart';
+import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/spaces/controllers/spaces.dart';
 import 'package:bonfire/features/user/controllers/accord_users.dart';
 import 'package:bonfire/features/user/controllers/blocked_users.dart';
@@ -20,6 +22,11 @@ import 'package:http/testing.dart';
 class _FakeBlockedUsers extends BlockedUsersController {
   @override
   Set<String> build(String serverKey) => const {};
+}
+
+class _FakeSettings extends SettingsController {
+  @override
+  AccordSettings build() => const AccordSettings();
 }
 
 Future<void> _mountPopoutTrigger(
@@ -50,6 +57,7 @@ Future<void> _mountPopoutTrigger(
       blockedUsersControllerProvider(
         session.key,
       ).overrideWith(_FakeBlockedUsers.new),
+      settingsControllerProvider.overrideWith(_FakeSettings.new),
     ],
   );
   final connections = container.read(connectionsControllerProvider.notifier);
