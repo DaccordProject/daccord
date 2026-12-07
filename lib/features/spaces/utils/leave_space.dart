@@ -3,6 +3,7 @@ import 'package:bonfire/features/authentication/repositories/accord_auth.dart';
 import 'package:bonfire/features/channels/controllers/open_tabs.dart';
 import 'package:bonfire/features/server/controllers/connections.dart';
 import 'package:bonfire/features/spaces/controllers/spaces.dart';
+import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/shared/utils/confirm_dialog.dart';
 import 'package:bonfire/shared/utils/rest_result_ext.dart';
 import 'package:flutter/material.dart';
@@ -69,6 +70,7 @@ void forgetSpace(
   String serverKey,
   String spaceId,
 ) {
+  read(voiceStatesControllerProvider(serverKey).notifier).removeSpace(spaceId);
   read(connectionsControllerProvider.notifier).removeSpace(serverKey, spaceId);
   if (read(connectionsControllerProvider).activeKey == serverKey) {
     read(spacesControllerProvider.notifier).removeSpace(spaceId);

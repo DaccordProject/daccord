@@ -13,6 +13,7 @@ import 'package:bonfire/features/events/controllers/connection.dart';
 import 'package:bonfire/features/channels/controllers/read_state.dart';
 import 'package:bonfire/features/events/controllers/presence.dart';
 import 'package:bonfire/features/voice/controllers/missed_calls.dart';
+import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/features/events/services/accord_connection_coordinator.dart';
 import 'package:bonfire/features/notifications/services/notification.dart';
 import 'package:bonfire/features/server/controllers/connections.dart';
@@ -488,6 +489,7 @@ class AccordAuth extends _$AccordAuth {
     ref.invalidate(mutedChannelsControllerProvider);
     ref.invalidate(readStateControllerProvider);
     ref.invalidate(presenceControllerProvider);
+    ref.invalidate(voiceStatesControllerProvider);
     // Missed calls are session-only and in-memory, so without this they would
     // survive a sign-out that doesn't restart the app.
     ref.read(missedCallsControllerProvider.notifier).clearAll();
@@ -892,9 +894,11 @@ class AccordAuth extends _$AccordAuth {
       await conn.client.dispose();
       ref.read(connectionsControllerProvider.notifier).remove(key);
     }
+    ref.invalidate(accordUsersControllerProvider(key));
     ref.invalidate(readStateControllerProvider(key));
     ref.invalidate(mutedChannelsControllerProvider(key));
     ref.invalidate(presenceControllerProvider(key));
+    ref.invalidate(voiceStatesControllerProvider(key));
     ref.read(openTabsControllerProvider.notifier).removeForServer(key);
     unawaited(SpaceCache.remove(key));
     unawaited(PendingUploadStore.remove(key));
@@ -940,9 +944,11 @@ class AccordAuth extends _$AccordAuth {
       await conn.client.dispose();
     }
     ref.read(connectionsControllerProvider.notifier).remove(key);
+    ref.invalidate(accordUsersControllerProvider(key));
     ref.invalidate(readStateControllerProvider(key));
     ref.invalidate(mutedChannelsControllerProvider(key));
     ref.invalidate(presenceControllerProvider(key));
+    ref.invalidate(voiceStatesControllerProvider(key));
     ref.read(openTabsControllerProvider.notifier).removeForServer(key);
     unawaited(SpaceCache.remove(key));
     unawaited(PendingUploadStore.remove(key));

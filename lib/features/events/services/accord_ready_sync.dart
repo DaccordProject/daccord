@@ -7,14 +7,45 @@ import 'package:bonfire/features/events/controllers/presence.dart';
 import 'package:bonfire/features/server/controllers/connections.dart';
 import 'package:bonfire/features/server/utils/space_cache.dart';
 import 'package:bonfire/features/spaces/controllers/spaces.dart';
+import 'package:bonfire/features/user/controllers/accord_users.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/shared/utils/rest_result_ext.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Seeds the voice-state cache from the gateway READY payload's `voice_states`
-/// array (matches the reference client's `_apply_voice_states`). The payload is
-/// flat — entries carry their own `channel_id` — so we bucket by channel.
+/// Seeds the per-server user cache from the gateway READY payload's `users`
+/// array (and top-level `user` when present) and clears remembered 4xx lookup
+/// misses so reconnects can recover any previously unresolved identities.
+void seedUsersFromReady(
+  Ref ref,
+  Map<String, dynamic> ready, {
+  required String serverKey,
+}) {
+  final users = <AccordUser>[];
+  final rawSelf = ready['user'];
+  if (rawSelf is Map) {
+    final self = AccordUser.fromJson(Map<String, dynamic>.from(rawSelf));
+    if (self.id.isNotEmpty) users.add(self);
+  }
+  final rawUsers = ready['users'];
+  if (rawUsers is List) {
+    for (final entry in rawUsers) {
+      if (entry is! Map) continue;
+      final user = AccordUser.fromJson(Map<String, dynamic>.from(entry));
+      if (user.id.isNotEmpty) users.add(user);
+    }
+  }
+  final notifier = ref.read(accordUsersControllerProvider(serverKey).notifier);
+  notifier.clearFailed();
+  if (users.isNotEmpty) notifier.seed(users);
+}
+
+/// Replaces this server's voice-state cache from the gateway READY payload's
+/// `voice_states` array (matches the reference client's `_apply_voice_states`).
+///
+/// An *empty* `voice_states` array is a real answer ("nobody is in voice") and
+/// clears stale entries from before a disconnect or server restart; a
+/// missing/malformed field leaves the previous seed alone.
 void seedVoiceStatesFromReady(
   Ref ref,
   Map<String, dynamic> ready, {
@@ -22,18 +53,12 @@ void seedVoiceStatesFromReady(
 }) {
   final raw = ready['voice_states'];
   if (raw is! List) return;
-  final byChannel = <String, List<AccordVoiceState>>{};
-  for (final entry in raw) {
-    if (entry is! Map<String, dynamic>) continue;
-    final vs = AccordVoiceState.fromJson(entry);
-    final channelId = vs.channelId;
-    if (channelId == null || channelId.isEmpty) continue;
-    (byChannel[channelId] ??= []).add(vs);
-  }
-  final notifier = ref.read(voiceStatesControllerProvider(serverKey).notifier);
-  for (final entry in byChannel.entries) {
-    notifier.seedChannel(entry.key, entry.value);
-  }
+  final states = [
+    for (final entry in raw)
+      if (entry is Map)
+        AccordVoiceState.fromJson(Map<String, dynamic>.from(entry)),
+  ];
+  ref.read(voiceStatesControllerProvider(serverKey).notifier).seedAll(states);
 }
 
 /// Seeds a server's read state from the gateway READY payload's `unread`

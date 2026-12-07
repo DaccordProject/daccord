@@ -14,7 +14,9 @@ import 'package:bonfire/features/server/models/accord_server.dart';
 import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/spaces/controllers/spaces.dart';
+import 'package:bonfire/features/user/controllers/accord_users.dart';
 import 'package:bonfire/features/user/controllers/blocked_users.dart';
+import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
@@ -237,12 +239,159 @@ void main() {
       if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
     });
 
-    test('our own member.leave removes the space and its tabs', () async {
+    test(
+      'our own member.leave removes the space, tabs and voice states',
+      () async {
+        final connection = _FakeGatewayConnection();
+        final client = AccordClient(
+          baseUrl: 'https://accord.example.test',
+          gatewayUrl: 'wss://accord.example.test/ws',
+          connectionFactory: (_) => connection,
+        );
+        addTearDown(client.dispose);
+        final container = ProviderContainer(
+          overrides: [
+            settingsControllerProvider.overrideWith(_QuietSettings.new),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final session = AccordSession(
+          server: AccordServer.fromBaseUrl('https://accord.example.test'),
+          token: 't',
+          userId: 'u-self',
+          username: 'self',
+        );
+        expect(session.key, _serverKey);
+        final spaces = [
+          AccordSpace(id: 's1', name: 'Banned from'),
+          AccordSpace(id: 's2', name: 'Still in'),
+        ];
+        container.read(connectionsControllerProvider.notifier)
+          ..register(session)
+          ..setActive(_serverKey)
+          ..setSpaces(_serverKey, spaces);
+        final spacesCtl = container.read(spacesControllerProvider.notifier);
+        for (final space in spaces) {
+          spacesCtl.upsertSpace(space);
+        }
+        container.read(openTabsControllerProvider.notifier)
+          ..open(
+            const OpenTab(
+              channelId: 'c2',
+              spaceId: 's2',
+              serverKey: _serverKey,
+              name: 'general',
+            ),
+          )
+          ..open(
+            const OpenTab(
+              channelId: 'c1',
+              spaceId: 's1',
+              serverKey: _serverKey,
+              name: 'general',
+            ),
+          );
+        container
+            .read(voiceStatesControllerProvider(_serverKey).notifier)
+            .upsert(
+              AccordVoiceState(
+                userId: 'u-other',
+                spaceId: 's1',
+                channelId: 'vc1',
+              ),
+            );
+
+        addTearDown(
+          handleAccordEvents(
+            container.read(_refProvider),
+            client,
+            serverKey: _serverKey,
+            currentUserId: 'u-self',
+            selfDomain: 'accord.example.test',
+            isActive: () => true,
+          ),
+        );
+        client.login();
+        await Future<void>.delayed(Duration.zero);
+
+        List<String> railIds() => [
+          for (final s
+              in container.read(connectionsControllerProvider).active!.spaces)
+            s.id,
+        ];
+        List<String> activeIds() => [
+          for (final s in container.read(spacesControllerProvider)!) s.id,
+        ];
+
+        // Somebody else leaving changes nothing about our spaces.
+        connection.receive({
+          'op': GatewayOpcodes.event,
+          'type': 'member.leave',
+          'data': {'space_id': 's1', 'user_id': 'u-other'},
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(railIds(), ['s1', 's2']);
+
+        // Re-seed a voice participant in s1 to verify our own removal drops it.
+        container
+            .read(voiceStatesControllerProvider(_serverKey).notifier)
+            .upsert(
+              AccordVoiceState(
+                userId: 'u-third',
+                spaceId: 's1',
+                channelId: 'vc1',
+              ),
+            );
+
+        // Our own removal may echo back qualified to our home domain.
+        connection.receive({
+          'op': GatewayOpcodes.event,
+          'type': 'member.leave',
+          'data': {'space_id': 's1', 'user_id': 'u-self@accord.example.test'},
+        });
+        await Future<void>.delayed(Duration.zero);
+
+        expect(railIds(), ['s2']);
+        expect(activeIds(), ['s2']);
+        final tabs = container.read(openTabsControllerProvider);
+        expect(tabs.tabs.map((t) => t.spaceId), ['s2']);
+        // The viewed tab was in the lost space, so the home screen falls back.
+        expect(tabs.activeTab, isNull);
+        expect(
+          container.read(voiceStatesControllerProvider(_serverKey)),
+          isEmpty,
+        );
+      },
+    );
+  });
+
+  test(
+    'background voice state updates and READY snapshots stay in sync and resolve profiles',
+    () async {
       final connection = _FakeGatewayConnection();
       final client = AccordClient(
         baseUrl: 'https://accord.example.test',
         gatewayUrl: 'wss://accord.example.test/ws',
         connectionFactory: (_) => connection,
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/users/563453453465')) {
+            return http.Response(
+              jsonEncode({
+                'id': '563453453465',
+                'username': 'dev_user',
+                'display_name': 'Dev User',
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return http.Response(
+            '[]',
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
       );
       addTearDown(client.dispose);
       final container = ProviderContainer(
@@ -252,42 +401,133 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      final session = AccordSession(
-        server: AccordServer.fromBaseUrl('https://accord.example.test'),
-        token: 't',
-        userId: 'u-self',
-        username: 'self',
+      // Background connection: user is currently viewing another server.
+      addTearDown(
+        handleAccordEvents(
+          container.read(_refProvider),
+          client,
+          serverKey: _serverKey,
+          currentUserId: 'u-self',
+          selfDomain: 'accord.example.test',
+          isActive: () => false,
+        ),
       );
-      expect(session.key, _serverKey);
-      final spaces = [
-        AccordSpace(id: 's1', name: 'Banned from'),
-        AccordSpace(id: 's2', name: 'Still in'),
-      ];
-      container.read(connectionsControllerProvider.notifier)
-        ..register(session)
-        ..setActive(_serverKey)
-        ..setSpaces(_serverKey, spaces);
-      final spacesCtl = container.read(spacesControllerProvider.notifier);
-      for (final space in spaces) {
-        spacesCtl.upsertSpace(space);
-      }
-      container.read(openTabsControllerProvider.notifier)
-        ..open(
-          const OpenTab(
-            channelId: 'c2',
-            spaceId: 's2',
-            serverKey: _serverKey,
-            name: 'general',
-          ),
-        )
-        ..open(
-          const OpenTab(
-            channelId: 'c1',
-            spaceId: 's1',
-            serverKey: _serverKey,
-            name: 'general',
-          ),
-        );
+      client.login();
+      await Future<void>.delayed(Duration.zero);
+
+      // A participant joins Dev Talk while this server is in the background.
+      connection.receive({
+        'op': GatewayOpcodes.event,
+        'type': 'voice.state_update',
+        'data': {
+          'user_id': '563453453465',
+          'space_id': 's1',
+          'channel_id': 'dev-talk',
+        },
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(
+        container
+            .read(voiceStatesControllerProvider(_serverKey))['dev-talk']
+            ?.keys,
+        ['563453453465'],
+      );
+      expect(
+        container
+            .read(accordUsersControllerProvider(_serverKey))['563453453465']
+            ?.displayName,
+        'Dev User',
+      );
+
+      // They leave while this server is STILL in the background: must clear.
+      connection.receive({
+        'op': GatewayOpcodes.event,
+        'type': 'voice.state_update',
+        'data': {
+          'user_id': '563453453465',
+          'space_id': 's1',
+          'channel_id': null,
+        },
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        container.read(voiceStatesControllerProvider(_serverKey)),
+        isEmpty,
+      );
+
+      // Re-add a stale user, then receive a fresh READY with empty voice_states
+      // (simulating reconnect after server restart / missed leave).
+      container
+          .read(voiceStatesControllerProvider(_serverKey).notifier)
+          .upsert(
+            AccordVoiceState(
+              userId: '563453453465',
+              spaceId: 's1',
+              channelId: 'dev-talk',
+            ),
+          );
+      connection.receive({
+        'op': GatewayOpcodes.event,
+        'type': 'ready',
+        'data': {
+          'session_id': 'sess-2',
+          'users': [
+            {'id': 'u2', 'username': 'alice', 'display_name': 'Alice'},
+          ],
+          'voice_states': const <Object>[],
+        },
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(
+        container.read(voiceStatesControllerProvider(_serverKey)),
+        isEmpty,
+      );
+      expect(
+        container
+            .read(accordUsersControllerProvider(_serverKey))['u2']
+            ?.displayName,
+        'Alice',
+      );
+    },
+  );
+
+  test(
+    'gateway resume retries missing voice participant profiles and member/channel deletes prune stale voice states',
+    () async {
+      final connection = _FakeGatewayConnection();
+      var attempts = 0;
+      final client = AccordClient(
+        baseUrl: 'https://accord.example.test',
+        gatewayUrl: 'wss://accord.example.test/ws',
+        connectionFactory: (_) => connection,
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/users/563453453465')) {
+            attempts++;
+            if (attempts == 1) {
+              return http.Response('{"code":"unavailable"}', 503);
+            }
+            return http.Response(
+              jsonEncode({
+                'id': '563453453465',
+                'username': 'recovered',
+                'display_name': 'Recovered User',
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return http.Response('[]', 200);
+        }),
+      );
+      addTearDown(client.dispose);
+      final container = ProviderContainer(
+        overrides: [
+          settingsControllerProvider.overrideWith(_QuietSettings.new),
+        ],
+      );
+      addTearDown(container.dispose);
 
       addTearDown(
         handleAccordEvents(
@@ -302,38 +542,43 @@ void main() {
       client.login();
       await Future<void>.delayed(Duration.zero);
 
-      List<String> railIds() => [
-        for (final s
-            in container.read(connectionsControllerProvider).active!.spaces)
-          s.id,
-      ];
-      List<String> activeIds() => [
-        for (final s in container.read(spacesControllerProvider)!) s.id,
-      ];
+      // Seed a participant whose profile is unresolved (e.g. initial fetch failed).
+      container
+          .read(voiceStatesControllerProvider(_serverKey).notifier)
+          .upsert(
+            AccordVoiceState(
+              userId: '563453453465',
+              spaceId: 's1',
+              channelId: 'dev-talk',
+            ),
+          );
+      // Consume the first failing attempt so resume must trigger the retry.
+      attempts = 1;
+      connection.receive({
+        'op': GatewayOpcodes.event,
+        'type': 'resumed',
+        'data': const <String, dynamic>{},
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 20));
 
-      // Somebody else leaving changes nothing about our spaces.
+      expect(
+        container
+            .read(accordUsersControllerProvider(_serverKey))['563453453465']
+            ?.displayName,
+        'Recovered User',
+      );
+
+      // Member leaving the space clears their voice state even if no voice leave arrived.
       connection.receive({
         'op': GatewayOpcodes.event,
         'type': 'member.leave',
-        'data': {'space_id': 's1', 'user_id': 'u-other'},
+        'data': {'space_id': 's1', 'user_id': '563453453465'},
       });
       await Future<void>.delayed(Duration.zero);
-      expect(railIds(), ['s1', 's2']);
-
-      // Our own removal may echo back qualified to our home domain.
-      connection.receive({
-        'op': GatewayOpcodes.event,
-        'type': 'member.leave',
-        'data': {'space_id': 's1', 'user_id': 'u-self@accord.example.test'},
-      });
-      await Future<void>.delayed(Duration.zero);
-
-      expect(railIds(), ['s2']);
-      expect(activeIds(), ['s2']);
-      final tabs = container.read(openTabsControllerProvider);
-      expect(tabs.tabs.map((t) => t.spaceId), ['s2']);
-      // The viewed tab was in the lost space, so the home screen falls back.
-      expect(tabs.activeTab, isNull);
-    });
-  });
+      expect(
+        container.read(voiceStatesControllerProvider(_serverKey)),
+        isEmpty,
+      );
+    },
+  );
 }

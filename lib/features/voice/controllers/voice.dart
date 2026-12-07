@@ -448,6 +448,8 @@ class VoiceController extends _$VoiceController {
       relayOnly: ref.read(settingsControllerProvider).voiceRelayOnly,
     );
     _applyConnectOutcome();
+    if (state.sessionState == VoiceSessionState.failed) return;
+    await _refreshVoiceStates(info.channelId);
   }
 
   /// The server removed us from voice (our gateway state's channel went null).
@@ -564,6 +566,8 @@ class VoiceController extends _$VoiceController {
       inputVolume: settings.inputVolume,
     );
     _applyConnectOutcome();
+    if (state.sessionState == VoiceSessionState.failed) return;
+    await _refreshVoiceStates(channelId);
   }
 
   Future<void> _refreshVoiceStates(String channelId) async {

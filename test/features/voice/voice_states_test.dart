@@ -115,6 +115,44 @@ void main() {
     expect(stateOf(c).containsKey('chan-a'), isFalse);
   });
 
+  test('seedAll replaces the whole map and clears stale channels', () {
+    final c = makeContainer();
+    ctl(c)
+      ..seedChannel('chan-a', [vs('u1', 'chan-a')])
+      ..seedChannel('chan-b', [vs('u2', 'chan-b')]);
+
+    // Authoritative snapshot drops chan-a and moves u2 to chan-c.
+    ctl(c).seedAll([vs('u2', 'chan-c')]);
+    expect(stateOf(c).keys, ['chan-c']);
+    expect(stateOf(c)['chan-c']!.keys, ['u2']);
+
+    // An empty snapshot clears every remaining stale entry.
+    ctl(c).seedAll(const []);
+    expect(stateOf(c), isEmpty);
+  });
+
+  test(
+    'removeChannel, removeSpace, and removeUserInSpace prune stale entries',
+    () {
+      final c = makeContainer();
+      ctl(c).seedAll([
+        AccordVoiceState(userId: 'u1', spaceId: 's1', channelId: 'chan-a'),
+        AccordVoiceState(userId: 'u2', spaceId: 's1', channelId: 'chan-b'),
+        AccordVoiceState(userId: 'u3', spaceId: 's2', channelId: 'chan-c'),
+      ]);
+
+      ctl(c).removeUserInSpace('s1', 'u1');
+      expect(stateOf(c).containsKey('chan-a'), isFalse);
+      expect(stateOf(c)['chan-b']!.keys, ['u2']);
+
+      ctl(c).removeSpace('s1');
+      expect(stateOf(c).keys, ['chan-c']);
+
+      ctl(c).removeChannel('chan-c');
+      expect(stateOf(c), isEmpty);
+    },
+  );
+
   test('voiceStatesFor / voiceUserCount default for an unknown channel', () {
     expect(voiceStatesFor(const {}, 'nope'), isEmpty);
     expect(voiceUserCount(const {}, 'nope'), 0);

@@ -285,7 +285,7 @@ class _ChannelTileState extends ConsumerState<_ChannelTile> {
     final voiceCount = isVoice
         ? ref.watch(
             voiceStatesControllerProvider(
-              ref.readActiveServerKey() ?? '',
+              activeKey ?? '',
             ).select((cache) => voiceUserCount(cache, channel.id)),
           )
         : 0;
