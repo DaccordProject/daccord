@@ -90,7 +90,22 @@ void main() {
       // The sub-page tiles are still tiles on narrow layouts.
       expect(find.text('Connections'), findsOneWidget);
       expect(find.text('Privacy & Data'), findsOneWidget);
+      expect(find.byKey(const Key('settings-keybinds-tile')), findsOneWidget);
+      // Full keybinds editor stays tucked behind its sub-page on narrow views.
+      expect(find.byKey(const Key('keybinds-add')), findsNothing);
       expect(find.text('Log out'), findsOneWidget);
+    });
+
+    testWidgets('tapping the narrow Keybinds tile opens the dedicated screen', (
+      tester,
+    ) async {
+      await _pumpAt(tester, const Size(600, 8000));
+
+      await tester.tap(find.byKey(const Key('settings-keybinds-tile')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('keybinds-add')), findsOneWidget);
+      expect(_section('Built-in keybinds'), findsOneWidget);
     });
   });
 
@@ -148,6 +163,11 @@ void main() {
       ]) {
         expect(_section(title), findsOneWidget, reason: title);
       }
+
+      await _selectCategory(tester, 'Keybinds');
+      expect(_section('Keybinds'), findsOneWidget);
+      expect(_section('Built-in keybinds'), findsOneWidget);
+      expect(find.byKey(const Key('keybinds-add')), findsOneWidget);
 
       await _selectCategory(tester, 'System');
       for (final title in const ['Updates', 'Backup']) {
@@ -222,6 +242,10 @@ void main() {
 
       await _selectCategory(tester, 'App');
       expect(_section('Appearance'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await _selectCategory(tester, 'Keybinds');
+      expect(_section('Keybinds'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:bonfire/features/settings/models/accord_settings.dart';
+import 'package:bonfire/features/settings/models/custom_keybind.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
 import 'package:bonfire/shared/models/server_entity_key.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -601,6 +602,52 @@ void main() {
       expect(stateOf(c).developerMode, isFalse);
       expect(stateOf(c).mcpEnabled, isFalse);
       expect(stateOf(c).mcpToken, localToken);
+    });
+  });
+
+  group('keybinds persistence', () {
+    test('setKeybinds and setDisabledDefaultKeybinds persist across rebuilds', () {
+      final c1 = makeContainer();
+      const bind = CustomKeybind(
+        action: 'toggleMute',
+        keyId: 0x6d,
+        physicalKey: 0x00070010,
+        keyLabel: 'M',
+        control: true,
+        shift: true,
+      );
+      controllerOf(c1)
+        ..setKeybinds([bind])
+        ..setDisabledDefaultKeybinds(['toggleMute', 'toggleMute', 'openSettings']);
+
+      expect(stateOf(c1).keybinds, [bind]);
+      expect(stateOf(c1).disabledDefaultKeybinds, ['toggleMute', 'openSettings']);
+
+      final c2 = makeContainer();
+      expect(stateOf(c2).keybinds, [bind]);
+      expect(stateOf(c2).disabledDefaultKeybinds, ['toggleMute', 'openSettings']);
+    });
+
+    test('exportJson and importJson preserve keybinds', () {
+      final c1 = makeContainer();
+      const bind = CustomKeybind(
+        action: 'quickSwitcher',
+        keyId: 0x70,
+        physicalKey: 0x00070013,
+        keyLabel: 'P',
+        control: true,
+      );
+      controllerOf(c1)
+        ..setKeybinds([bind])
+        ..setDisabledDefaultKeybinds(['quickSwitcher']);
+      final backup = controllerOf(c1).exportJson();
+
+      controllerOf(c1)
+        ..setKeybinds(const [])
+        ..setDisabledDefaultKeybinds(const []);
+      expect(controllerOf(c1).importJson(backup), isTrue);
+      expect(stateOf(c1).keybinds, [bind]);
+      expect(stateOf(c1).disabledDefaultKeybinds, ['quickSwitcher']);
     });
   });
 }

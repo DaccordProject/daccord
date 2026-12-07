@@ -1,4 +1,5 @@
 import 'package:bonfire/features/settings/models/accord_settings.dart';
+import 'package:bonfire/features/settings/models/custom_keybind.dart';
 import 'package:bonfire/features/spaces/models/space_folder.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
 import 'package:bonfire/shared/models/server_entity_key.dart';
@@ -418,6 +419,35 @@ void main() {
       expect(result.recentEmoji, ['x']);
       // Untouched field unchanged.
       expect(result.notificationsEnabled, isTrue);
+    });
+  });
+
+  group('AccordSettings keybinds', () {
+    test('defaults to empty lists when missing from json', () {
+      final restored = AccordSettings.fromJson(const {});
+      expect(restored.keybinds, isEmpty);
+      expect(restored.disabledDefaultKeybinds, isEmpty);
+    });
+
+    test('round-trips keybinds and disabledDefaultKeybinds', () {
+      const settings = AccordSettings(
+        keybinds: [
+          CustomKeybind(
+            action: 'quickSwitcher',
+            keyId: 0x70,
+            physicalKey: 0x00070013,
+            keyLabel: 'P',
+            control: true,
+          ),
+        ],
+        disabledDefaultKeybinds: ['quickSwitcher', 'toggleMembers'],
+      );
+      final restored = AccordSettings.fromJson(settings.toJson());
+      expect(restored.keybinds, settings.keybinds);
+      expect(
+        restored.disabledDefaultKeybinds,
+        settings.disabledDefaultKeybinds,
+      );
     });
   });
 }

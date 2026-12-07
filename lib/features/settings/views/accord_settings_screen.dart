@@ -9,6 +9,7 @@ import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:bonfire/features/profiles/views/profiles_page.dart';
 import 'package:bonfire/features/server/controllers/connections.dart';
 import 'package:bonfire/features/settings/views/connections_settings_page.dart';
+import 'package:bonfire/features/settings/views/keybinds_section.dart';
 import 'package:bonfire/features/settings/views/privacy_settings_page.dart';
 import 'package:bonfire/features/settings/views/settings_backup.dart';
 import 'package:bonfire/features/member/utils/member_display.dart';
@@ -33,10 +34,12 @@ import 'package:go_router/go_router.dart';
 ///
 /// Two layouts share the same section widgets:
 ///
-/// * **Narrow** (< [kSettingsWideBreakpoint]) — the original single flat
-///   `ListView` of all eleven sections. Unchanged.
-/// * **Wide** — a left category sidebar (Account / App / System / Advanced)
-///   plus one ordered, width-capped content column. See [_DesktopSettings].
+/// * **Narrow** (< [kSettingsWideBreakpoint]) — single flat `ListView` of
+///   sections, with Keybinds tucked behind a single sub-page entry so phone
+///   touch layouts stay uncluttered.
+/// * **Wide** — a left category sidebar (Account / App / Keybinds / System /
+///   Advanced) plus one ordered, width-capped content column. See
+///   [_DesktopSettings].
 class AccordSettingsScreen extends ConsumerWidget {
   const AccordSettingsScreen({super.key});
 
@@ -103,6 +106,8 @@ class AccordSettingsScreen extends ConsumerWidget {
               ],
               const _BackupSection(),
               const Divider(height: 24),
+              const _KeybindsLinkSection(),
+              const Divider(height: 24),
               if (isDeveloperModeAvailable) ...[
                 _DeveloperSection(settings: settings, controller: controller),
                 const Divider(height: 24),
@@ -141,10 +146,11 @@ const double kSettingsContentMaxWidth = 760;
 const double _kSidebarWidth = 232;
 const double _kPanePadding = 16;
 
-/// The four sidebar categories the eleven settings sections group into.
+/// The sidebar categories the settings sections group into.
 enum SettingsCategory {
   account('Account', Icons.person_outline),
   app('App', Icons.tune),
+  keybinds('Keybinds', Icons.keyboard_outlined),
   system('System', Icons.settings_applications_outlined),
   advanced('Advanced', Icons.code);
 
@@ -317,6 +323,7 @@ class _CategoryPane extends ConsumerWidget {
         _SoundsSection(settings: settings, controller: controller),
         const _VoiceVideoSection(),
       ],
+      SettingsCategory.keybinds => <Widget>[const KeybindsSection()],
       SettingsCategory.system => <Widget>[
         // Store builds update through the store and never expose the GitHub
         // self-updater (#292).
@@ -550,6 +557,38 @@ class _SoundsSection extends StatelessWidget {
             value: settings.sfxVolume,
             onChanged: settings.soundsEnabled ? controller.setSfxVolume : null,
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Entry point into the dedicated Keybinds screen on narrow layouts, keeping
+/// the full shortcut editor tucked out of the main phone scroll.
+class _KeybindsLinkSection extends StatelessWidget {
+  const _KeybindsLinkSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = BonfireThemeExtension.of(context);
+    final platform = Theme.of(context).platform;
+    final isTouchPlatform =
+        platform == TargetPlatform.iOS || platform == TargetPlatform.android;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SectionHeader('Keybinds'),
+        ListTile(
+          key: const Key('settings-keybinds-tile'),
+          leading: Icon(Icons.keyboard_outlined, color: colors.dirtyWhite),
+          title: const Text('Keybinds'),
+          subtitle: Text(
+            isTouchPlatform
+                ? 'External keyboard shortcuts and custom bindings'
+                : 'Keyboard shortcuts and custom bindings',
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => showKeybindsSettings(context),
         ),
       ],
     );
