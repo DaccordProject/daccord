@@ -458,8 +458,17 @@ class _ReportsPanelState extends ConsumerState<_ReportsPanel>
   );
 
   @override
-  List<AccordReport> parseItems(Object? data) =>
-      data is List ? data.whereType<AccordReport>().toList() : const [];
+  List<AccordReport> parseItems(Object? data) {
+    if (data is! List) return const [];
+    return [
+      for (final report in data.whereType<AccordReport>())
+        if (report.id.isNotEmpty)
+          report
+            ..spaceId = report.spaceId.isEmpty
+                ? widget.spaceId
+                : report.spaceId,
+    ];
+  }
 
   @override
   String loadError(RestResult result) => result.errorOr('Failed to load');
@@ -468,7 +477,11 @@ class _ReportsPanelState extends ConsumerState<_ReportsPanel>
   String loadMoreError(RestResult result) =>
       result.errorOr('Failed to load more');
 
-  void _onAction(AccordReport report, ModerationReportAction action) {
+  void _onAction(
+    AccordReport report,
+    ModerationReportAction action,
+    ModerationReportResolution resolved,
+  ) {
     final client = _client;
     if (client == null) return;
     runModerationReportAction(
@@ -477,6 +490,8 @@ class _ReportsPanelState extends ConsumerState<_ReportsPanel>
       spaceId: widget.spaceId,
       report: report,
       action: action,
+      targetUserId: resolved.targetUserId,
+      targetUserName: resolved.targetUserName,
       onBusy: (busy) => setState(() => _busy = busy),
       onError: (message) => setState(() => error = message),
       onResolved: () =>
@@ -547,8 +562,12 @@ class _ReportsPanelState extends ConsumerState<_ReportsPanel>
                             spinnerPadding: const EdgeInsets.all(8),
                           );
                         }
+                        final report = items[index];
                         return ModerationReportRow(
-                          report: items[index],
+                          key: report.id.isNotEmpty
+                              ? ValueKey(report.id)
+                              : null,
+                          report: report,
                           busy: _busy,
                           onAction: _onAction,
                         );

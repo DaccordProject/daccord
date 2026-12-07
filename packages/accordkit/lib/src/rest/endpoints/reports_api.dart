@@ -50,6 +50,15 @@ class ReportsApi extends EndpointBase {
         .then(_deserializeReportList);
   }
 
+  /// Lists reports across the entire instance (server-admin only), including
+  /// space-less reports filed from DMs. Supports `status`/`limit`/`before`/
+  /// `scope` (`all`, `direct`, `space`).
+  Future<RestResult> listAll({Map<String, dynamic> query = const {}}) {
+    return rest
+        .makeRequest('GET', '/admin/reports', query: query)
+        .then(_deserializeReportList);
+  }
+
   /// Fetches a single report by ID.
   Future<RestResult> fetch(String spaceId, String reportId) {
     return rest
@@ -63,6 +72,15 @@ class ReportsApi extends EndpointBase {
       String spaceId, String reportId, Map<String, dynamic> data) {
     return rest
         .makeRequest('PATCH', '/spaces/$spaceId/reports/$reportId', body: data)
+        .then((r) => r.deserialize(AccordReport.fromJson));
+  }
+
+  /// Resolves any report on the instance (server-admin only), including a
+  /// space-less report. [data] should include `status` and optionally
+  /// `action_taken`.
+  Future<RestResult> resolveAny(String reportId, Map<String, dynamic> data) {
+    return rest
+        .makeRequest('PATCH', '/admin/reports/$reportId', body: data)
         .then((r) => r.deserialize(AccordReport.fromJson));
   }
 

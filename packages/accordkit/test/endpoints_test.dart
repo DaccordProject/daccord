@@ -678,6 +678,62 @@ void main() {
       expect(log.last.jsonBody!['action_taken'], 'none');
     });
 
+    test('listAll queries /admin/reports and deserializes space-less reports',
+        () async {
+      rest = mockRest(
+        log: log,
+        responder: (_) => jsonData([
+          {
+            'id': '15',
+            'space_id': null,
+            'reporter_id': '3',
+            'target_type': 'message',
+            'target_id': '20',
+            'channel_id': '99',
+            'category': 'harassment',
+            'status': 'pending',
+          },
+        ]),
+      );
+
+      final result = await ReportsApi(rest).listAll(
+        query: {'status': 'pending', 'limit': 25, 'before': '100'},
+      );
+
+      expect(req.method, 'GET');
+      expect(req.url.path, '/api/v1/admin/reports');
+      expect(req.url.queryParameters, {
+        'status': 'pending',
+        'limit': '25',
+        'before': '100',
+      });
+      final report = (result.data as List).single as AccordReport;
+      expect(report.id, '15');
+      expect(report.spaceId, '');
+      expect(report.channelId, '99');
+    });
+
+    test('resolveAny patches /admin/reports/{id} and deserializes', () async {
+      rest = mockRest(
+        log: log,
+        responder: (_) => jsonData({
+          'id': '15',
+          'space_id': null,
+          'status': 'dismissed',
+        }),
+      );
+
+      final result = await ReportsApi(rest).resolveAny('15', {
+        'status': 'dismissed',
+      });
+
+      expect(req.method, 'PATCH');
+      expect(req.url.path, '/api/v1/admin/reports/15');
+      expect(req.jsonBody, {'status': 'dismissed'});
+      expect(result.data, isA<AccordReport>());
+      expect((result.data as AccordReport).status, 'dismissed');
+    });
+
     test('createDirect posts to the account-level route', () async {
       rest = mockRest(
         log: log,
