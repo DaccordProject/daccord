@@ -97,6 +97,35 @@ void main() {
       expect(restored.voiceAfkAutoMove, isFalse);
     });
 
+    test('voice audio processing and quality settings default cleanly', () {
+      final settings = AccordSettings.fromJson(const {});
+      expect(settings.voiceNoiseSuppression, isTrue);
+      expect(settings.voiceEchoCancellation, isTrue);
+      expect(settings.voiceAutoGainControl, isTrue);
+      expect(settings.voiceHighQualityAudio, isFalse);
+    });
+
+    test('voice audio processing and quality settings round-trip and survive '
+        'unrelated copyWith', () {
+      const settings = AccordSettings(
+        voiceNoiseSuppression: false,
+        voiceEchoCancellation: false,
+        voiceAutoGainControl: false,
+        voiceHighQualityAudio: true,
+      );
+      final restored = AccordSettings.fromJson(settings.toJson());
+      expect(restored.voiceNoiseSuppression, isFalse);
+      expect(restored.voiceEchoCancellation, isFalse);
+      expect(restored.voiceAutoGainControl, isFalse);
+      expect(restored.voiceHighQualityAudio, isTrue);
+
+      final updated = restored.copyWith(inputVolume: 75);
+      expect(updated.voiceNoiseSuppression, isFalse);
+      expect(updated.voiceEchoCancellation, isFalse);
+      expect(updated.voiceAutoGainControl, isFalse);
+      expect(updated.voiceHighQualityAudio, isTrue);
+    });
+
     test('convertEmoticons round-trips when turned off', () {
       const settings = AccordSettings(convertEmoticons: false);
       expect(settings.toJson()['convertEmoticons'], isFalse);

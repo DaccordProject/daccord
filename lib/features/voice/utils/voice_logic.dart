@@ -2,15 +2,113 @@
 /// without a native LiveKit `Room`.
 library;
 
+import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart'
     show VoiceSessionState;
-import 'package:livekit_client/livekit_client.dart' show AudioCaptureOptions;
+import 'package:flutter/foundation.dart' show immutable;
+import 'package:livekit_client/livekit_client.dart'
+    show AudioCaptureOptions, AudioEncoding, AudioPublishOptions;
 
 /// Converts a 0–200% volume preference into a WebRTC gain multiplier (0.0–2.0),
 /// clamping out-of-range input. LiveKit has no per-track volume, so gain is
 /// applied via `Helper.setVolume`; 100% is unity.
 double voiceGain(num volumePercent) =>
     (volumePercent / 100).clamp(0.0, 2.0).toDouble();
+
+/// Microphone processing and quality preferences for a voice session. The
+/// processing flags ask the platform's WebRTC stack (where supported) to clean
+/// up the capture; [highQuality] raises the mono Opus bitrate from 96 kbps to
+/// 128 kbps for music or instruments.
+@immutable
+class VoiceAudioOptions {
+  const VoiceAudioOptions({
+    this.noiseSuppression = true,
+    this.echoCancellation = true,
+    this.autoGainControl = true,
+    this.highQuality = false,
+  });
+
+  final bool noiseSuppression;
+  final bool echoCancellation;
+  final bool autoGainControl;
+  final bool highQuality;
+
+  /// Bitrate for ordinary voice: 96 kbps Opus (full band). LiveKit's own
+  /// default speech preset (24–32 kbps) sounds noticeably muffled.
+  static const AudioEncoding voiceEncoding = AudioEncoding(maxBitrate: 96000);
+
+  /// Bitrate when [highQuality] is on: 128 kbps mono Opus. A microphone is one
+  /// channel; LiveKit's stereo preset would split half its bits on a duplicate.
+  static const AudioEncoding highQualityEncoding = AudioEncoding(
+    maxBitrate: 128000,
+  );
+
+  /// Capture options for the microphone [deviceId] (null = system default).
+  AudioCaptureOptions captureOptions(String? deviceId) => AudioCaptureOptions(
+    deviceId: normalizeDeviceId(deviceId),
+    noiseSuppression: noiseSuppression,
+    echoCancellation: echoCancellation,
+    autoGainControl: autoGainControl,
+    // Voice isolation and high-pass filtering are noise-shaping filters; keep
+    // them tied to noise suppression so turning it off passes unprocessed audio.
+    voiceIsolation: noiseSuppression,
+    highPassFilter: noiseSuppression,
+    // WebRTC's typing-noise detection ducks and chops speech on keystrokes.
+    typingNoiseDetection: false,
+  );
+
+  /// Publish options for the microphone track. DTX is off so discontinuous
+  /// transmission does not mute between words and clip the first syllable
+  /// after pauses; RED resends audio redundantly to cover packet loss.
+  AudioPublishOptions get publishOptions => highQuality
+      ? const AudioPublishOptions(
+          encoding: highQualityEncoding,
+          dtx: false,
+          red: true,
+        )
+      : const AudioPublishOptions(
+          encoding: voiceEncoding,
+          dtx: false,
+          red: true,
+        );
+
+  /// Whether any capture-time filter differs from [other] (requiring a capture
+  /// restart rather than only a live sender bitrate update).
+  bool captureDiffersFrom(VoiceAudioOptions other) =>
+      noiseSuppression != other.noiseSuppression ||
+      echoCancellation != other.echoCancellation ||
+      autoGainControl != other.autoGainControl;
+
+  @override
+  bool operator ==(Object other) =>
+      other is VoiceAudioOptions &&
+      other.noiseSuppression == noiseSuppression &&
+      other.echoCancellation == echoCancellation &&
+      other.autoGainControl == autoGainControl &&
+      other.highQuality == highQuality;
+
+  @override
+  int get hashCode => Object.hash(
+    noiseSuppression,
+    echoCancellation,
+    autoGainControl,
+    highQuality,
+  );
+
+  @override
+  String toString() =>
+      'VoiceAudioOptions(ns: $noiseSuppression, aec: $echoCancellation, '
+      'agc: $autoGainControl, highQuality: $highQuality)';
+}
+
+/// The microphone preferences stored in [settings].
+VoiceAudioOptions voiceAudioOptionsOf(AccordSettings settings) =>
+    VoiceAudioOptions(
+      noiseSuppression: settings.voiceNoiseSuppression,
+      echoCancellation: settings.voiceEchoCancellation,
+      autoGainControl: settings.voiceAutoGainControl,
+      highQuality: settings.voiceHighQualityAudio,
+    );
 
 /// Normalises a selected audio/video device id: a null or empty id means
 /// "system default" and is represented as null (what the capture options

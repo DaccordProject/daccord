@@ -661,4 +661,26 @@ void main() {
       expect(stateOf(c).mcpToken, localToken);
     });
   });
+
+  group('voice audio options persistence', () {
+    test('NS/AEC/AGC and high quality audio setters persist across rebuilds', () {
+      final c1 = makeContainer();
+      controllerOf(c1)
+        ..setVoiceNoiseSuppression(false)
+        ..setVoiceEchoCancellation(false)
+        ..setVoiceAutoGainControl(false)
+        ..setVoiceHighQualityAudio(true);
+
+      expect(stateOf(c1).voiceNoiseSuppression, isFalse);
+      expect(stateOf(c1).voiceEchoCancellation, isFalse);
+      expect(stateOf(c1).voiceAutoGainControl, isFalse);
+      expect(stateOf(c1).voiceHighQualityAudio, isTrue);
+
+      final c2 = makeContainer();
+      expect(stateOf(c2).voiceNoiseSuppression, isFalse);
+      expect(stateOf(c2).voiceEchoCancellation, isFalse);
+      expect(stateOf(c2).voiceAutoGainControl, isFalse);
+      expect(stateOf(c2).voiceHighQualityAudio, isTrue);
+    });
+  });
 }

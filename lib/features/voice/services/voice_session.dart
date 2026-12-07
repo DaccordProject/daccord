@@ -43,6 +43,21 @@ class VoiceSession {
   /// platform honours setting volume on a capture track.
   double _inputGain = 1;
 
+  /// Microphone processing/quality preferences, applied to every capture.
+  VoiceAudioOptions _audio = const VoiceAudioOptions();
+
+  /// The selected microphone (null = system default), kept so a processing
+  /// change restarts the capture on the same device.
+  String? _inputDeviceId;
+
+  /// Set when capture options change while muted so platforms that do not
+  /// recreate the stream on unmute (e.g. Firefox) still restart capture.
+  bool _captureOptionsDirty = false;
+
+  /// Set when transmit bitrate changes before the RTP sender is ready so it
+  /// can be applied once the mic track is active.
+  bool _bitrateDirty = false;
+
   /// Local mic level (0–1) polled from the track's WebRTC `media-source`
   /// stats. [Participant.audioLevel] only updates from throttled server
   /// active-speaker reports, so the meter would lag on quiet input.
@@ -270,13 +285,18 @@ class VoiceSession {
     String? audioOutputDeviceId,
     int outputVolume = 100,
     int inputVolume = 100,
+    VoiceAudioOptions? audio,
   }) async {
     _deafened = selfDeaf;
     _outputGain = voiceGain(outputVolume);
     _inputGain = voiceGain(inputVolume);
+    if (audio != null) _audio = audio;
     _watchedStreams.clear();
 
     final captureDeviceId = normalizeDeviceId(audioInputDeviceId);
+    _inputDeviceId = captureDeviceId;
+    _captureOptionsDirty = false;
+    _bitrateDirty = false;
     final room = _ensureRoom();
 
     // `_intentionalDisconnect` stays set until the new connection is up, so the
@@ -303,7 +323,7 @@ class VoiceSession {
     if (!selfMute) {
       try {
         micTrack = await LocalAudioTrack.create(
-          voiceAudioCaptureOptions(deviceId: captureDeviceId),
+          _audio.captureOptions(captureDeviceId),
         );
       } catch (e) {
         _micError = describeMicFailure(e);
@@ -350,7 +370,10 @@ class VoiceSession {
   Future<void> _publishMic(Room room, LocalAudioTrack track) async {
     try {
       final participant = await _awaitLocalParticipant(room);
-      await participant.publishAudioTrack(track);
+      await participant.publishAudioTrack(
+        track,
+        publishOptions: _audio.publishOptions,
+      );
     } catch (e) {
       _micError = describeMicFailure(e);
       debugPrint('LiveKit mic publish failed: $e');
@@ -431,6 +454,8 @@ class VoiceSession {
     final room = _room;
     if (room == null) return;
     _intentionalDisconnect = true;
+    _captureOptionsDirty = false;
+    _bitrateDirty = false;
     _stopLevelPolling();
     await _stopLocalMedia();
     try {
@@ -449,7 +474,48 @@ class VoiceSession {
     final participant = _room?.localParticipant;
     if (participant == null) return null;
     try {
-      await participant.setMicrophoneEnabled(enabled);
+      final hasMic =
+          participant.getTrackPublicationBySource(TrackSource.microphone) !=
+          null;
+      if (enabled && !hasMic) {
+        // First unmute of a call joined muted: publish it ourselves so the
+        // processing and quality preferences apply (the SDK helper would use
+        // its defaults).
+        final track = await LocalAudioTrack.create(
+          _audio.captureOptions(_inputDeviceId),
+        );
+        try {
+          await participant.publishAudioTrack(
+            track,
+            publishOptions: _audio.publishOptions,
+          );
+        } catch (_) {
+          await _releaseTrack(track);
+          rethrow;
+        }
+        _captureOptionsDirty = false;
+        _bitrateDirty = false;
+      } else {
+        final track = _localMicTrack;
+        String? prevTrackId;
+        if (enabled && track is LocalAudioTrack) {
+          track.currentOptions = _audio.captureOptions(_inputDeviceId);
+          prevTrackId = track.mediaStreamTrack.id;
+        }
+        await participant.setMicrophoneEnabled(
+          enabled,
+          audioCaptureOptions: _audio.captureOptions(_inputDeviceId),
+        );
+        if (enabled && track is LocalAudioTrack) {
+          if (_captureOptionsDirty && track.mediaStreamTrack.id == prevTrackId) {
+            await track.restartTrack(_audio.captureOptions(_inputDeviceId));
+          }
+          _captureOptionsDirty = false;
+          if (_bitrateDirty) {
+            await _applyPublishBitrate(track);
+          }
+        }
+      }
       if (enabled) {
         _micError = null;
         // Unmuting restarts the capture track, which drops the applied gain.
@@ -631,19 +697,36 @@ class VoiceSession {
   }
 
   /// Switches the active microphone to [deviceId] (empty = system default),
-  /// republishing the mic track so it takes effect mid-call.
+  /// restarting the live mic capture so it takes effect mid-call while keeping
+  /// the active processing options.
   Future<void> setAudioInputDevice(String deviceId) async {
     final participant = _room?.localParticipant;
     if (participant == null) return;
     await _guardMedia('input device', () async {
       if (deviceId.isNotEmpty) await rtc.Helper.selectAudioInput(deviceId);
+      _inputDeviceId = normalizeDeviceId(deviceId);
       final wasEnabled = participant.isMicrophoneEnabled();
-      await participant.setMicrophoneEnabled(false);
-      await participant.setMicrophoneEnabled(
-        wasEnabled,
-        audioCaptureOptions: voiceAudioCaptureOptions(deviceId: deviceId),
-      );
-      await _applyInputGain();
+      final captureOptions = _audio.captureOptions(_inputDeviceId);
+      final track = _localMicTrack;
+      if (track is LocalAudioTrack) {
+        track.currentOptions = captureOptions;
+        if (wasEnabled) {
+          await track.restartTrack(captureOptions);
+          _captureOptionsDirty = false;
+          await _applyInputGain();
+        } else {
+          _captureOptionsDirty = true;
+        }
+        return;
+      }
+      if (wasEnabled) {
+        await participant.setMicrophoneEnabled(false);
+        await participant.setMicrophoneEnabled(
+          true,
+          audioCaptureOptions: captureOptions,
+        );
+        await _applyInputGain();
+      }
     });
   }
 
@@ -652,6 +735,60 @@ class VoiceSession {
   /// web, which is where the settings page offers the picker.
   Future<void> setAudioOutputDevice(String deviceId) =>
       _applyOutputDevice(deviceId);
+
+  /// Applies new microphone processing and quality preferences. Processing
+  /// changes restart an active capture immediately (or defer until unmute
+  /// while muted); bitrate changes update the active RTP sender live without
+  /// tearing down the publication.
+  Future<void> setAudioOptions(VoiceAudioOptions audio) async {
+    if (audio == _audio) return;
+    final prev = _audio;
+    _audio = audio;
+    final track = _localMicTrack;
+    if (track is! LocalAudioTrack) return;
+
+    if (audio.captureDiffersFrom(prev)) {
+      final captureOptions = audio.captureOptions(_inputDeviceId);
+      track.currentOptions = captureOptions;
+      if (!track.muted) {
+        await _guardMedia(
+          'audio processing',
+          () => track.restartTrack(captureOptions),
+        );
+        _captureOptionsDirty = false;
+        await _applyInputGain();
+      } else {
+        _captureOptionsDirty = true;
+      }
+    }
+
+    if (audio.highQuality != prev.highQuality) {
+      await _applyPublishBitrate(track);
+    }
+  }
+
+  /// Updates the active microphone RTP sender's max bitrate live so toggling
+  /// high-quality audio takes effect immediately without unpublishing the
+  /// track (which on Linux would leak a native sender under
+  /// `kLiveKitSkipNativeRelease`).
+  Future<void> _applyPublishBitrate(LocalAudioTrack track) async {
+    final sender = track.sender;
+    final maxBitrate = _audio.publishOptions.encoding?.maxBitrate;
+    if (sender == null || maxBitrate == null) {
+      _bitrateDirty = true;
+      return;
+    }
+    final applied = await _guardMedia('audio bitrate', () async {
+      final params = sender.parameters;
+      applyAudioBitrateParameters(params, maxBitrate);
+      final ok = await sender.setParameters(params);
+      if (!ok) {
+        throw StateError('RTCRtpSender.setParameters returned false');
+      }
+      track.lastPublishOptions = _audio.publishOptions;
+    });
+    _bitrateDirty = !applied;
+  }
 
   /// Sets the remote-audio output volume from a 0–200 percentage.
   Future<void> setOutputVolume(int percent) async {
@@ -906,6 +1043,8 @@ class VoiceSession {
     final room = _room;
     if (room == null) return;
     _intentionalDisconnect = true;
+    _captureOptionsDirty = false;
+    _bitrateDirty = false;
     _stopLevelPolling();
     await _stopLocalMedia();
     room.removeListener(_onRoomChanged);
@@ -960,3 +1099,16 @@ ConnectOptions voiceConnectOptions(bool relayOnly) => ConnectOptions(
         : RTCIceTransportPolicy.all,
   ),
 );
+
+/// Updates [params] in place so every RTP encoding targets [maxBitrate],
+/// seeding a single encoding entry when the platform returned an empty list.
+void applyAudioBitrateParameters(rtc.RTCRtpParameters params, int maxBitrate) {
+  final encodings = params.encodings;
+  if (encodings == null || encodings.isEmpty) {
+    params.encodings = [rtc.RTCRtpEncoding(maxBitrate: maxBitrate)];
+    return;
+  }
+  for (final encoding in encodings) {
+    encoding.maxBitrate = maxBitrate;
+  }
+}
