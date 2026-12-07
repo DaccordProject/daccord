@@ -5,9 +5,12 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 part 'blocked_users.g.dart';
 
-/// Relationship type for a blocked account, mirrored from the server (1 =
-/// friend, 2 = blocked, 3 = pending incoming, 4 = pending outgoing).
+/// Relationship types mirrored from the server: 1 = friend, 2 = blocked,
+/// 3 = pending incoming, 4 = pending outgoing.
+const int accordFriendRelationship = 1;
 const int accordBlockedRelationship = 2;
+const int accordPendingInRelationship = 3;
+const int accordPendingOutRelationship = 4;
 
 /// The accounts this connection has blocked, by user id.
 ///
