@@ -88,3 +88,9 @@ opening message history. Player behavior follows the
 Author/moderator suppression, angle-bracket link exclusion and asynchronous
 unfurl permission/federation behavior still require server support (#352).
 The client respects a suppression flag when supplied by the server.
+
+## Mark Unread
+
+**Mark unread** (message menu) makes that message and everything after it unread
+again — on this device, on the server and on your other devices. While you stay
+in the channel it stays unread; it is read again the next time you open it.
