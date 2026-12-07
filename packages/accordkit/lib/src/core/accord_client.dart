@@ -251,6 +251,10 @@ class AccordClient {
   Stream<Map<String, dynamic>> get onReactionClear => gateway.onReactionClear;
   Stream<Map<String, dynamic>> get onReactionClearEmoji =>
       gateway.onReactionClearEmoji;
+  Stream<Map<String, dynamic>> get onSuperReactionAdd =>
+      gateway.onSuperReactionAdd;
+  Stream<Map<String, dynamic>> get onSuperReactionRemove =>
+      gateway.onSuperReactionRemove;
 
   Stream<AccordPresence> get onPresenceUpdate => gateway.onPresenceUpdate;
   Stream<Map<String, dynamic>> get onTypingStart => gateway.onTypingStart;

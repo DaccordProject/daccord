@@ -133,6 +133,8 @@ class GatewaySocket {
   late final _reactionRemove = _ctrl<Map<String, dynamic>>();
   late final _reactionClear = _ctrl<Map<String, dynamic>>();
   late final _reactionClearEmoji = _ctrl<Map<String, dynamic>>();
+  late final _superReactionAdd = _ctrl<Map<String, dynamic>>();
+  late final _superReactionRemove = _ctrl<Map<String, dynamic>>();
 
   late final _presenceUpdate = _ctrl<AccordPresence>();
   late final _typingStart = _ctrl<Map<String, dynamic>>();
@@ -223,6 +225,10 @@ class GatewaySocket {
   Stream<Map<String, dynamic>> get onReactionClear => _reactionClear.stream;
   Stream<Map<String, dynamic>> get onReactionClearEmoji =>
       _reactionClearEmoji.stream;
+  Stream<Map<String, dynamic>> get onSuperReactionAdd =>
+      _superReactionAdd.stream;
+  Stream<Map<String, dynamic>> get onSuperReactionRemove =>
+      _superReactionRemove.stream;
 
   Stream<AccordPresence> get onPresenceUpdate => _presenceUpdate.stream;
   Stream<Map<String, dynamic>> get onTypingStart => _typingStart.stream;
@@ -796,6 +802,12 @@ class GatewaySocket {
         break;
       case 'reaction.clear_emoji':
         _reactionClearEmoji.add(data);
+        break;
+      case 'super_reaction.add':
+        _superReactionAdd.add(data);
+        break;
+      case 'super_reaction.remove':
+        _superReactionRemove.add(data);
         break;
       case 'presence.update':
         _presenceUpdate.add(AccordPresence.fromJson(data));

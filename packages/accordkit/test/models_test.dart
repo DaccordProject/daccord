@@ -211,6 +211,36 @@ void main() {
       expect(j['embeds'], isEmpty);
       expect(j.containsKey('reply_count'), isFalse);
       expect(j.containsKey('thread_participants'), isFalse);
+      expect(j.containsKey('super_reactions'), isFalse);
+    });
+
+    test('parses and serialises super_reactions apart from reactions', () {
+      final m = AccordMessage.fromJson({
+        'id': 'm1',
+        'channel_id': 'c1',
+        'content': 'hi',
+        'reactions': [
+          {'emoji': '🔥', 'count': 1, 'me': false},
+        ],
+        'super_reactions': [
+          {'emoji': '🔥', 'count': 2, 'me': true},
+          {'emoji': 'party:42', 'count': 3, 'me': false},
+        ],
+      });
+      expect(m.reactions!.single.count, 1);
+      expect(m.superReactions.length, 2);
+      expect(m.superReactions[0].emoji, '🔥');
+      expect(m.superReactions[0].count, 2);
+      expect(m.superReactions[0].me, isTrue);
+      expect(m.superReactions[1].emoji, 'party:42');
+      expect(m.superReactions[1].count, 3);
+      expect(m.superReactions[1].me, isFalse);
+
+      final roundTripped = AccordMessage.fromJson(m.toJson());
+      expect(roundTripped.superReactions.length, 2);
+      expect(roundTripped.superReactions[0].emoji, '🔥');
+      expect(roundTripped.superReactions[0].me, isTrue);
+      expect(roundTripped.superReactions[1].emoji, 'party:42');
     });
   });
 
@@ -289,6 +319,29 @@ void main() {
       });
       expect(r.emoji['id'], '42');
       expect(r.emoji['name'], 'cube2');
+    });
+  });
+
+  group('AccordSuperReaction', () {
+    test('parses and serialises emoji, count and me flag', () {
+      final s = AccordSuperReaction.fromJson({
+        'emoji': 'party:42',
+        'count': 4,
+        'me': true,
+      });
+      expect(s.emoji, 'party:42');
+      expect(s.count, 4);
+      expect(s.me, isTrue);
+      expect(s.toJson(), {'emoji': 'party:42', 'count': 4, 'me': true});
+    });
+
+    test('accepts includes_me alias when me is absent', () {
+      final s = AccordSuperReaction.fromJson({
+        'emoji': '🔥',
+        'count': 1,
+        'includes_me': true,
+      });
+      expect(s.me, isTrue);
     });
   });
 

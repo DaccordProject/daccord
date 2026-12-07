@@ -252,6 +252,30 @@ void main() {
       expect(req.url.path,
           '/api/v1/channels/5/messages/10/reactions/${Uri.encodeComponent('👍')}/@me');
     });
+
+    test('addSuper puts encoded custom emoji to super-reactions', () async {
+      rest = mockRest(log: log, responder: (_) => jsonData(null));
+      await ReactionsApi(rest).addSuper('5', '10', 'party:42');
+      expect(req.method, 'PUT');
+      expect(req.url.path,
+          '/api/v1/channels/5/messages/10/super-reactions/party%3A42');
+    });
+
+    test('addSuper puts encoded unicode emoji to super-reactions', () async {
+      rest = mockRest(log: log, responder: (_) => jsonData(null));
+      await ReactionsApi(rest).addSuper('5', '10', '🔥');
+      expect(req.method, 'PUT');
+      expect(req.url.path,
+          '/api/v1/channels/5/messages/10/super-reactions/${Uri.encodeComponent('🔥')}');
+    });
+
+    test('removeSuper deletes encoded emoji from super-reactions', () async {
+      rest = mockRest(log: log, responder: (_) => jsonData(null));
+      await ReactionsApi(rest).removeSuper('5', '10', '🔥');
+      expect(req.method, 'DELETE');
+      expect(req.url.path,
+          '/api/v1/channels/5/messages/10/super-reactions/${Uri.encodeComponent('🔥')}');
+    });
   });
 
   group('MembersApi', () {

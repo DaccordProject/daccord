@@ -11,17 +11,31 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+/// The accent color used for super reactions and the super-reaction picker
+/// toggle.
+Color superReactionColor(BonfireThemeExtension colors) =>
+    Color.lerp(colors.primary, const Color(0xFFFFC857), 0.5)!;
+
 /// The user's selection from the emoji picker. [id] is null for built-in
 /// unicode emoji (where [char] is the character to insert/react with); for a
 /// custom space emoji [id] is set, [char] is empty, and [imageUrl] points at
 /// the rendered glyph.
 class EmojiPick {
-  const EmojiPick({required this.name, this.char = '', this.id, this.imageUrl});
+  const EmojiPick({
+    required this.name,
+    this.char = '',
+    this.id,
+    this.imageUrl,
+    this.superReaction = false,
+  });
 
   final String name;
   final String char;
   final String? id;
   final String? imageUrl;
+
+  /// True when the user picked this emoji with the super-reaction toggle on.
+  final bool superReaction;
 
   bool get isCustom => id != null;
 
@@ -40,23 +54,36 @@ class EmojiPick {
 /// Shows the full emoji picker as a modal bottom sheet and resolves to the
 /// chosen [EmojiPick], or null if dismissed. Pass [spaceId] to surface that
 /// space's custom emoji (and to record recents); standard unicode emoji are
-/// always available.
+/// always available. Pass [allowSuperReaction] when picking a message reaction
+/// to show the super-reaction toggle (seeded from [initialSuperReaction]).
 Future<EmojiPick?> showAccordEmojiPicker(
   BuildContext context, {
   String? spaceId,
+  bool allowSuperReaction = false,
+  bool initialSuperReaction = false,
 }) {
   return showModalBottomSheet<EmojiPick>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (_) => _EmojiPickerSheet(spaceId: spaceId),
+    builder: (_) => _EmojiPickerSheet(
+      spaceId: spaceId,
+      allowSuperReaction: allowSuperReaction,
+      initialSuperReaction: initialSuperReaction,
+    ),
   );
 }
 
 class _EmojiPickerSheet extends ConsumerStatefulWidget {
-  const _EmojiPickerSheet({this.spaceId});
+  const _EmojiPickerSheet({
+    this.spaceId,
+    this.allowSuperReaction = false,
+    this.initialSuperReaction = false,
+  });
 
   final String? spaceId;
+  final bool allowSuperReaction;
+  final bool initialSuperReaction;
 
   @override
   ConsumerState<_EmojiPickerSheet> createState() => _EmojiPickerSheetState();
@@ -69,6 +96,8 @@ enum _Tab { recent, custom }
 class _EmojiPickerSheetState extends ConsumerState<_EmojiPickerSheet> {
   final _searchController = TextEditingController();
   String _query = '';
+  late bool _superReaction =
+      widget.allowSuperReaction && widget.initialSuperReaction;
 
   /// Either a [_Tab] (recent/custom) or an [EmojiCategory].
   Object _selected = EmojiCategory.smileys;
@@ -100,7 +129,16 @@ class _EmojiPickerSheetState extends ConsumerState<_EmojiPickerSheet> {
           .read(settingsControllerProvider.notifier)
           .addRecentEmoji(pick.recentToken);
     }
-    Navigator.of(context).pop(pick);
+    final result = _superReaction
+        ? EmojiPick(
+            name: pick.name,
+            char: pick.char,
+            id: pick.id,
+            imageUrl: pick.imageUrl,
+            superReaction: true,
+          )
+        : pick;
+    Navigator.of(context).pop(result);
   }
 
   /// Reconstructs an [EmojiPick] from a stored recent token, resolving custom
@@ -161,23 +199,41 @@ class _EmojiPickerSheetState extends ConsumerState<_EmojiPickerSheet> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-              child: TextField(
-                controller: _searchController,
-                autofocus: false,
-                style: Theme.of(context).textTheme.bodyLarge,
-                onChanged: (v) =>
-                    setState(() => _query = v.trim().toLowerCase()),
-                decoration: InputDecoration(
-                  isDense: true,
-                  filled: true,
-                  fillColor: colors.darkGray,
-                  prefixIcon: Icon(Icons.search, size: 18, color: colors.gray),
-                  hintText: 'Search emoji',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                    borderSide: BorderSide.none,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _searchController,
+                      autofocus: false,
+                      style: Theme.of(context).textTheme.bodyLarge,
+                      onChanged: (v) =>
+                          setState(() => _query = v.trim().toLowerCase()),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        filled: true,
+                        fillColor: colors.darkGray,
+                        prefixIcon: Icon(
+                          Icons.search,
+                          size: 18,
+                          color: colors.gray,
+                        ),
+                        hintText: 'Search emoji',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
                   ),
-                ),
+                  if (widget.allowSuperReaction) ...[
+                    const SizedBox(width: 8),
+                    _SuperReactionToggle(
+                      active: _superReaction,
+                      onToggle: () =>
+                          setState(() => _superReaction = !_superReaction),
+                    ),
+                  ],
+                ],
               ),
             ),
             if (_query.isEmpty)
@@ -406,6 +462,73 @@ class _TabBar extends StatelessWidget {
           icon,
           size: 20,
           color: active ? colors.primary : colors.gray,
+        ),
+      ),
+    );
+  }
+}
+
+/// Toggle pill in the reaction emoji picker that switches between standard and
+/// super reactions.
+class _SuperReactionToggle extends StatelessWidget {
+  const _SuperReactionToggle({required this.active, required this.onToggle});
+
+  final bool active;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = BonfireThemeExtension.of(context);
+    final accent = superReactionColor(colors);
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    return Semantics(
+      button: true,
+      toggled: active,
+      label: 'Super reaction',
+      child: Tooltip(
+        message: active ? 'Super reaction on' : 'Toggle super reaction',
+        child: Material(
+          color: active ? accent.withValues(alpha: 0.22) : colors.darkGray,
+          borderRadius: BorderRadius.circular(8),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: onToggle,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: active ? accent : Colors.transparent,
+                  width: 1.5,
+                ),
+                boxShadow: active && !reducedMotion
+                    ? [
+                        BoxShadow(
+                          color: accent.withValues(alpha: 0.35),
+                          blurRadius: 8,
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.auto_awesome,
+                    size: 16,
+                    color: active ? accent : colors.gray,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Super',
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: active ? accent : colors.gray,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );

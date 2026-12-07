@@ -459,6 +459,54 @@ void bindMessageEvents(
   subs.add(
     client.onReactionRemove.listen((d) => applyReactionEvent(d, added: false)),
   );
+
+  String superReactionEmoji(Map<String, dynamic> data) {
+    final raw = data['emoji'];
+    if (raw is String) return raw;
+    if (raw is Map) {
+      final name = raw['name']?.toString() ?? '';
+      final id = raw['id']?.toString();
+      if (id != null && id.isNotEmpty) return '$name:$id';
+      return name;
+    }
+    return '';
+  }
+
+  void applySuperReactionEvent(
+    Map<String, dynamic> data, {
+    required bool added,
+  }) {
+    if (!isActive()) return;
+    final channelId = data['channel_id']?.toString();
+    final messageId = data['message_id']?.toString();
+    final emoji = superReactionEmoji(data);
+    if (channelId == null || messageId == null || emoji.isEmpty) return;
+    if (!activeMessageChannels.contains((
+      serverKey: serverKey,
+      channelId: channelId,
+    ))) {
+      return;
+    }
+    ref
+        .read(accordMessagesControllerProvider(serverKey, channelId).notifier)
+        .applySuperReaction(
+          messageId,
+          emoji,
+          added: added,
+          isOwn: isSelf(data['user_id']?.toString()),
+        );
+  }
+
+  subs.add(
+    client.onSuperReactionAdd.listen(
+      (d) => applySuperReactionEvent(d, added: true),
+    ),
+  );
+  subs.add(
+    client.onSuperReactionRemove.listen(
+      (d) => applySuperReactionEvent(d, added: false),
+    ),
+  );
   subs.add(
     client.onReactionClear.listen((data) {
       if (!isActive()) return;
