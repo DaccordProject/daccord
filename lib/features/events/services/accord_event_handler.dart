@@ -47,10 +47,35 @@ VoidCallback handleAccordEvents(
   required bool Function() isActive,
 }) {
   final subs = <StreamSubscription<dynamic>>[];
+  var disposed = false;
+  var lifecycleEpoch = 0;
+  var verifyingEpoch = -1;
 
   void setConnection(ConnectionStatus status) => ref
       .read(connectionsControllerProvider.notifier)
       .setStatus(serverKey, status);
+
+  Future<void> verifySessionAfterRejection() async {
+    if (verifyingEpoch == lifecycleEpoch) return;
+    final epoch = ++lifecycleEpoch;
+    verifyingEpoch = epoch;
+    var unauthorized = false;
+    try {
+      // The gateway rejected IDENTIFY (close 4004): either the token is dead
+      // or the server is struggling. One authenticated REST call tells them
+      // apart — a 401 fires AccordRest's onUnauthorized hook to sign out
+      // cleanly, while network/5xx errors mark the connection disconnected so
+      // the UI surfaces "Server unreachable".
+      final result = await client.users.getMe();
+      unauthorized = result.statusCode == 401;
+    } on Object catch (error) {
+      debugPrint('Failed to verify session after 4004 disconnect: $error');
+    } finally {
+      if (verifyingEpoch == epoch) verifyingEpoch = -1;
+    }
+    if (disposed || unauthorized || lifecycleEpoch != epoch) return;
+    setConnection(ConnectionStatus.disconnected);
+  }
 
   subs.add(
     client.onExperienceSession.listen((data) {
@@ -67,6 +92,7 @@ VoidCallback handleAccordEvents(
   // ── Connection lifecycle ─────────────────────────────────────────────────
   subs.add(
     client.onConnected.listen((_) {
+      lifecycleEpoch++;
       setConnection(ConnectionStatus.connected);
     }),
   );
@@ -87,6 +113,7 @@ VoidCallback handleAccordEvents(
   // ready again; otherwise views waiting for `ready` would spin forever.
   subs.add(
     client.onResumed.listen((_) {
+      lifecycleEpoch++;
       setConnection(ConnectionStatus.ready);
       // Retry any voice participant whose profile fetch failed transiently
       // during the outage before the socket came back.
@@ -95,12 +122,18 @@ VoidCallback handleAccordEvents(
   );
   subs.add(
     client.onReconnecting.listen((_) {
+      lifecycleEpoch++;
       setConnection(ConnectionStatus.reconnecting);
     }),
   );
   subs.add(
     client.onDisconnected.listen((info) {
       debugPrint('Accord gateway disconnected: ${info.code} ${info.reason}');
+      if (info.code == 4004) {
+        unawaited(verifySessionAfterRejection());
+        return;
+      }
+      lifecycleEpoch++;
       setConnection(ConnectionStatus.disconnected);
     }),
   );
@@ -109,6 +142,7 @@ VoidCallback handleAccordEvents(
   var hadReady = false;
   subs.add(
     client.onReady.listen((data) async {
+      lifecycleEpoch++;
       setConnection(ConnectionStatus.ready);
       // READY's unread list is authoritative: it persists badges across a cold
       // start and lights up servers the user hasn't opened, so every connection
@@ -533,6 +567,7 @@ VoidCallback handleAccordEvents(
 
   final turnNotifications = ref.read(experienceTurnsProvider.notifier);
   return () {
+    disposed = true;
     // Riverpod disposal callbacks cannot synchronously mutate another provider.
     scheduleMicrotask(() => turnNotifications.clearServer(serverKey));
     for (final sub in subs) {
