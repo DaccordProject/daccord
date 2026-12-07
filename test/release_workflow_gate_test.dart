@@ -5,12 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   test('reusable CI requires an explicit opt-in to artifact builds', () {
     final workflow = File('.github/workflows/ci.yml').readAsStringSync();
-    final callable = workflow.split('  workflow_call:')[1].split(
-      '  workflow_dispatch:',
-    )[0];
-    final manual = workflow.split('  workflow_dispatch:')[1].split(
-      '\nconcurrency:',
-    )[0];
+    final callable = workflow
+        .split('  workflow_call:')[1]
+        .split('  workflow_dispatch:')[0];
+    final manual = workflow
+        .split('  workflow_dispatch:')[1]
+        .split('\nconcurrency:')[0];
     expect(callable, contains('build_artifacts:'));
     expect(callable, contains('default: false'));
     expect(manual, contains('build_artifacts:'));
@@ -189,9 +189,7 @@ void main() {
     expect(login, contains('Get-FileHash -Path \$msi -Algorithm SHA256'));
     expect(
       login,
-      contains(
-        "-ArgumentList @('/autologin', \$env:SIMPLYSIGN_USER, \$otp)",
-      ),
+      contains("-ArgumentList @('/autologin', \$env:SIMPLYSIGN_USER, \$otp)"),
     );
     expect(login, isNot(contains('WScript.Shell')));
     expect(login, isNot(contains('SendKeys')));
@@ -242,6 +240,38 @@ OUTPUT
       expect(result.stdout, contains('Verified Android signature'));
     },
   );
+
+  test('iOS build workflows target the xcode-27 runner for the iOS 27 SDK', () {
+    final releaseIos = _jobBlock(
+      File('.github/workflows/release.yml').readAsStringSync(),
+      'ios-appstore',
+    );
+    expect(releaseIos, contains('runs-on: xcode-27'));
+    expect(releaseIos, contains('xcode-version: latest-stable'));
+
+    final iosIpa = _jobBlock(
+      File('.github/workflows/ios-ipa.yml').readAsStringSync(),
+      'ipa',
+    );
+    expect(iosIpa, contains('runs-on: xcode-27'));
+    expect(iosIpa, contains('xcode-version: latest-stable'));
+
+    final iosSim = _jobBlock(
+      File('.github/workflows/ios-simulator.yml').readAsStringSync(),
+      'screenshots',
+    );
+    expect(iosSim, contains('runs-on: xcode-27'));
+    expect(iosSim, contains('xcode-version: latest-stable'));
+
+    final ciBuild = _jobBlock(
+      File('.github/workflows/ci.yml').readAsStringSync(),
+      'build',
+    );
+    final ciIosEntry = ciBuild
+        .split('- name: iOS (unsigned)')[1]
+        .split('- name: Android')[0];
+    expect(ciIosEntry, contains('os: xcode-27'));
+  });
 }
 
 String _jobBlock(String workflow, String name) {

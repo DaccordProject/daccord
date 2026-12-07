@@ -747,7 +747,8 @@ jobs:
             path: build/macos/Build/Products/Release/*.app/
           - name: iOS (unsigned)
             platform: ios
-            os: macos-15
+            # Match release.yml's ios-appstore runner (Xcode 27 / iOS 27 SDK).
+            os: xcode-27
             artifact: daccord-ios-unsigned
             path: build/ios/iphoneos/*.app/
           - name: Android

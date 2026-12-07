@@ -728,7 +728,10 @@ jobs:
     # A tag may deploy only after both the version/tag check and CI pass. The
     # explicit manual path remains available even though verify is skipped.
     if: ${{ always() && needs.ci.result == 'success' && ((github.event_name == 'push' && needs.verify.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.deploy_ios)) }}
-    runs-on: macos-15
+    # ITMS-90725: starting April 2027, App Store Connect requires iOS/iPadOS
+    # builds to use the iOS 27 SDK (Xcode 27+). macos-15 and macos-26 only ship
+    # Xcode 26.x; GitHub's xcode-27 image ships Xcode 27.x and the iOS 27 SDK.
+    runs-on: xcode-27
     env:
       PUB_CACHE: ${{ github.workspace }}/.pub-cache
     steps:

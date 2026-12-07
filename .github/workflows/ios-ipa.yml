@@ -35,7 +35,8 @@ env:
 jobs:
   ipa:
     name: Signed .ipa
-    runs-on: macos-15
+    # Match release.yml's ios-appstore runner (Xcode 27 / iOS 27 SDK; ITMS-90725).
+    runs-on: xcode-27
     timeout-minutes: 90
     steps:
       - name: Checkout
