@@ -23,10 +23,23 @@ class _MessageRow extends ConsumerStatefulWidget {
     this.onUserTap,
     this.onUserContextMenu,
     this.editRequest,
+    this.rowRegistry,
+    this.highlighted = false,
+    this.onJumpToMessage,
   });
 
   final AccordMessage message;
   final String channelId;
+
+  /// Where the pane finds a built row's context by message id, to scroll a
+  /// "jump to message" target into view. See `_MessagePaneState._jumpTo`.
+  final Map<String, BuildContext>? rowRegistry;
+
+  /// Tinted for a moment after a jump landed on this row.
+  final bool highlighted;
+
+  /// Scrolls the pane to a referenced message id (for replies and pin notices).
+  final ValueChanged<String>? onJumpToMessage;
 
   /// The pane asks a row to open its inline editor by setting this to the
   /// row's message id (↑ in the empty composer edits your last message).
@@ -118,6 +131,7 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
   void initState() {
     super.initState();
     widget.editRequest?.addListener(_onEditRequest);
+    widget.rowRegistry?[widget.message.id] = context;
   }
 
   @override
@@ -127,12 +141,29 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
       oldWidget.editRequest?.removeListener(_onEditRequest);
       widget.editRequest?.addListener(_onEditRequest);
     }
+    if (oldWidget.message.id != widget.message.id ||
+        oldWidget.rowRegistry != widget.rowRegistry) {
+      _unregister(oldWidget);
+      widget.rowRegistry?[widget.message.id] = context;
+    }
+  }
+
+  void _unregister(_MessageRow of) {
+    final registry = of.rowRegistry;
+    if (registry != null && identical(registry[of.message.id], context)) {
+      registry.remove(of.message.id);
+    }
   }
 
   void _onEditRequest() {
     final message = _message;
     if (widget.editRequest?.value != message.id) return;
-    if (_editing || !widget.isOwn || widget.selecting) return;
+    if (_editing ||
+        !widget.isOwn ||
+        widget.selecting ||
+        isSystemMessage(message)) {
+      return;
+    }
     _startEdit(message);
   }
 
@@ -154,6 +185,7 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
   @override
   void dispose() {
     widget.editRequest?.removeListener(_onEditRequest);
+    _unregister(widget);
     _editController?.dispose();
     _editFocus?.dispose();
     super.dispose();
@@ -472,7 +504,7 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
             onReact: () => _openReactionPicker(message.id),
             onReply: widget.onReply,
             onThread: () => _openThread(message),
-            canEdit: widget.isOwn,
+            canEdit: widget.isOwn && !isSystemMessage(message),
             canDelete: widget.isOwn || widget.canManageMessages,
             canPin: widget.canManageMessages,
             canReport: !widget.isOwn,
@@ -520,6 +552,15 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
                 : EdgeInsets.only(top: topGap, bottom: bottomGap),
             decoration: widget.selected
                 ? BoxDecoration(color: colors.primary.withValues(alpha: 0.14))
+                : widget.highlighted
+                ? BoxDecoration(
+                    color: colors.primary.withValues(alpha: 0.16),
+                    border: widget.mentionsMe
+                        ? Border(
+                            left: BorderSide(color: colors.primary, width: 3),
+                          )
+                        : null,
+                  )
                 : widget.mentionsMe
                 ? BoxDecoration(
                     color: colors.primary.withValues(alpha: 0.08),
@@ -601,15 +642,43 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
                         ),
                       if (_editing)
                         _buildEditor(theme, colors)
-                      else if (message.type == 'member_join' ||
+                      else if (isSystemMessage(message) ||
                           message.content.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 2),
-                          child: MessageBody(
-                            message: message,
-                            authorName: _authorName,
-                            spaceId: widget.spaceId,
-                          ),
+                          child:
+                              isPinMessage(message) &&
+                                  message.replyTo != null &&
+                                  widget.onJumpToMessage != null
+                              ? Wrap(
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 6,
+                                  children: [
+                                    MessageBody(
+                                      message: message,
+                                      authorName: _authorName,
+                                      spaceId: widget.spaceId,
+                                    ),
+                                    MouseRegion(
+                                      cursor: SystemMouseCursors.click,
+                                      child: GestureDetector(
+                                        onTap: () => widget.onJumpToMessage!(
+                                          message.replyTo!,
+                                        ),
+                                        child: Text(
+                                          'Jump',
+                                          style: theme.textTheme.labelMedium!
+                                              .copyWith(color: colors.primary),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                )
+                              : MessageBody(
+                                  message: message,
+                                  authorName: _authorName,
+                                  spaceId: widget.spaceId,
+                                ),
                         ),
                       for (final attachment in message.attachments)
                         Padding(
@@ -699,7 +768,7 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
       ),
       ...buildMessageActionEntries(
         content: accordMessageText(message, authorName: _authorName),
-        canEdit: widget.isOwn,
+        canEdit: widget.isOwn && !isSystemMessage(message),
         canDelete: canDelete,
         onEdit: () => _startEdit(message),
         onDelete: () => _delete(message.id),
@@ -880,7 +949,7 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
       final content = accordMessageText(referenced, authorName: name);
       preview = content.isEmpty ? '(attachment)' : content;
     }
-    return Padding(
+    final previewRow = Padding(
       padding: const EdgeInsets.only(bottom: 2, left: 2),
       child: Row(
         children: [
@@ -897,6 +966,17 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
         ],
       ),
     );
+    if (widget.onJumpToMessage != null && message.replyTo != null) {
+      return MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => widget.onJumpToMessage!(message.replyTo!),
+          child: previewRow,
+        ),
+      );
+    }
+    return previewRow;
   }
 
   /// Renders one attachment inline: tappable image (→ lightbox), video player,
