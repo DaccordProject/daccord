@@ -78,6 +78,23 @@ Open **Arcade** in space settings to enable reviewed games and manage the
 space's Arcade. See [Managing Arcade](managing-arcade.md) for channel placement,
 notifications, idle cleanup, and custom extensions.
 
+## Webhooks
+
+A webhook lets another service post into a text or announcement channel —
+monitoring alerts, download notifications, or CI results. In **Space Settings →
+Webhooks** (requires the **Manage Webhooks** permission):
+
+1. Click **New webhook**, give it a name, and pick the channel it posts in.
+2. Webhook URLs are masked by default. Confirm to reveal or copy the secret URL,
+   then paste it into the service's notification settings.
+3. From the **⋮** menu you can rename the webhook, move it to another channel,
+   change or remove its avatar, or delete it.
+
+Keep webhook URLs secret: anyone who has the URL can post in that channel.
+Deleting a webhook immediately stops its URL from working while keeping messages
+it already posted. Messages from webhooks and bot accounts show an **APP** badge
+next to the author name.
+
 ## Events
 
 Plan things for the space — a movie night in a voice or stage channel, or a

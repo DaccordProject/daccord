@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:audioplayers/audioplayers.dart';
 import 'package:bonfire/features/notifications/services/sound.dart';
 import 'package:flutter/services.dart';
@@ -87,6 +89,7 @@ void main() {
 
         // Reaching a real AudioPlayer here would throw rather than return.
         await expectLater(soundManager.play('message_received'), completes);
+        await expectLater(soundManager.preview('message_received'), completes);
         await expectLater(soundManager.startRingtone(), completes);
         await expectLater(soundManager.stopRingtone(), completes);
       },
@@ -94,6 +97,143 @@ void main() {
 
     test('init is a no-op while silent', () {
       expect(soundManager.init, returnsNormally);
+    });
+  });
+
+  group('per-sound switches and preview', () {
+    test('every userSounds entry resolves to an existing WAV asset', () {
+      final seen = <String>{};
+      for (final (name, label) in SoundManager.userSounds) {
+        expect(seen.add(name), isTrue, reason: 'duplicate sound key: $name');
+        expect(label, isNotEmpty, reason: 'empty label for $name');
+        final asset = SoundManager.assetForSound(
+          name,
+          enabled: true,
+          volume: 1.0,
+        );
+        expect(asset, isNotNull, reason: '$name should resolve to an asset');
+        expect(
+          File('assets/$asset').existsSync(),
+          isTrue,
+          reason: 'missing bundled asset assets/$asset for $name',
+        );
+      }
+    });
+
+    test('disabledSounds mutes normal play without affecting other sounds', () {
+      const disabled = {'message_received', 'stream_start'};
+      expect(
+        SoundManager.assetForSound(
+          'message_received',
+          enabled: true,
+          volume: 1.0,
+          disabledSounds: disabled,
+        ),
+        isNull,
+      );
+      expect(
+        SoundManager.assetForSound(
+          'stream_start',
+          enabled: true,
+          volume: 1.0,
+          disabledSounds: disabled,
+        ),
+        isNull,
+      );
+      expect(
+        SoundManager.assetForSound(
+          'mention_received',
+          enabled: true,
+          volume: 1.0,
+          disabledSounds: disabled,
+        ),
+        'sfx/mention_received.wav',
+      );
+      expect(
+        SoundManager.assetForSound(
+          'stream_stop',
+          enabled: true,
+          volume: 1.0,
+          disabledSounds: disabled,
+        ),
+        'sfx/stream_stop.wav',
+      );
+    });
+
+    test('preview bypasses disabledSounds but still obeys master mute/volume', () {
+      const disabled = {'mute'};
+      expect(
+        SoundManager.assetForSound(
+          'mute',
+          enabled: true,
+          volume: 0.8,
+          disabledSounds: disabled,
+          isPreview: true,
+        ),
+        'sfx/mute.wav',
+      );
+      expect(
+        SoundManager.assetForSound(
+          'mute',
+          enabled: false,
+          volume: 0.8,
+          disabledSounds: disabled,
+          isPreview: true,
+        ),
+        isNull,
+      );
+      expect(
+        SoundManager.assetForSound(
+          'mute',
+          enabled: true,
+          volume: 0.0,
+          disabledSounds: disabled,
+          isPreview: true,
+        ),
+        isNull,
+      );
+    });
+
+    test('assetForRingtone gates incoming and outgoing ringtones independently', () {
+      expect(
+        SoundManager.assetForRingtone(
+          outgoing: false,
+          enabled: true,
+          volume: 1.0,
+          alreadyRinging: false,
+          disabledSounds: const {'ringtone'},
+        ),
+        isNull,
+      );
+      expect(
+        SoundManager.assetForRingtone(
+          outgoing: true,
+          enabled: true,
+          volume: 1.0,
+          alreadyRinging: false,
+          disabledSounds: const {'ringtone'},
+        ),
+        'sfx/ring_outgoing.wav',
+      );
+      expect(
+        SoundManager.assetForRingtone(
+          outgoing: true,
+          enabled: true,
+          volume: 1.0,
+          alreadyRinging: false,
+          disabledSounds: const {'ring_outgoing'},
+        ),
+        isNull,
+      );
+      expect(
+        SoundManager.assetForRingtone(
+          outgoing: false,
+          enabled: true,
+          volume: 1.0,
+          alreadyRinging: true,
+        ),
+        isNull,
+      );
     });
   });
 

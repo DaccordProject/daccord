@@ -40,6 +40,7 @@ import '../rest/endpoints/soundboard_api.dart';
 import '../rest/endpoints/spaces_api.dart';
 import '../rest/endpoints/users_api.dart';
 import '../rest/endpoints/voice_api.dart';
+import '../rest/endpoints/webhooks_api.dart';
 import 'accord_config.dart';
 
 /// The top-level AccordKit entry point. Bundles the REST client, the gateway
@@ -81,6 +82,7 @@ class AccordClient {
   late final FederationApi federation;
   late final AutomodApi automod;
   late final EventsApi events;
+  late final WebhooksApi webhooks;
 
   AccordClient({
     EncryptionKeyStore? encryptionStore,
@@ -142,6 +144,7 @@ class AccordClient {
     federation = FederationApi(rest);
     automod = AutomodApi(rest);
     events = EventsApi(rest);
+    webhooks = WebhooksApi(rest);
 
     gateway = GatewaySocket(
       connectionFactory: connectionFactory,

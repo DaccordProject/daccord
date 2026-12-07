@@ -21,6 +21,9 @@ dependencies:
   # Promoted from transitive (pulled in by markdown_viewer) so message rendering
   # can define custom inline markdown syntaxes for Accord mentions/channels/emoji.
   dart_markdown: 3.1.7
+  # Promoted from transitive (pulled in by dart_markdown) for SourceSpan.subspan
+  # in custom block syntaxes (`-# subtext`).
+  source_span: ^1.10.0
 
   # Accord protocol SDK — the networking layer that replaced firebridge.
   # Vendored in-tree (packages/accordkit) and maintained here.
@@ -77,6 +80,9 @@ dependencies:
   collection: ^1.18.0
   http: ^1.2.1
   audioplayers: ^6.0.0
+  # Voice messages: records the mic to a compressed file on every platform
+  # (AAC/MP4 where available, Opus/WebM in Firefox).
+  record: 7.1.1
   path_provider: ^2.1.3
   universal_platform: ^1.1.0
   hive_ce: ^2.5.0
@@ -92,6 +98,10 @@ dependencies:
   # Pinned to 9.x: the livekit_client fork pulls win32 ^5 (via device_info_plus),
   # and package_info_plus >=10 requires win32 ^6, which conflicts.
   package_info_plus: ^9.0.0
+  # Stable per-device identifier for the abuse-prevention device fingerprint
+  # (lib/features/authentication/services/device_fingerprint.dart). Already
+  # resolved transitively by the livekit_client fork; 12.x keeps win32 ^5.
+  device_info_plus: ^12.3.0
   # Desktop window control — restore/persist last window size & position.
   window_manager: ^0.4.3
 
