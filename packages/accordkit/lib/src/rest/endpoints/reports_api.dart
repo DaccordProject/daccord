@@ -36,11 +36,18 @@ class ReportsApi extends EndpointBase {
 
   /// Whether [result] failed because the server has no such report route,
   /// rather than because the report itself was rejected.
-  static bool reportRouteMissing(RestResult result) =>
-      !result.ok &&
-      (result.statusCode == 404 ||
-          result.statusCode == 405 ||
-          result.statusCode == 501);
+  ///
+  /// 405 and 501 always indicate a missing/unimplemented route. A 404 is only
+  /// treated as route-missing when the server returned no JSON error body (e.g.
+  /// empty or plain-text router 404); a 404 with a JSON error such as
+  /// `unknown_channel` means the route exists and rejected the target.
+  static bool reportRouteMissing(RestResult result) {
+    if (result.ok) return false;
+    if (result.statusCode == 405 || result.statusCode == 501) return true;
+    if (result.statusCode != 404) return false;
+    final err = result.error;
+    return err == null || err.code == 'INTERNAL' || err.code == 'HTTP_404';
+  }
 
   /// Lists reports. Supports `status`/`limit`/`before`.
   Future<RestResult> list(String spaceId,

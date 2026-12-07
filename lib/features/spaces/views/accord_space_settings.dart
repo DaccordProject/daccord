@@ -429,7 +429,14 @@ class _SpaceSettingsState extends ConsumerState<_SpaceSettings> {
         space != null &&
         currentUserId != null &&
         space.ownerId == currentUserId;
-    final canModerate = accordHasPermission(perms, AccordPermission.banMembers);
+    final canBanMembers = accordHasPermission(
+      perms,
+      AccordPermission.banMembers,
+    );
+    final canModerateMembers = accordHasPermission(
+      perms,
+      AccordPermission.moderateMembers,
+    );
     final canManageEmojis = accordHasPermission(
       perms,
       AccordPermission.manageEmojis,
@@ -570,7 +577,8 @@ class _SpaceSettingsState extends ConsumerState<_SpaceSettings> {
             ),
           if (canManageRoles ||
               canViewAuditLog ||
-              canModerate ||
+              canBanMembers ||
+              canModerateMembers ||
               canManageEmojis ||
               canManageStickers ||
               canUseSoundboard ||
@@ -580,7 +588,8 @@ class _SpaceSettingsState extends ConsumerState<_SpaceSettings> {
               spaceId: widget.spaceId,
               canManageRoles: canManageRoles,
               canViewAuditLog: canViewAuditLog,
-              canModerate: canModerate,
+              canBanMembers: canBanMembers,
+              canModerateMembers: canModerateMembers,
               canManageEmojis: canManageEmojis,
               canManageStickers: canManageStickers,
               canUseSoundboard: canUseSoundboard,

@@ -211,7 +211,7 @@ jobs:
       - name: Set up Ruby (macOS)
         # Fastlane (gym + notarize) signs and notarizes the DMG below.
         if: matrix.platform == 'macos' && env.DEVID_AVAILABLE == 'true'
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
         with:
           ruby-version: '3.3'
           bundler-cache: true
@@ -620,7 +620,7 @@ jobs:
           gpg --verify artifacts/checksums.asc artifacts/SHA256SUMS.txt
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           name: ${{ github.ref_name }}
           # Prepended to the auto-generated notes. The in-app Updates page renders
@@ -770,7 +770,7 @@ jobs:
           cache: true
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
         with:
           ruby-version: '3.3'
           bundler-cache: true
@@ -898,7 +898,7 @@ jobs:
           cache: true
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
         with:
           ruby-version: '3.3'
           bundler-cache: true
@@ -1051,7 +1051,7 @@ jobs:
 
       - name: Set up Ruby
         # fastlane supply (upload_to_play_store) does the Play upload.
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
         with:
           ruby-version: '3.3'
           bundler-cache: true
@@ -1166,7 +1166,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
         with:
           ruby-version: '3.3'
           bundler-cache: true
@@ -1200,7 +1200,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
+        uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
         with:
           ruby-version: '3.3'
           bundler-cache: true

@@ -33,7 +33,8 @@ class _ManagementSection extends StatelessWidget {
     required this.spaceId,
     required this.canManageRoles,
     required this.canViewAuditLog,
-    required this.canModerate,
+    required this.canBanMembers,
+    required this.canModerateMembers,
     required this.canManageEmojis,
     required this.canManageStickers,
     required this.canUseSoundboard,
@@ -44,7 +45,8 @@ class _ManagementSection extends StatelessWidget {
   final String spaceId;
   final bool canManageRoles;
   final bool canViewAuditLog;
-  final bool canModerate;
+  final bool canBanMembers;
+  final bool canModerateMembers;
   final bool canManageEmojis;
   final bool canManageStickers;
   final bool canUseSoundboard;
@@ -75,7 +77,7 @@ class _ManagementSection extends StatelessWidget {
             trailing: const Icon(Icons.chevron_right),
             onTap: () => showAccordAuditLog(context, spaceId: spaceId),
           ),
-        if (canModerate) ...[
+        if (canBanMembers)
           ListTile(
             leading: Icon(Icons.gavel, color: colors.dirtyWhite),
             title: const Text('Banned members'),
@@ -83,6 +85,7 @@ class _ManagementSection extends StatelessWidget {
             trailing: const Icon(Icons.chevron_right),
             onTap: () => showAccordBanList(context, spaceId: spaceId),
           ),
+        if (canModerateMembers)
           ListTile(
             leading: Icon(Icons.flag_outlined, color: colors.dirtyWhite),
             title: const Text('Reports'),
@@ -90,7 +93,6 @@ class _ManagementSection extends StatelessWidget {
             trailing: const Icon(Icons.chevron_right),
             onTap: () => showReportsPanel(context, spaceId: spaceId),
           ),
-        ],
         if (canManageEmojis)
           ListTile(
             leading: Icon(

@@ -79,8 +79,20 @@ class _AdminReportsTabState extends ConsumerState<AdminReportsTab>
       targetUserName: resolved.targetUserName,
       onBusy: (busy) => setState(() => _busy = busy),
       onError: (message) => setState(() => error = message),
-      onResolved: () =>
-          setState(() => items.removeWhere((e) => e.id == report.id)),
+      onResolved: (newStatus, actionTaken) {
+        final keepInList = _status == null || _status == newStatus;
+        var shouldReload = false;
+        setState(() {
+          if (keepInList) {
+            report.status = newStatus;
+            if (actionTaken != null) report.actionTaken = actionTaken;
+          } else {
+            items.removeWhere((e) => e.id == report.id);
+            shouldReload = items.isEmpty && hasMore;
+          }
+        });
+        if (shouldReload) load();
+      },
     );
   }
 
@@ -149,6 +161,9 @@ class _AdminReportsTabState extends ConsumerState<AdminReportsTab>
                 ? null
                 : spaceNames[report.spaceId],
             busy: _busy,
+            canDeleteMessage: true,
+            canKick: true,
+            canBan: true,
             onAction: _onAction,
           );
         },

@@ -1,17 +1,23 @@
 import 'package:accordkit/accordkit.dart';
+import 'package:bonfire/features/member/utils/permissions.dart';
+import 'package:bonfire/features/messaging/controllers/hidden_messages.dart';
+import 'package:bonfire/features/spaces/controllers/spaces.dart';
+import 'package:bonfire/features/user/controllers/blocked_users.dart';
 import 'package:bonfire/shared/components/async_state_views.dart';
 import 'package:bonfire/shared/components/dialog_title_bar.dart';
 import 'package:bonfire/shared/components/load_more_footer.dart';
 import 'package:bonfire/shared/components/moderation_report_row.dart';
-import 'package:bonfire/shared/utils/rest_result_ext.dart';
-import 'package:bonfire/shared/utils/self_loading_list.dart';
 import 'package:bonfire/shared/utils/client_access.dart';
 import 'package:bonfire/shared/utils/responsive_dialog.dart';
-import 'package:bonfire/features/messaging/controllers/hidden_messages.dart';
-import 'package:bonfire/features/user/controllers/blocked_users.dart';
+import 'package:bonfire/shared/utils/rest_result_ext.dart';
+import 'package:bonfire/shared/utils/self_loading_list.dart';
 import 'package:bonfire/theme/theme.dart';
+import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+/// Maximum report description length accepted by the server.
+const int maxReportDescriptionLength = 4000;
 
 /// Opens a dialog to report [targetType]/[targetId] — a message or a user.
 ///
@@ -239,10 +245,14 @@ class _ReportDialogState extends ConsumerState<_ReportDialog> {
     });
   }
 
-  /// Everything the submission actually did. Empty when it did nothing, which
-  /// the confirmation says outright rather than implying a report was filed.
+  /// Everything the submission actually did. Always states explicitly when the
+  /// report itself could not be delivered so hiding/blocking locally never
+  /// looks like a submitted report.
   List<String> get _outcomes => [
     if (_delivered) 'Moderators will review it shortly.',
+    if (_sent && !_delivered)
+      'Your report could not be sent — this server only accepts reports '
+          'inside a space.',
     if (widget.targetType == 'message') 'The message is now hidden for you.',
     if (_blocked)
       'The account is blocked: they can no longer message you directly or '
@@ -251,15 +261,16 @@ class _ReportDialogState extends ConsumerState<_ReportDialog> {
 
   String get _outcomeTitle {
     if (_delivered) return 'Report submitted';
-    if (_outcomes.isNotEmpty) return 'Done';
     return 'Report not sent';
   }
 
   String get _outcomeBody {
     final outcomes = _outcomes;
-    if (outcomes.isNotEmpty) return outcomes.join(' ');
-    return 'This server only accepts reports inside a space, so nothing was '
-        'sent. You can still block the account to stop it contacting you.';
+    if (_delivered || widget.targetType == 'message' || _blocked) {
+      return outcomes.join(' ');
+    }
+    return '${outcomes.join(' ')} You can still block the account to stop it '
+        'contacting you.';
   }
 
   @override
@@ -276,10 +287,8 @@ class _ReportDialogState extends ConsumerState<_ReportDialog> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      _outcomes.isEmpty
-                          ? Icons.info_outline
-                          : Icons.check_circle,
-                      color: _outcomes.isEmpty ? colors.gray : colors.green,
+                      _delivered ? Icons.check_circle : Icons.info_outline,
+                      color: _delivered ? colors.green : colors.yellow,
                       size: 40,
                     ),
                     const SizedBox(height: 12),
@@ -347,6 +356,7 @@ class _ReportDialogState extends ConsumerState<_ReportDialog> {
                     TextField(
                       controller: _description,
                       enabled: !_busy,
+                      maxLength: maxReportDescriptionLength,
                       minLines: 2,
                       maxLines: 5,
                       decoration: const InputDecoration(
@@ -412,7 +422,7 @@ class _ReportDialogState extends ConsumerState<_ReportDialog> {
 }
 
 /// Opens the moderation reports panel for [spaceId]: lists open reports and lets
-/// a moderator resolve them. Gated by the caller (e.g. on `ban_members`).
+/// a moderator resolve them. Gated by the caller on `moderate_members`.
 Future<void> showReportsPanel(BuildContext context, {required String spaceId}) {
   return showDialog<void>(
     context: context,
@@ -494,8 +504,20 @@ class _ReportsPanelState extends ConsumerState<_ReportsPanel>
       targetUserName: resolved.targetUserName,
       onBusy: (busy) => setState(() => _busy = busy),
       onError: (message) => setState(() => error = message),
-      onResolved: () =>
-          setState(() => items.removeWhere((r) => r.id == report.id)),
+      onResolved: (newStatus, actionTaken) {
+        final keepInList = _status == null || _status == newStatus;
+        var shouldReload = false;
+        setState(() {
+          if (keepInList) {
+            report.status = newStatus;
+            if (actionTaken != null) report.actionTaken = actionTaken;
+          } else {
+            items.removeWhere((r) => r.id == report.id);
+            shouldReload = items.isEmpty && hasMore;
+          }
+        });
+        if (shouldReload) load();
+      },
     );
   }
 
@@ -503,6 +525,18 @@ class _ReportsPanelState extends ConsumerState<_ReportsPanel>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = BonfireThemeExtension.of(context);
+    final space = ref.watch(
+      spacesControllerProvider.select(
+        (s) => s?.firstWhereOrNull((sp) => sp.id == widget.spaceId),
+      ),
+    );
+    final perms = ref.watchAccordPermissions(space, widget.spaceId);
+    final canDeleteMessage = accordHasPermission(
+      perms,
+      AccordPermission.manageMessages,
+    );
+    final canKick = accordHasPermission(perms, AccordPermission.kickMembers);
+    final canBan = accordHasPermission(perms, AccordPermission.banMembers);
     return Dialog(
       backgroundColor: colors.foreground,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -569,6 +603,9 @@ class _ReportsPanelState extends ConsumerState<_ReportsPanel>
                               : null,
                           report: report,
                           busy: _busy,
+                          canDeleteMessage: canDeleteMessage,
+                          canKick: canKick,
+                          canBan: canBan,
                           onAction: _onAction,
                         );
                       },

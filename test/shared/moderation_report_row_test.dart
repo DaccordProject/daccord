@@ -128,6 +128,9 @@ Widget _host(
   AccordReport report,
   ModerationReportActionCallback onAction, {
   String? spaceName,
+  bool canDeleteMessage = true,
+  bool canKick = true,
+  bool canBan = true,
 }) {
   return UncontrolledProviderScope(
     container: container,
@@ -139,6 +142,9 @@ Widget _host(
             report: report,
             busy: false,
             spaceName: spaceName,
+            canDeleteMessage: canDeleteMessage,
+            canKick: canKick,
+            canBan: canBan,
             onAction: onAction,
           ),
         ),
@@ -380,6 +386,47 @@ void main() {
     expect(find.text('Resolve'), findsOneWidget);
   });
 
+  testWidgets('gates Delete msg, Kick, and Ban on moderator permissions', (
+    tester,
+  ) async {
+    final env = _setup(
+      messages: {
+        '/channels/3/messages/2': {
+          'id': '2',
+          'channel_id': '3',
+          'author_id': '4',
+          'content': 'Spam message',
+          'timestamp': '2026-10-01T11:55:00Z',
+        },
+      },
+      users: {
+        '4': {'id': '4', 'username': 'spammer'},
+        '5': {'id': '5', 'username': 'alice'},
+      },
+    );
+    final report = AccordReport.fromJson(
+      _serverReport(reportedUserId: '4', category: 'spam'),
+    );
+
+    await tester.pumpWidget(
+      _host(
+        env.container,
+        report,
+        (_, _, _) {},
+        canDeleteMessage: false,
+        canKick: false,
+        canBan: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Delete msg'), findsNothing);
+    expect(find.text('Kick'), findsNothing);
+    expect(find.text('Ban'), findsNothing);
+    expect(find.text('Dismiss'), findsOneWidget);
+    expect(find.text('Resolve'), findsOneWidget);
+  });
+
   testWidgets(
     'Kick and Ban confirmations display target name and use fallback authorId',
     (tester) async {
@@ -422,7 +469,7 @@ void main() {
                       targetUserName: resolved.targetUserName,
                       onBusy: (_) {},
                       onError: (_) {},
-                      onResolved: () => resolvedCount++,
+                      onResolved: (_, _) => resolvedCount++,
                     );
                   },
                 ),
@@ -490,7 +537,7 @@ void main() {
                       action: action,
                       onBusy: (_) {},
                       onError: (_) {},
-                      onResolved: () => resolved = true,
+                      onResolved: (_, _) => resolved = true,
                     );
                   },
                 ),
@@ -507,6 +554,168 @@ void main() {
       expect(resolved, isTrue);
       expect(env.log, contains('PATCH /admin/reports/42'));
       expect(env.log.any((r) => r.contains('/spaces/')), isFalse);
+    },
+  );
+
+  testWidgets(
+    'runModerationReportAction sends actioned on resolve and dismissed on dismiss',
+    (tester) async {
+      final sentBodies = <Map<String, dynamic>>[];
+      final client = AccordClient(
+        token: 't',
+        baseUrl: 'https://accord.example.test',
+        httpClient: MockClient((request) async {
+          sentBodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+          return http.Response(
+            jsonEncode({
+              'data': {'id': 'r1', 'status': 'actioned'},
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      );
+      addTearDown(client.dispose);
+
+      final report = AccordReport(
+        id: 'r1',
+        spaceId: 's1',
+        targetType: 'user',
+        targetId: 'u2',
+        category: 'spam',
+        status: 'pending',
+      );
+      final resolved = <(String, String?)>[];
+      late BuildContext captured;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppThemePreset.dark),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                captured = context;
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+
+      await runModerationReportAction(
+        captured,
+        client,
+        spaceId: 's1',
+        report: report,
+        action: ModerationReportAction.resolve,
+        onBusy: (_) {},
+        onError: (e) => fail('unexpected error: $e'),
+        onResolved: (status, actionTaken) =>
+            resolved.add((status, actionTaken)),
+      );
+
+      await runModerationReportAction(
+        captured,
+        client,
+        spaceId: 's1',
+        report: report,
+        action: ModerationReportAction.dismiss,
+        onBusy: (_) {},
+        onError: (e) => fail('unexpected error: $e'),
+        onResolved: (status, actionTaken) =>
+            resolved.add((status, actionTaken)),
+      );
+
+      expect(sentBodies, [
+        {'status': 'actioned', 'action_taken': 'none'},
+        {'status': 'dismissed'},
+      ]);
+      expect(resolved, [('actioned', 'none'), ('dismissed', null)]);
+    },
+  );
+
+  testWidgets(
+    'banning from a report sends reason and shows deleted message count snackbar',
+    (tester) async {
+      Map<String, dynamic>? banBody;
+      final client = AccordClient(
+        token: 't',
+        baseUrl: 'https://accord.example.test',
+        httpClient: MockClient((request) async {
+          if (request.method == 'PUT' && request.url.path.contains('/bans/')) {
+            banBody = jsonDecode(request.body) as Map<String, dynamic>;
+            return http.Response(
+              jsonEncode({
+                'data': {'deleted_message_count': 3},
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'data': {'id': 'r1', 'status': 'actioned'},
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      );
+      addTearDown(client.dispose);
+
+      final report = AccordReport(
+        id: 'r1',
+        spaceId: 's1',
+        targetType: 'user',
+        targetId: 'u2',
+        category: 'spam',
+        status: 'pending',
+      );
+      String? resolvedStatus;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppThemePreset.dark),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => runModerationReportAction(
+                  context,
+                  client,
+                  spaceId: 's1',
+                  report: report,
+                  action: ModerationReportAction.ban,
+                  onBusy: (_) {},
+                  onError: (e) => fail('unexpected error: $e'),
+                  onResolved: (status, _) => resolvedStatus = status,
+                ),
+                child: const Text('Run ban'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Run ban'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextField), 'Spamming links');
+      await tester.tap(find.text("Don't delete any"));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Previous hour').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Ban'));
+      await tester.pumpAndSettle();
+
+      expect(banBody, {
+        'delete_message_seconds': 3600,
+        'reason': 'Spamming links',
+      });
+      expect(resolvedStatus, 'actioned');
+      expect(
+        find.text('Banned The reported member and deleted 3 messages'),
+        findsOneWidget,
+      );
     },
   );
 }

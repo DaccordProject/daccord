@@ -58,8 +58,9 @@ typedef ModerationReportActionCallback =
 ///
 /// Kick and message deletion are confirmed (ban asks for its options) before
 /// their request, which [onBusy] brackets; a successful action then marks the
-/// report `actioned`. Failures go to [onError] and [onResolved] runs once the
-/// report has left the queue. Nothing is reported after [context] unmounts.
+/// report `actioned`. Failures go to [onError] and [onResolved] receives the
+/// new `(status, actionTaken)` once the report is resolved. Nothing is reported
+/// after [context] unmounts.
 ///
 /// When [spaceId] is empty (a space-less / DM report) or [useAdminEndpoint] is
 /// true, resolving routes to `PATCH /admin/reports/{id}` instead of the
@@ -72,7 +73,7 @@ Future<void> runModerationReportAction(
   required ModerationReportAction action,
   required ValueChanged<bool> onBusy,
   required ValueChanged<String> onError,
-  required VoidCallback onResolved,
+  required void Function(String status, String? actionTaken) onResolved,
   bool useAdminEndpoint = false,
   String? targetUserId,
   String? targetUserName,
@@ -88,7 +89,7 @@ Future<void> runModerationReportAction(
         : await client.reports.resolve(spaceId, report.id, body);
     if (!context.mounted) return;
     if (result.ok) {
-      onResolved();
+      onResolved(status, actionTaken);
     } else {
       onError(result.errorOr('Failed to resolve'));
     }
@@ -98,15 +99,31 @@ Future<void> runModerationReportAction(
       ? targetUserId
       : report.reportedUserId;
   final trimmedName = targetUserName?.trim() ?? '';
+  final banMemberName = trimmedName.isNotEmpty
+      ? trimmedName
+      : 'The reported member';
   final channelId = report.channelId;
   final Future<RestResult> Function() request;
   final String actionTaken;
   final String failure;
+  BanRequest? banRequest;
   switch (action) {
     case ModerationReportAction.dismiss:
-      return resolve('dismissed', null);
+      onBusy(true);
+      try {
+        await resolve('dismissed', null);
+      } finally {
+        if (context.mounted) onBusy(false);
+      }
+      return;
     case ModerationReportAction.resolve:
-      return resolve('resolved', 'none');
+      onBusy(true);
+      try {
+        await resolve('actioned', 'none');
+      } finally {
+        if (context.mounted) onBusy(false);
+      }
+      return;
     case ModerationReportAction.deleteMessage:
       if (channelId == null || channelId.isEmpty || report.targetId.isEmpty) {
         return;
@@ -140,26 +157,32 @@ Future<void> runModerationReportAction(
       failure = 'Failed to kick';
     case ModerationReportAction.ban:
       if (spaceId.isEmpty || userId == null || userId.isEmpty) return;
-      final ban = await showBanDialog(
-        context,
-        memberName: trimmedName.isNotEmpty
-            ? trimmedName
-            : 'The reported member',
-      );
+      final ban = await showBanDialog(context, memberName: banMemberName);
       if (ban == null) return;
+      banRequest = ban;
       request = () => client.bans.create(spaceId, userId, data: ban.toJson());
       actionTaken = 'ban_member';
       failure = 'Failed to ban';
   }
   if (!context.mounted) return;
+  final messenger = ScaffoldMessenger.maybeOf(context);
   onBusy(true);
-  final result = await request();
-  if (!context.mounted) return;
-  onBusy(false);
-  if (result.ok) {
-    await resolve('actioned', actionTaken);
-  } else {
-    onError(result.errorOr(failure));
+  try {
+    final result = await request();
+    if (!context.mounted) return;
+    if (result.ok) {
+      if (banRequest != null && banRequest.deleteMessageSeconds > 0) {
+        final count = deletedMessageCountFromBanResult(result);
+        messenger?.showSnackBar(
+          SnackBar(content: Text(banPurgeSummary(banMemberName, count))),
+        );
+      }
+      await resolve('actioned', actionTaken);
+    } else {
+      onError(result.errorOr(failure));
+    }
+  } finally {
+    if (context.mounted) onBusy(false);
   }
 }
 
@@ -232,11 +255,17 @@ class ModerationReportRow extends ConsumerStatefulWidget {
     required this.busy,
     required this.onAction,
     this.spaceName,
+    this.canDeleteMessage = true,
+    this.canKick = true,
+    this.canBan = true,
   });
 
   final AccordReport report;
   final bool busy;
   final ModerationReportActionCallback onAction;
+  final bool canDeleteMessage;
+  final bool canKick;
+  final bool canBan;
 
   /// Optional space name shown in instance-wide views when the report belongs
   /// to a known space. Space-less reports always display "Direct message".
@@ -364,6 +393,11 @@ class _ModerationReportRowState extends ConsumerState<ModerationReportRow> {
     final isDirect = report.spaceId.isEmpty;
     final hasSpace = !isDirect;
     final createdLabel = messageTimeFromIso(report.createdAt);
+    final statusLabel = switch (report.status) {
+      'actioned' => 'Actioned',
+      'dismissed' => 'Dismissed',
+      _ => null,
+    };
 
     final reporterUser = _watchUser(
       serverKey,
@@ -395,8 +429,9 @@ class _ModerationReportRowState extends ConsumerState<ModerationReportRow> {
       message: _message,
     );
 
-    final canDeleteMessage =
-        _isMessageReport &&
+    final showDeleteMessage = widget.canDeleteMessage && _isMessageReport;
+    final deleteMessageEnabled =
+        showDeleteMessage &&
         _messageState == _MessageFetchState.loaded &&
         report.channelId != null &&
         report.channelId!.isNotEmpty &&
@@ -439,6 +474,15 @@ class _ModerationReportRowState extends ConsumerState<ModerationReportRow> {
               Text(
                 '· ${widget.spaceName}',
                 style: theme.textTheme.bodySmall!.copyWith(color: colors.gray),
+              ),
+            if (statusLabel != null)
+              Text(
+                '· $statusLabel',
+                style: theme.textTheme.bodySmall!.copyWith(
+                  color: report.status == 'actioned'
+                      ? colors.green
+                      : colors.gray,
+                ),
               ),
             if (createdLabel.isNotEmpty)
               Text(
@@ -483,27 +527,27 @@ class _ModerationReportRowState extends ConsumerState<ModerationReportRow> {
           spacing: 8,
           runSpacing: 4,
           children: [
-            if (_isMessageReport)
+            if (showDeleteMessage)
               TextButton.icon(
-                onPressed: canDeleteMessage
+                onPressed: deleteMessageEnabled
                     ? _on(ModerationReportAction.deleteMessage, resolution)
                     : null,
                 icon: const Icon(Icons.delete_outline, size: 16),
                 label: const Text('Delete msg'),
               ),
-            if (hasSpace && effectiveReportedUserId != null) ...[
+            if (hasSpace && effectiveReportedUserId != null && widget.canKick)
               TextButton.icon(
                 onPressed: _on(ModerationReportAction.kick, resolution),
                 icon: const Icon(Icons.exit_to_app, size: 16),
                 label: const Text('Kick'),
               ),
+            if (hasSpace && effectiveReportedUserId != null && widget.canBan)
               TextButton.icon(
                 onPressed: _on(ModerationReportAction.ban, resolution),
                 style: TextButton.styleFrom(foregroundColor: colors.red),
                 icon: const Icon(Icons.gavel, size: 16),
                 label: const Text('Ban'),
               ),
-            ],
             TextButton(
               onPressed: _on(ModerationReportAction.dismiss, resolution),
               child: const Text('Dismiss'),

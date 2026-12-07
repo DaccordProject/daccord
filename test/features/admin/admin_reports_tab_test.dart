@@ -270,4 +270,50 @@ void main() {
 
     expect(find.textContaining('admin only'), findsOneWidget);
   });
+
+  testWidgets(
+    'under All filter, resolving updates status in place with actioned payload',
+    (tester) async {
+      Map<String, dynamic>? patchBody;
+      final env = _setup((request, path) async {
+        if (request.method == 'GET' && path == '/admin/reports') {
+          return _json([
+            _reportJson(
+              id: 'r_all',
+              spaceId: null,
+              targetType: 'user',
+              targetId: 'u3',
+              channelId: null,
+              description: 'Keep visible under All',
+            ),
+          ]);
+        }
+        if (request.method == 'PATCH' && path == '/admin/reports/r_all') {
+          patchBody = jsonDecode(request.body) as Map<String, dynamic>;
+          return _json(_reportJson(id: 'r_all', status: 'actioned'));
+        }
+        if (request.method == 'GET' && path == '/users/u2') {
+          return _json({'id': 'u2', 'username': 'alice'});
+        }
+        if (request.method == 'GET' && path == '/users/u3') {
+          return _json({'id': 'u3', 'username': 'bob'});
+        }
+        return _json(null, 404);
+      });
+
+      await tester.pumpWidget(_app(env.container));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('All'));
+      await tester.pumpAndSettle();
+      expect(find.text('Keep visible under All'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Resolve'));
+      await tester.pumpAndSettle();
+
+      expect(patchBody, {'status': 'actioned', 'action_taken': 'none'});
+      expect(find.text('Keep visible under All'), findsOneWidget);
+      expect(find.text('· Actioned'), findsOneWidget);
+    },
+  );
 }
