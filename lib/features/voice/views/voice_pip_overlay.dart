@@ -1,11 +1,14 @@
+import 'package:accordkit/accordkit.dart' show AccordVoiceState;
 import 'package:bonfire/shared/utils/client_access.dart';
 import 'package:bonfire/features/channels/controllers/dm_channels.dart';
 import 'package:bonfire/features/user/controllers/accord_users.dart';
 import 'package:bonfire/features/voice/controllers/call.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
+import 'package:bonfire/features/voice/services/voice_session.dart'
+    show VoiceSession;
 import 'package:bonfire/features/voice/views/voice_view.dart'
-    show showFullScreenVoice;
+    show showFullScreenVoice, voiceFullScreenOpen;
 import 'package:bonfire/theme/theme.dart';
 import 'package:collection/collection.dart' show IterableExtension;
 import 'package:flutter/material.dart';
@@ -57,6 +60,22 @@ class _VoicePipOverlayState extends ConsumerState<VoicePipOverlay> {
   static const double _w = 200;
   static const double _h = 124;
   static const double _margin = 12;
+
+  @override
+  void initState() {
+    super.initState();
+    voiceFullScreenOpen.addListener(_onFullScreenChanged);
+  }
+
+  @override
+  void dispose() {
+    voiceFullScreenOpen.removeListener(_onFullScreenChanged);
+    super.dispose();
+  }
+
+  void _onFullScreenChanged() {
+    if (mounted) setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -170,6 +189,9 @@ class _VoicePipOverlayState extends ConsumerState<VoicePipOverlay> {
   /// The PiP's content: the first available video track, or null when there's
   /// nothing to preview (which hides the PiP entirely).
   Widget? _preview() {
+    // A full-screen call view is rendering the video; a second renderer on
+    // the same track crashes flutter_webrtc on Windows.
+    if (voiceFullScreenOpen.value > 0) return null;
     final override = widget.previewBuilder;
     if (override != null) return override();
     final track = _firstVideoTrack();
@@ -189,33 +211,43 @@ class _VoicePipOverlayState extends ConsumerState<VoicePipOverlay> {
     final session = ref.read(voiceControllerProvider.notifier).session;
     if (session == null) return null;
     final voice = ref.read(voiceControllerProvider);
-    final myId = ref.readUserId();
-
-    if (voice.selfStream && session.localScreenTrack != null) {
-      return session.localScreenTrack;
-    }
-    if (voice.selfVideo && session.localCameraTrack != null) {
-      return session.localCameraTrack;
-    }
-
     final channelId = voice.channelId;
     final serverKey = voice.serverKey;
-    if (channelId == null || serverKey == null) return null;
-    final states = voiceStatesFor(
-      ref.read(voiceStatesControllerProvider(serverKey)),
-      channelId,
+    final states = channelId == null || serverKey == null
+        ? const <AccordVoiceState>[]
+        : voiceStatesFor(
+            ref.read(voiceStatesControllerProvider(serverKey)),
+            channelId,
+          );
+    return selectPipVideoTrack(
+      session: session,
+      myId: ref.readUserId(),
+      states: states,
     );
-    for (final vs in states) {
-      if (vs.userId == myId) continue;
-      if (vs.selfStream) {
-        final t = session.remoteScreenTrack(vs.userId);
-        if (t != null) return t;
-      }
-      if (vs.selfVideo) {
-        final t = session.remoteCameraTrack(vs.userId);
-        if (t != null) return t;
-      }
-    }
-    return null;
   }
+}
+
+/// Picks the first live (unmuted) video track to preview in the PiP: our own
+/// screen-share or camera first, otherwise any remote participant's screen or
+/// camera. Follows LiveKit's live tracks rather than lagging voice-state flags.
+@visibleForTesting
+VideoTrack? selectPipVideoTrack({
+  required VoiceSession? session,
+  required String? myId,
+  required Iterable<AccordVoiceState> states,
+}) {
+  if (session == null) return null;
+  final localScreen = session.localScreenTrack;
+  if (localScreen != null) return localScreen;
+  final localCamera = session.localCameraTrack;
+  if (localCamera != null) return localCamera;
+
+  for (final vs in states) {
+    if (vs.userId == myId) continue;
+    final screen = session.remoteScreenTrack(vs.userId);
+    if (screen != null) return screen;
+    final camera = session.remoteCameraTrack(vs.userId);
+    if (camera != null) return camera;
+  }
+  return null;
 }

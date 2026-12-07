@@ -41,6 +41,14 @@ class AccordMessage {
   AccordMessageInteraction? interaction;
   List<String>? stickerIds;
   String? webhookId;
+
+  /// The display name a webhook call chose for this message only
+  /// (`webhook_author.name`).
+  String? webhookAuthorName;
+
+  /// Optional per-message avatar path/URL supplied by a webhook
+  /// (`webhook_author.avatar` or `webhook_author.avatar_url`).
+  String? webhookAuthorAvatar;
   String? threadId;
   int replyCount;
   Object? lastReplyAt;
@@ -75,6 +83,8 @@ class AccordMessage {
     this.interaction,
     this.stickerIds,
     this.webhookId,
+    this.webhookAuthorName,
+    this.webhookAuthorAvatar,
     this.threadId,
     this.replyCount = 0,
     this.lastReplyAt,
@@ -88,6 +98,7 @@ class AccordMessage {
         threadParticipants = threadParticipants ?? [];
 
   factory AccordMessage.fromJson(Map<String, dynamic> d) {
+    final rawWebhookAuthor = asMap(d['webhook_author']);
     final m = AccordMessage(
       id: asString(d['id']),
       channelId: asString(d['channel_id']),
@@ -105,6 +116,10 @@ class AccordMessage {
           ? null
           : AccordMessageInteraction.fromJson(asMap(d['interaction'])!),
       webhookId: asStringOrNull(d['webhook_id']),
+      webhookAuthorName: asStringOrNull(rawWebhookAuthor?['name']),
+      webhookAuthorAvatar: asStringOrNull(
+        rawWebhookAuthor?['avatar'] ?? rawWebhookAuthor?['avatar_url'],
+      ),
       threadId: asStringOrNull(d['thread_id']),
       replyCount: asInt(d['reply_count']),
       lastReplyAt: d['last_reply_at'],
@@ -202,6 +217,12 @@ class AccordMessage {
     if (interaction != null) d['interaction'] = interaction!.toJson();
     if (stickerIds != null) d['sticker_ids'] = stickerIds;
     if (webhookId != null) d['webhook_id'] = webhookId;
+    if (webhookAuthorName != null || webhookAuthorAvatar != null) {
+      d['webhook_author'] = {
+        if (webhookAuthorName != null) 'name': webhookAuthorName,
+        if (webhookAuthorAvatar != null) 'avatar': webhookAuthorAvatar,
+      };
+    }
     if (threadId != null) d['thread_id'] = threadId;
     if (replyCount > 0) d['reply_count'] = replyCount;
     if (lastReplyAt != null) d['last_reply_at'] = lastReplyAt;

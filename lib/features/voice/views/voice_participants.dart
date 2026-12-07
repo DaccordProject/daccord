@@ -8,6 +8,9 @@ import 'package:bonfire/features/user/controllers/accord_users.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/features/voice/utils/participant_display.dart';
+import 'package:bonfire/features/voice/views/user_volume_menu.dart';
+import 'package:bonfire/features/voice/views/voice_moderation_menu.dart';
+import 'package:bonfire/shared/utils/platform.dart';
 import 'package:bonfire/theme/theme.dart';
 import 'package:bonfire/features/member/views/accord_member_avatar.dart';
 import 'package:collection/collection.dart';
@@ -30,7 +33,8 @@ class VoiceParticipantList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final serverKey = ref.watchActiveServerKey() ?? '';
+    final activeServerKey = ref.watchActiveServerKey();
+    final serverKey = activeServerKey ?? '';
     final bucket = ref.watch(
       voiceStatesControllerProvider(
         serverKey,
@@ -56,6 +60,11 @@ class VoiceParticipantList extends ConsumerWidget {
       ),
     );
     final selfUserId = ref.watchUserId();
+    final moderation = watchVoiceModerationContext(
+      ref,
+      spaceId,
+      channelId: channelId,
+    );
 
     final members = spaceId == null
         ? null
@@ -93,20 +102,86 @@ class VoiceParticipantList extends ConsumerWidget {
           ),
         );
 
+    final dragSpaceId = spaceId;
+    final desktopLayout = shouldUseDesktopLayout(context);
+
+    Widget wrapDraggable(
+      Widget child, {
+      required bool canDrag,
+      required String userId,
+      required String name,
+    }) {
+      if (!canDrag || dragSpaceId == null) return child;
+      return Draggable<VoiceMoveDrag>(
+        data: VoiceMoveDrag(
+          serverKey: serverKey,
+          spaceId: dragSpaceId,
+          fromChannelId: channelId,
+          userId: userId,
+          name: name,
+        ),
+        feedback: Material(
+          color: Colors.transparent,
+          child: Chip(
+            avatar: const Icon(Icons.volume_up, size: 16),
+            label: Text(name),
+          ),
+        ),
+        childWhenDragging: Opacity(opacity: 0.4, child: child),
+        child: child,
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final row in rows)
-          _ParticipantRow(
-            voiceState: row.voiceState,
-            display: row.display,
-            member: members?[row.voiceState.userId],
-            roles: roles,
-            speaking: speaking.contains(row.voiceState.userId),
-            afk:
-                (selfAfk && row.voiceState.userId == selfUserId) ||
-                accordPresenceStatus(presences, row.voiceState.userId) ==
-                    'idle',
+          Builder(
+            builder: (_) {
+              final rights = moderation.rightsFor(row.voiceState.userId);
+              final canAdjustVolume =
+                  activeServerKey != null &&
+                  row.voiceState.userId != selfUserId;
+              final canModerate = dragSpaceId != null && rights.any;
+              final participantRow = _ParticipantRow(
+                voiceState: row.voiceState,
+                display: row.display,
+                member: members?[row.voiceState.userId],
+                roles: roles,
+                speaking: speaking.contains(row.voiceState.userId),
+                afk:
+                    (selfAfk && row.voiceState.userId == selfUserId) ||
+                    accordPresenceStatus(presences, row.voiceState.userId) ==
+                        'idle',
+                onOpenMenu: canModerate
+                    ? (position) => showVoiceModerationMenu(
+                        context,
+                        serverKey: serverKey,
+                        spaceId: dragSpaceId,
+                        channelId: channelId,
+                        userId: row.voiceState.userId,
+                        name: row.display.name,
+                        globalPosition: position,
+                        includeVolume: canAdjustVolume,
+                        volumeServerKey: activeServerKey,
+                      )
+                    : canAdjustVolume
+                    ? (position) => showUserVolumeMenu(
+                        context,
+                        serverKey: activeServerKey,
+                        userId: row.voiceState.userId,
+                        name: row.display.name,
+                        globalPosition: position,
+                      )
+                    : null,
+              );
+              return wrapDraggable(
+                participantRow,
+                canDrag: desktopLayout && rights.move,
+                userId: row.voiceState.userId,
+                name: row.display.name,
+              );
+            },
           ),
       ],
     );
@@ -121,6 +196,7 @@ class _ParticipantRow extends StatelessWidget {
     required this.roles,
     required this.speaking,
     required this.afk,
+    this.onOpenMenu,
   });
 
   final AccordVoiceState voiceState;
@@ -132,6 +208,11 @@ class _ParticipantRow extends StatelessWidget {
   /// Away from keyboard: dims the row and adds a moon badge.
   final bool afk;
 
+  /// Opens the participant menu (volume and/or moderation; right-click with a
+  /// pointer position on desktop, long-press with null position for a bottom
+  /// sheet on touch).
+  final void Function(Offset? globalPosition)? onOpenMenu;
+
   @override
   Widget build(BuildContext context) {
     final colors = BonfireThemeExtension.of(context);
@@ -141,7 +222,8 @@ class _ParticipantRow extends StatelessWidget {
         (colorRole == null ? null : accordRoleColor(colorRole.color)) ??
         colors.dirtyWhite;
 
-    return Padding(
+    final openMenu = onOpenMenu;
+    final content = Padding(
       padding: const EdgeInsets.fromLTRB(28, 1, 8, 1),
       child: Row(
         children: [
@@ -195,19 +277,65 @@ class _ParticipantRow extends StatelessWidget {
         ],
       ),
     );
+
+    if (openMenu == null) return content;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onSecondaryTapUp: (d) => openMenu(d.globalPosition),
+      onLongPress: () => openMenu(null),
+      child: content,
+    );
   }
 
   List<Widget> _flags(BonfireThemeExtension colors) {
     final flags = <Widget>[];
-    if (voiceState.selfDeaf) {
+    // Moderator-imposed states win over our own toggles, with an icon so they
+    // read differently from a self-mute.
+    if (voiceState.deaf) {
+      flags.add(
+        _serverFlag(
+          Icons.headset_off,
+          'Server deafened',
+          colors.red,
+          const Key('voice-participant-server-deaf'),
+        ),
+      );
+    } else if (voiceState.mute) {
+      flags.add(
+        _serverFlag(
+          Icons.mic_off,
+          'Server muted',
+          colors.red,
+          const Key('voice-participant-server-mute'),
+        ),
+      );
+    } else if (voiceState.selfDeaf) {
       flags.add(_flag('D', colors.red));
     } else if (voiceState.selfMute) {
       flags.add(_flag('M', colors.red));
+    } else if (voiceState.suppress) {
+      flags.add(
+        _serverFlag(
+          Icons.mic_off,
+          "Can't speak in this channel",
+          colors.gray,
+          const Key('voice-participant-suppressed'),
+        ),
+      );
     }
     if (voiceState.selfVideo) flags.add(_flag('V', colors.green));
     if (voiceState.selfStream) flags.add(_flag('S', colors.primary));
     return flags;
   }
+
+  Widget _serverFlag(IconData icon, String tooltip, Color color, Key key) =>
+      Padding(
+        padding: const EdgeInsets.only(left: 4),
+        child: Tooltip(
+          message: tooltip,
+          child: Icon(icon, key: key, size: 13, color: color),
+        ),
+      );
 
   Widget _flag(String text, Color color) => Padding(
     padding: const EdgeInsets.only(left: 4),
