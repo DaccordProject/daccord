@@ -25,6 +25,7 @@ class _AdminReportsTabState extends ConsumerState<AdminReportsTab> {
   final List<AccordReport> _reports = [];
   bool _loading = true;
   bool _busy = false;
+  bool _hasMore = false;
   String? _error;
   String? _status = 'pending';
 
@@ -46,6 +47,7 @@ class _AdminReportsTabState extends ConsumerState<AdminReportsTab> {
     });
     final merged = <AccordReport>[];
     String? firstError;
+    var anyFullPage = false;
     final reportSpaces = spaces.where((space) => space.id.isNotEmpty).toList();
     final status = _status;
     final results = List<RestResult?>.filled(reportSpaces.length, null);
@@ -75,8 +77,9 @@ class _AdminReportsTabState extends ConsumerState<AdminReportsTab> {
         continue;
       }
       final reports = result.data is List
-          ? (result.data as List).whereType<AccordReport>()
+          ? (result.data as List).whereType<AccordReport>().toList()
           : const <AccordReport>[];
+      if (reports.length >= 25) anyFullPage = true;
       for (final report in reports) {
         if (report.id.isEmpty) continue;
         report.spaceId = reportSpaces[i].id;
@@ -87,6 +90,7 @@ class _AdminReportsTabState extends ConsumerState<AdminReportsTab> {
     merged.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     setState(() {
       _loading = false;
+      _hasMore = anyFullPage;
       _reports
         ..clear()
         ..addAll(merged);
@@ -105,8 +109,20 @@ class _AdminReportsTabState extends ConsumerState<AdminReportsTab> {
       action: action,
       onBusy: (busy) => setState(() => _busy = busy),
       onError: (message) => setState(() => _error = message),
-      onResolved: () =>
-          setState(() => _reports.removeWhere((e) => e.id == report.id)),
+      onResolved: (newStatus, actionTaken) {
+        final keepInList = _status == null || _status == newStatus;
+        var shouldReload = false;
+        setState(() {
+          if (keepInList) {
+            report.status = newStatus;
+            if (actionTaken != null) report.actionTaken = actionTaken;
+          } else {
+            _reports.removeWhere((e) => e.id == report.id);
+            shouldReload = _reports.isEmpty && _hasMore;
+          }
+        });
+        if (shouldReload) _load();
+      },
     );
   }
 
@@ -156,6 +172,9 @@ class _AdminReportsTabState extends ConsumerState<AdminReportsTab> {
         itemBuilder: (context, i) => ModerationReportRow(
           report: _reports[i],
           busy: _busy,
+          canDeleteMessage: true,
+          canKick: true,
+          canBan: true,
           onAction: _onAction,
         ),
       ),

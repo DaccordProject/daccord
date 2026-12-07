@@ -78,6 +78,25 @@ void main() {
     expect(result.value?.toJson(), {'delete_message_seconds': 86400});
   });
 
+  testWidgets('includes trimmed reason when provided and omits when blank', (
+    tester,
+  ) async {
+    final result = ValueNotifier<BanRequest?>(null);
+    await _pumpDialog(tester, result: result);
+
+    await tester.enterText(find.byType(TextField), '  Repeated spam  ');
+    await tester.tap(find.text('Ban'));
+    await tester.pumpAndSettle();
+
+    expect(result.value?.reason, 'Repeated spam');
+    expect(result.value?.toJson(), {'reason': 'Repeated spam'});
+
+    expect(
+      const BanRequest(deleteMessageSeconds: 0, reason: '   ').toJson(),
+      isEmpty,
+    );
+  });
+
   testWidgets('cancelling resolves to null', (tester) async {
     final result = ValueNotifier<BanRequest?>(null);
     await _pumpDialog(tester, result: result);

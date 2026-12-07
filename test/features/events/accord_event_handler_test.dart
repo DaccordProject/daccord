@@ -15,8 +15,10 @@ import 'package:bonfire/features/server/models/accord_server.dart';
 import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/spaces/controllers/spaces.dart';
+import 'package:bonfire/features/spaces/utils/leave_space.dart';
 import 'package:bonfire/features/user/controllers/accord_users.dart';
 import 'package:bonfire/features/user/controllers/blocked_users.dart';
+import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -68,6 +70,29 @@ class _FakeBlockedUsers extends BlockedUsersController {
 
 const _serverKey = 'u-self@https://accord.example.test';
 final _refProvider = Provider<Ref>((ref) => ref);
+
+class _FakeVoiceController extends VoiceController {
+  _FakeVoiceController(this.initial);
+  final VoiceConnection initial;
+  final disconnectedChannels = <String?>[];
+
+  @override
+  VoiceConnection build() => initial;
+
+  @override
+  void handleForcedDisconnect(String? leftChannel) {
+    disconnectedChannels.add(leftChannel);
+    state = const VoiceConnection();
+  }
+}
+
+class _FakeOpenTabs extends OpenTabsController {
+  @override
+  OpenTabsState build() => const OpenTabsState();
+
+  @override
+  void removeForSpace(String serverKey, String spaceId) {}
+}
 
 void main() {
   test('a gateway message.create lands in the open channel cache', () async {
@@ -620,7 +645,9 @@ void main() {
       addTearDown(client.dispose);
 
       final container = ProviderContainer(
-        overrides: [settingsControllerProvider.overrideWith(_QuietSettings.new)],
+        overrides: [
+          settingsControllerProvider.overrideWith(_QuietSettings.new),
+        ],
       );
       addTearDown(container.dispose);
       final session = testSession();
@@ -748,7 +775,9 @@ void main() {
       addTearDown(client.dispose);
 
       final container = ProviderContainer(
-        overrides: [settingsControllerProvider.overrideWith(_QuietSettings.new)],
+        overrides: [
+          settingsControllerProvider.overrideWith(_QuietSettings.new),
+        ],
       );
       addTearDown(container.dispose);
       final session = testSession();
@@ -801,7 +830,9 @@ void main() {
       addTearDown(client.dispose);
 
       final container = ProviderContainer(
-        overrides: [settingsControllerProvider.overrideWith(_QuietSettings.new)],
+        overrides: [
+          settingsControllerProvider.overrideWith(_QuietSettings.new),
+        ],
       );
       addTearDown(container.dispose);
       final session = testSession();
@@ -832,6 +863,93 @@ void main() {
             ?.status,
         ConnectionStatus.disconnected,
       );
+    },
+  );
+
+  test(
+    'self member.leave disconnects active voice in that space and notifies user',
+    () async {
+      final connection = _FakeGatewayConnection();
+      final client = AccordClient(
+        token: 'token',
+        tokenType: 'Bearer',
+        baseUrl: 'https://accord.example.test',
+        gatewayUrl: 'wss://accord.example.test/ws',
+        connectionFactory: (_) => connection,
+      );
+      addTearDown(client.dispose);
+
+      final notices = <String>[];
+      debugOnSpaceRemovalNotice = notices.add;
+      addTearDown(() => debugOnSpaceRemovalNotice = null);
+
+      final session = testSession();
+      final fakeVoice = _FakeVoiceController(
+        VoiceConnection(
+          channelId: 'vc-1',
+          spaceId: 's1',
+          serverKey: session.key,
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          settingsControllerProvider.overrideWith(_QuietSettings.new),
+          openTabsControllerProvider.overrideWith(_FakeOpenTabs.new),
+          voiceControllerProvider.overrideWith(() => fakeVoice),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Instantiate voiceControllerProvider so it exists in the container.
+      expect(container.read(voiceControllerProvider).isConnected, isTrue);
+
+      final connections = container.read(
+        connectionsControllerProvider.notifier,
+      );
+      connections.register(session, status: ConnectionStatus.ready);
+      connections.setActive(session.key);
+      connections.setSpaces(session.key, [
+        AccordSpace(id: 's1', name: 'Alpha'),
+        AccordSpace(id: 's2', name: 'Beta'),
+      ]);
+      container.read(spacesControllerProvider.notifier).setSpaces([
+        AccordSpace(id: 's1', name: 'Alpha'),
+        AccordSpace(id: 's2', name: 'Beta'),
+      ]);
+
+      addTearDown(
+        handleAccordEvents(
+          container.read(_refProvider),
+          client,
+          serverKey: session.key,
+          currentUserId: session.userId,
+          selfDomain: session.server.homeDomain,
+          isActive: () => true,
+        ),
+      );
+      client.login();
+      await Future<void>.delayed(Duration.zero);
+
+      connection.receive({
+        'op': GatewayOpcodes.event,
+        'type': 'member.leave',
+        'data': {'space_id': 's1', 'user_id': session.userId},
+      });
+      await Future<void>.delayed(Duration.zero);
+
+      expect(fakeVoice.disconnectedChannels, ['vc-1']);
+      expect(container.read(voiceControllerProvider).isConnected, isFalse);
+      expect(notices, ['You were removed from Alpha']);
+
+      // A subsequent self member.leave for an already-forgotten space (e.g.
+      // voluntary leave echo) does not show a removal notice.
+      connection.receive({
+        'op': GatewayOpcodes.event,
+        'type': 'member.leave',
+        'data': {'space_id': 's1', 'user_id': session.userId},
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(notices, ['You were removed from Alpha']);
     },
   );
 }

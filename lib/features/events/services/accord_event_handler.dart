@@ -558,7 +558,7 @@ VoidCallback handleAccordEvents(
     client.onSpaceDelete.listen((data) {
       final id = data['id']?.toString() ?? data['space_id']?.toString();
       if (id == null) return;
-      forgetSpace(ref.read, serverKey, id);
+      forgetSpace(ref.read, serverKey, id, exists: ref.exists);
     }),
   );
 
@@ -683,7 +683,23 @@ VoidCallback handleAccordEvents(
       // otherwise a banned user could keep browsing the stale space and DM
       // its members. Federation may qualify our ID, hence [isSameUser].
       if (isSameUser(userId, currentUserId, localDomain: selfDomain)) {
-        forgetSpace(ref.read, serverKey, spaceId);
+        final removedSpace =
+            ref
+                .read(connectionsControllerProvider)
+                .connectionFor(serverKey)
+                ?.spaces
+                .where((s) => s.id == spaceId)
+                .firstOrNull ??
+            (isActive()
+                ? ref
+                      .read(spacesControllerProvider)
+                      ?.where((s) => s.id == spaceId)
+                      .firstOrNull
+                : null);
+        forgetSpace(ref.read, serverKey, spaceId, exists: ref.exists);
+        if (removedSpace != null) {
+          notifySpaceRemoval(removedSpace.name);
+        }
         return;
       }
       ref
