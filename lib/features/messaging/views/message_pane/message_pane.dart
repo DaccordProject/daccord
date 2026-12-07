@@ -27,6 +27,7 @@ import 'package:bonfire/features/member/views/accord_member_avatar.dart';
 import 'package:bonfire/features/member/views/accord_member_popout.dart';
 import 'package:bonfire/features/messaging/controllers/accord_emojis.dart';
 import 'package:bonfire/features/messaging/controllers/accord_messages.dart';
+import 'package:bonfire/features/messaging/controllers/message_jump.dart';
 import 'package:bonfire/features/messaging/controllers/pending_uploads.dart';
 import 'package:bonfire/features/messaging/models/pending_upload.dart';
 import 'package:bonfire/features/messaging/utils/message_visibility.dart';
@@ -234,6 +235,21 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
   AccordMessage? _replyTo;
   final ScrollController _scroll = ScrollController();
 
+  /// Built rows by message id, for [_jumpTo].
+  final Map<String, BuildContext> _rowContexts = {};
+
+  /// The row a jump just landed on, tinted for a moment.
+  String? _highlightedMessageId;
+  Timer? _highlightTimer;
+  int _jumpGeneration = 0;
+  bool _jumping = false;
+  MessageVisibility _visibility = const MessageVisibility(
+    hiddenMessageIds: {},
+    blockedAuthorIds: {},
+  );
+
+  static const _highlightDuration = Duration(milliseconds: 2200);
+
   /// Set to a message id to open that row's inline editor (↑ in the empty
   /// composer edits the current user's last message).
   final _editRequest = ValueNotifier<String?>(null);
@@ -249,6 +265,7 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    _scheduleConsumePendingJump();
     _readLifecycle = AppLifecycleListener(
       onResume: () {
         _scheduleRead();
@@ -260,13 +277,21 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
   @override
   void didUpdateWidget(MessagePane oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Clear any pending reply or selection when switching channels.
+    // Clear any pending reply, selection, or jump highlight when switching
+    // channels, and pick up any jump already queued for the new channel.
     if (oldWidget.channelId != widget.channelId) {
       if (_replyTo != null) _replyTo = null;
       if (_selecting || _selectedMessageIds.isNotEmpty) {
         _selecting = false;
         _selectedMessageIds.clear();
       }
+      _jumpGeneration++;
+      _jumping = false;
+      _highlightTimer?.cancel();
+      _highlightTimer = null;
+      _highlightedMessageId = null;
+      _rowContexts.clear();
+      _scheduleConsumePendingJump();
     }
   }
 
@@ -337,11 +362,201 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
 
   @override
   void dispose() {
+    _jumpGeneration++;
+    _highlightTimer?.cancel();
+    _rowContexts.clear();
     _scroll.removeListener(_onScroll);
     _readLifecycle?.dispose();
     _scroll.dispose();
     _editRequest.dispose();
     super.dispose();
+  }
+
+  bool get _isTextTimeline {
+    final channel = widget.channel;
+    if (widget.channelId == null) return false;
+    if (channel?.type == 'arcade' || channel?.type == 'forum') return false;
+    if (!widget.panel && channel?.type == 'voice') return false;
+    return true;
+  }
+
+  bool _matchesJump(MessageJump jump) {
+    if (!_isTextTimeline || jump.channelId != widget.channelId) return false;
+    if (jump.serverKey != null && jump.serverKey != ref.readActiveServerKey()) {
+      return false;
+    }
+    return true;
+  }
+
+  void _scheduleConsumePendingJump() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _consumePendingJump();
+    });
+  }
+
+  void _consumePendingJump() {
+    final pending = ref.read(messageJumpProvider);
+    if (pending == null || !_matchesJump(pending)) return;
+    ref.read(messageJumpProvider.notifier).clear();
+    unawaited(_jumpTo(pending.messageId));
+  }
+
+  void _highlightMessage(String messageId) {
+    _highlightTimer?.cancel();
+    setState(() => _highlightedMessageId = messageId);
+    _highlightTimer = Timer(_highlightDuration, () {
+      if (mounted && _highlightedMessageId == messageId) {
+        setState(() => _highlightedMessageId = null);
+      }
+    });
+  }
+
+  List<AccordMessage>? _visibleMessages(String serverKey, String channelId) {
+    final loaded = ref.read(
+      accordMessagesControllerProvider(serverKey, channelId),
+    );
+    return loaded == null ? null : _visibility.filter(loaded);
+  }
+
+  Future<void> _jumpToPresent() async {
+    final channelId = widget.channelId;
+    final serverKey = ref.readActiveServerKey();
+    final client = ref.accordClient;
+    if (channelId == null || serverKey == null || client == null) return;
+    _jumpGeneration++;
+    _highlightTimer?.cancel();
+    _highlightTimer = null;
+    if (_highlightedMessageId != null) {
+      setState(() => _highlightedMessageId = null);
+    }
+    await ref
+        .read(accordMessagesControllerProvider(serverKey, channelId).notifier)
+        .reload(client);
+    if (!mounted || widget.channelId != channelId) return;
+    if (_scroll.hasClients) {
+      _scroll.jumpTo(0);
+    }
+  }
+
+  /// Scrolls [messageId] into view and tints it for a moment.
+  ///
+  /// When [messageId] is older than the currently loaded pagination window,
+  /// [AccordMessagesController.ensureMessageLoaded] pages older history in (or
+  /// loads an `around` window) before scrolling. Because the list is lazy, a
+  /// far-off row isn't built yet: jump proportionally to roughly where it
+  /// should be, then step a viewport at a time toward it until its row mounts.
+  /// Falls back to opening the message in the thread panel when it is not part
+  /// of the main channel timeline (e.g. a thread reply).
+  Future<void> _jumpTo(String messageId) async {
+    final channelId = widget.channelId;
+    final serverKey = ref.readActiveServerKey();
+    if (channelId == null || serverKey == null || !_isTextTimeline) return;
+
+    final generation = ++_jumpGeneration;
+    bool stillActive() =>
+        mounted &&
+        generation == _jumpGeneration &&
+        widget.channelId == channelId &&
+        ref.readActiveServerKey() == serverKey;
+
+    final notifier = ref.read(
+      accordMessagesControllerProvider(serverKey, channelId).notifier,
+    );
+    final loaded = ref.read(
+      accordMessagesControllerProvider(serverKey, channelId),
+    );
+    var inCache = loaded?.any((m) => m.id == messageId) ?? false;
+
+    if (!inCache) {
+      final client = ref.accordClient;
+      if (client == null) return;
+      inCache = await notifier.ensureMessageLoaded(client, messageId);
+      if (!mounted || !stillActive()) return;
+      if (!inCache) {
+        final result = await client.messages.fetch(channelId, messageId);
+        if (!mounted || !stillActive()) return;
+        if (result.data case final AccordMessage root) {
+          showAccordThread(
+            context,
+            channelId: channelId,
+            root: root,
+            spaceId: widget.spaceId,
+          );
+        } else {
+          showInfoSnack(context, 'That message is unavailable.');
+        }
+        return;
+      }
+      WidgetsBinding.instance.scheduleFrame();
+      await WidgetsBinding.instance.endOfFrame;
+      if (!stillActive()) return;
+    }
+
+    List<AccordMessage>? visible() => _visibleMessages(serverKey, channelId);
+    if ((visible()?.indexWhere((m) => m.id == messageId) ?? -1) < 0) return;
+
+    _jumping = true;
+    try {
+      var proportional = true;
+      for (var attempt = 0; attempt < 60; attempt++) {
+        final rowContext = _rowContexts[messageId];
+        if (rowContext != null && rowContext.mounted) {
+          await Scrollable.ensureVisible(
+            rowContext,
+            alignment: 0.35,
+            duration: const Duration(milliseconds: 160),
+          );
+          if (!stillActive()) return;
+          _highlightMessage(messageId);
+          return;
+        }
+        if (!_scroll.hasClients) {
+          WidgetsBinding.instance.scheduleFrame();
+          await WidgetsBinding.instance.endOfFrame;
+          if (!stillActive()) return;
+          continue;
+        }
+        final list = visible();
+        if (list == null || list.isEmpty) return;
+        final index = list.indexWhere((m) => m.id == messageId);
+        if (index < 0) return;
+        final total = list.length;
+        final position = _scroll.position;
+        double target;
+        if (proportional) {
+          // `reverse: true`: offset 0 is the newest message, the far end the
+          // oldest; the cache lists oldest first.
+          target = (1 - (index + 0.5) / total) * position.maxScrollExtent;
+          proportional = false;
+        } else {
+          // Which way from the rows built now? Older rows have lower indexes.
+          final built = [
+            for (final entry in _rowContexts.entries)
+              if (entry.value.mounted) list.indexWhere((m) => m.id == entry.key),
+          ].where((i) => i >= 0);
+          if (built.isEmpty) return;
+          final minBuilt = built.reduce((a, b) => a < b ? a : b);
+          final maxBuilt = built.reduce((a, b) => a > b ? a : b);
+          final older = index < minBuilt;
+          final newer = index > maxBuilt;
+          if (!older && !newer) {
+            WidgetsBinding.instance.scheduleFrame();
+            await WidgetsBinding.instance.endOfFrame;
+            if (!stillActive()) return;
+            continue;
+          }
+          final step = position.viewportDimension * 0.9;
+          target = position.pixels + (older ? step : -step);
+        }
+        _scroll.jumpTo(target.clamp(0.0, position.maxScrollExtent));
+        WidgetsBinding.instance.scheduleFrame();
+        await WidgetsBinding.instance.endOfFrame;
+        if (!stillActive()) return;
+      }
+    } finally {
+      if (generation == _jumpGeneration) _jumping = false;
+    }
   }
 
   /// Opens the inline editor on the newest message the current user sent in
@@ -363,7 +578,7 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
   /// this aggressively on every scroll tick.
   void _onScroll() {
     final channelId = widget.channelId;
-    if (channelId == null || !_scroll.hasClients) return;
+    if (_jumping || channelId == null || !_scroll.hasClients) return;
     final position = _scroll.position;
     if (position.maxScrollExtent - position.pixels > 240) return;
     final notifier = ref.read(
@@ -406,6 +621,11 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<MessageJump?>(messageJumpProvider, (previous, next) {
+      if (next == null || !_matchesJump(next)) return;
+      ref.read(messageJumpProvider.notifier).clear();
+      unawaited(_jumpTo(next.messageId));
+    });
     final colors = BonfireThemeExtension.of(context);
     final channel = widget.channel;
     final channelId = widget.channelId;
@@ -466,6 +686,15 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
     final visibility = ref.watchMessageVisibility(
       directMessage: spaceId == null,
     );
+    _visibility = visibility;
+    final hasMoreNewer = ref
+        .read(
+          accordMessagesControllerProvider(
+            ref.readActiveServerKey() ?? '',
+            channelId,
+          ).notifier,
+        )
+        .hasMoreNewer;
     final messages = loadedMessages == null
         ? loadedMessages
         : visibility.filter(loadedMessages);
@@ -878,6 +1107,8 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
                         grouped: grouped,
                         narrow: panel,
                         editRequest: _editRequest,
+                        rowRegistry: _rowContexts,
+                        highlighted: _highlightedMessageId == message.id,
                         author: author,
                         authorUser: authorUser,
                         nameColor: colorRole == null
@@ -902,6 +1133,42 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
                     },
                   ),
           ),
+          if (hasMoreNewer)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              decoration: BoxDecoration(
+                color: colors.foreground,
+                border: Border(
+                  top: BorderSide(
+                    color: colors.darkGray.withValues(alpha: 0.4),
+                  ),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.history, size: 16, color: colors.dirtyWhite),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Viewing older messages',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: colors.dirtyWhite,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _jumpToPresent,
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                    child: const Text('Jump to present'),
+                  ),
+                ],
+              ),
+            ),
           _TypingIndicator(channelId: channelId, spaceId: spaceId),
           OnboardingAnchor(
             anchor: OnboardingAnchorId.messageComposer,

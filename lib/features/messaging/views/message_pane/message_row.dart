@@ -23,10 +23,19 @@ class _MessageRow extends ConsumerStatefulWidget {
     this.onUserTap,
     this.onUserContextMenu,
     this.editRequest,
+    this.rowRegistry,
+    this.highlighted = false,
   });
 
   final AccordMessage message;
   final String channelId;
+
+  /// Where the pane finds a built row's context by message id, to scroll a
+  /// "jump to message" target into view. See `_MessagePaneState._jumpTo`.
+  final Map<String, BuildContext>? rowRegistry;
+
+  /// Tinted briefly after a jump-to-message lands on this row.
+  final bool highlighted;
 
   /// The pane asks a row to open its inline editor by setting this to the
   /// row's message id (↑ in the empty composer edits your last message).
@@ -118,6 +127,7 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
   void initState() {
     super.initState();
     widget.editRequest?.addListener(_onEditRequest);
+    widget.rowRegistry?[widget.message.id] = context;
   }
 
   @override
@@ -126,6 +136,18 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
     if (oldWidget.editRequest != widget.editRequest) {
       oldWidget.editRequest?.removeListener(_onEditRequest);
       widget.editRequest?.addListener(_onEditRequest);
+    }
+    if (oldWidget.message.id != widget.message.id ||
+        oldWidget.rowRegistry != widget.rowRegistry) {
+      _unregister(oldWidget);
+      widget.rowRegistry?[widget.message.id] = context;
+    }
+  }
+
+  void _unregister(_MessageRow of) {
+    final registry = of.rowRegistry;
+    if (registry != null && identical(registry[of.message.id], context)) {
+      registry.remove(of.message.id);
     }
   }
 
@@ -153,6 +175,7 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
 
   @override
   void dispose() {
+    _unregister(widget);
     widget.editRequest?.removeListener(_onEditRequest);
     _editController?.dispose();
     _editFocus?.dispose();
@@ -520,6 +543,15 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
                 : EdgeInsets.only(top: topGap, bottom: bottomGap),
             decoration: widget.selected
                 ? BoxDecoration(color: colors.primary.withValues(alpha: 0.14))
+                : widget.highlighted
+                ? BoxDecoration(
+                    color: colors.primary.withValues(alpha: 0.22),
+                    border: widget.mentionsMe
+                        ? Border(
+                            left: BorderSide(color: colors.primary, width: 3),
+                          )
+                        : null,
+                  )
                 : widget.mentionsMe
                 ? BoxDecoration(
                     color: colors.primary.withValues(alpha: 0.08),
