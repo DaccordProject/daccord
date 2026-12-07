@@ -333,10 +333,10 @@ class _SearchDialogState extends ConsumerState<_SearchDialog>
       separatorBuilder: (_, _) => const Divider(height: 1),
       itemBuilder: (context, index) {
         final message = messages[index];
-        final name = accordAuthorName(
-          message.authorId,
-          members: members,
-          users: users,
+        final name = accordMessageAuthorName(
+          message,
+          member: members?[message.authorId],
+          user: users[message.authorId],
           ensure: ensureUser,
         );
         final content = accordMessageText(message, authorName: name);

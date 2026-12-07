@@ -1265,10 +1265,10 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
               replyingTo: _replyTo,
               replyName: _replyTo == null
                   ? null
-                  : accordAuthorName(
-                      _replyTo!.authorId,
-                      members: members,
-                      users: userCache,
+                  : accordMessageAuthorName(
+                      _replyTo!,
+                      member: members?[_replyTo!.authorId],
+                      user: userCache[_replyTo!.authorId],
                       ensure: ref
                           .read(
                             accordUsersControllerProvider(
@@ -1315,6 +1315,9 @@ bool _isGrouped({
   if (previous == null) return false;
   if (isSystemMessage(previous) || isSystemMessage(current)) return false;
   if (previous.authorId != current.authorId) return false;
+  if (previous.webhookId != current.webhookId) return false;
+  if (previous.webhookAuthorName != current.webhookAuthorName) return false;
+  if (previous.webhookAuthorAvatar != current.webhookAuthorAvatar) return false;
   if (current.replyTo != null) return false;
   final t0 = parseServerTimestamp(previous.timestamp);
   final t1 = parseServerTimestamp(current.timestamp);

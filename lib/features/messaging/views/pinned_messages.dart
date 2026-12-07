@@ -1,11 +1,11 @@
 import 'package:bonfire/shared/utils/client_access.dart';
 import 'package:accordkit/accordkit.dart';
 import 'package:bonfire/features/member/controllers/accord_members.dart';
-import 'package:bonfire/features/member/utils/member_display.dart';
 import 'package:bonfire/features/user/controllers/accord_users.dart';
 import 'package:bonfire/features/messaging/controllers/accord_messages.dart';
 import 'package:bonfire/features/messaging/utils/message_visibility.dart';
 import 'package:bonfire/features/messaging/utils/message_display.dart';
+import 'package:bonfire/features/messaging/views/message_author_header.dart';
 import 'package:bonfire/features/spaces/utils/message_time.dart';
 import 'package:bonfire/features/spaces/views/accord_reports.dart';
 import 'package:bonfire/shared/components/async_state_views.dart';
@@ -234,20 +234,27 @@ class _PinnedMessagesDialogState extends ConsumerState<_PinnedMessagesDialog> {
                     separatorBuilder: (_, _) => const Divider(height: 1),
                     itemBuilder: (context, index) {
                       final message = pins[index];
-                      final name = accordAuthorName(
-                        message.authorId,
-                        members: members,
-                        users: users,
+                      final member = members?[message.authorId];
+                      final user = users[message.authorId];
+                      final name = accordMessageAuthorName(
+                        message,
+                        member: member,
+                        user: user,
                         ensure: ensureUser,
                       );
                       final content = accordMessageText(
                         message,
                         authorName: name,
                       );
-                      final author =
-                          members?[message.authorId]?.user ??
-                          users[message.authorId];
-                      final timestamp = messageTimestampFromIso(message.timestamp);
+                      final author = member?.user ?? user;
+                      final appBadge = accordMessageHasAppBadge(
+                        message,
+                        member: member,
+                        user: user,
+                      );
+                      final timestamp = messageTimestampFromIso(
+                        message.timestamp,
+                      );
                       Widget authorName = Text(
                         name,
                         overflow: TextOverflow.ellipsis,
@@ -287,10 +294,11 @@ class _PinnedMessagesDialogState extends ConsumerState<_PinnedMessagesDialog> {
                         key: ValueKey(message.id),
                         title: Wrap(
                           crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 8,
+                          spacing: 6,
                           runSpacing: 2,
                           children: [
                             authorName,
+                            if (appBadge) const AppBadge(),
                             if (timestamp.isNotEmpty)
                               Text(
                                 timestamp,

@@ -627,7 +627,7 @@ class _MessageLineState extends ConsumerState<_MessageLine> {
     final user = ref.read(
       accordUsersControllerProvider(ref.readActiveServerKey() ?? ''),
     )[authorId];
-    final name = accordAuthorNameOf(authorId, member: member, user: user);
+    final name = accordMessageAuthorName(message, member: member, user: user);
     final entries = [
       ...buildMessageActionEntries(
         content: accordMessageText(message, authorName: name),
@@ -693,13 +693,14 @@ class _MessageLineState extends ConsumerState<_MessageLine> {
         )
         .ensure;
     final cdnUrl = ref.watchCdnUrl();
-    final name = accordAuthorNameOf(
-      authorId,
+    final name = accordMessageAuthorName(
+      message,
       member: member,
       user: user,
       ensure: ensure,
     );
-    final avatarUrl = accordAuthorAvatarUrlOf(
+    final avatarUrl = accordMessageAuthorAvatarUrl(
+      message,
       member: member,
       user: user,
       cdnUrl: cdnUrl,
@@ -777,6 +778,11 @@ class _MessageLineState extends ConsumerState<_MessageLine> {
                       time: _time,
                       smallTime: true,
                       edited: message.editedAt != null,
+                      appBadge: accordMessageHasAppBadge(
+                        message,
+                        member: member,
+                        user: user,
+                      ),
                     ),
                     const SizedBox(height: 2),
                     if (isSystemMessage(message) ||
