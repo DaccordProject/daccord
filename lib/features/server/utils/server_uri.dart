@@ -64,6 +64,8 @@ class ServerUri {
     var text = raw.trim();
     if (text.isEmpty) return null;
     if (text.startsWith('daccord://')) return parseDeepLink(text);
+    final universal = parseDeepLink(text);
+    if (universal != null) return universal;
 
     String? token;
     String? invite;
@@ -88,6 +90,13 @@ class ServerUri {
 
     if (text.isEmpty) return null;
 
+    // Recognize HTTP(S) invite landing URLs (`https://host[:port]/invite/<code>`).
+    final invitePathMatch = _extractHttpInvitePath(text);
+    if (invitePathMatch != null) {
+      text = invitePathMatch.origin;
+      invite ??= invitePathMatch.code;
+    }
+
     final AccordServer server;
     try {
       server = AccordServer.fromBaseUrl(text);
@@ -101,6 +110,53 @@ class ServerUri {
       invite: _blankToNull(invite),
       spaceName: spaceName,
     );
+  }
+
+  /// Extracts a raw invite code from either a bare code (e.g. copied from
+  /// `/invite/{code}`) or a pasted invite URL (`daccord://invite/...`,
+  /// `https://www.daccord.gg/open/invite/...`, `https://host/invite/<code>`,
+  /// or `...?invite=<code>`). Returns null when [raw] is blank.
+  static String? extractInviteCode(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty) return null;
+
+    final deepLink = parseDeepLink(text);
+    if (deepLink != null && deepLink.hasInvite) return deepLink.invite;
+
+    final parsedUrl = parseServerUrl(text);
+    if (parsedUrl != null && parsedUrl.hasInvite) return parsedUrl.invite;
+
+    final uri = Uri.tryParse(text);
+    if (uri != null && (uri.scheme == 'https' || uri.scheme == 'http')) {
+      final queryInvite = _blankToNull(uri.queryParameters['invite']?.trim());
+      if (queryInvite != null) return queryInvite;
+      final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+      if (segments.length == 2 &&
+          segments[0] == 'invite' &&
+          _isAlphanumeric(segments[1])) {
+        return segments[1];
+      }
+    }
+
+    return text;
+  }
+
+  static ({String origin, String code})? _extractHttpInvitePath(String text) {
+    final candidate = text.contains('://') ? text : 'https://$text';
+    final uri = Uri.tryParse(candidate);
+    if (uri == null ||
+        (uri.scheme != 'https' && uri.scheme != 'http') ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return null;
+    }
+    final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    if (segments.length != 2 ||
+        segments[0] != 'invite' ||
+        !_isAlphanumeric(segments[1])) {
+      return null;
+    }
+    return (origin: uri.origin, code: segments[1]);
   }
 
   /// Returns the first command-line argument that parses as a supported

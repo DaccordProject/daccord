@@ -5,6 +5,7 @@ import 'package:bonfire/shared/utils/style/markdown/stylesheet.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dart_markdown/dart_markdown.dart' as md;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_prism/flutter_prism.dart';
 import 'package:markdown_viewer/markdown_viewer.dart';
 
@@ -17,7 +18,7 @@ import 'package:markdown_viewer/markdown_viewer.dart';
 /// / `@role` / `@everyone` / `#channel` chips, custom `:emoji:`, `||spoiler||`
 /// and `__underline__` — so those render *alongside* standard markdown rather
 /// than replacing it. Callers without that context (e.g. embeds) pass nothing.
-class AccordMarkdownBox extends StatelessWidget {
+class AccordMarkdownBox extends StatefulWidget {
   const AccordMarkdownBox({
     super.key,
     required this.content,
@@ -32,22 +33,47 @@ class AccordMarkdownBox extends StatelessWidget {
   final List<MarkdownElementBuilder> elementBuilders;
 
   @override
+  State<AccordMarkdownBox> createState() => _AccordMarkdownBoxState();
+}
+
+class _AccordMarkdownBoxState extends State<AccordMarkdownBox> {
+  String? _selectedText;
+
+  @override
+  void didUpdateWidget(AccordMarkdownBox oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.content != widget.content) {
+      _selectedText = null;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final menuScope = MessageTextMenuScope.maybeOf(context);
     return MarkdownViewer(
-      content,
+      widget.content,
       enableTaskList: true,
       enableSuperscript: false,
       enableSubscript: false,
       enableFootnote: false,
       enableImageSize: false,
       selectable: shouldUseDesktopLayout(context),
+      onSelectionChanged: menuScope == null
+          ? null
+          : (selected) => _selectedText = selected?.plainText,
+      contextMenuBuilder: menuScope == null
+          ? null
+          : MessageTextMenuScope.builderFor(
+              menuScope,
+              selectedText: () => _selectedText,
+            ),
       enableKbd: false,
-      syntaxExtensions: syntaxExtensions,
-      elementBuilders: elementBuilders,
+      syntaxExtensions: widget.syntaxExtensions,
+      elementBuilders: widget.elementBuilders,
       styleSheet: getMarkdownStyleSheet(context),
       imageBuilder: (uri, info) => MessageMediaGate(
         source: uri.toString(),
-        trustedBaseUrl: trustedMediaBaseUrl,
+        trustedBaseUrl: widget.trustedMediaBaseUrl,
         blockedPlaceholder: Text(info.description ?? ''),
         builder: (_, url) => CachedNetworkImage(
           imageUrl: url,
@@ -71,4 +97,72 @@ class AccordMarkdownBox extends StatelessWidget {
       },
     );
   }
+}
+
+/// Opens a message's own context menu when its text is right-clicked (or
+/// long-pressed in selectable desktop/landscape layouts), instead of Flutter's
+/// bare Copy / Select all toolbar. [onContextMenu] receives the anchor position
+/// and, when text is selected, a callback that copies that selection.
+class MessageTextMenuScope extends InheritedWidget {
+  const MessageTextMenuScope({
+    super.key,
+    required this.onContextMenu,
+    required super.child,
+  });
+
+  final void Function(Offset position, VoidCallback? copySelection)
+  onContextMenu;
+
+  static bool _opening = false;
+
+  static MessageTextMenuScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<MessageTextMenuScope>();
+
+  /// Builds a [SelectableRegionContextMenuBuilder] that suppresses Flutter's
+  /// text selection toolbar and opens [scope]'s message menu instead.
+  ///
+  /// When [selectedText] provides a non-empty snapshot, that text is copied
+  /// directly so opening the popup route (which steals focus from
+  /// [SelectableRegion] and clears its live selection while the app is resumed)
+  /// cannot make "Copy selection" a no-op.
+  static SelectableRegionContextMenuBuilder builderFor(
+    MessageTextMenuScope scope, {
+    String? Function()? selectedText,
+  }) {
+    return (context, state) {
+      // The toolbar can be built more than once for one right-click; open the
+      // menu once.
+      if (!_opening) {
+        _opening = true;
+        final copyAction = state.contextMenuButtonItems
+            .where((item) => item.type == ContextMenuButtonType.copy)
+            .firstOrNull
+            ?.onPressed;
+        final anchor = state.contextMenuAnchors.primaryAnchor;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _opening = false;
+          if (!state.mounted) return;
+          final snapshot = selectedText?.call();
+          final VoidCallback? copySelection = copyAction == null
+              ? null
+              : (snapshot != null && snapshot.isNotEmpty
+                    ? () => Clipboard.setData(ClipboardData(text: snapshot))
+                    : copyAction);
+          state.hideToolbar();
+          scope.onContextMenu(anchor, copySelection);
+        });
+      }
+      return const SizedBox.shrink();
+    };
+  }
+
+  static SelectableRegionContextMenuBuilder? builderOf(BuildContext context) {
+    final scope = maybeOf(context);
+    if (scope == null) return null;
+    return builderFor(scope);
+  }
+
+  @override
+  bool updateShouldNotify(MessageTextMenuScope oldWidget) =>
+      oldWidget.onContextMenu != onContextMenu;
 }
