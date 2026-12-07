@@ -157,6 +157,9 @@ class SettingsController extends _$SettingsController {
   void setScreenShareMotionPriority(bool enabled) =>
       _update(state.copyWith(screenShareMotionPriority: enabled));
 
+  void setExitToTray(bool enabled) =>
+      _update(state.copyWith(exitToTray: enabled));
+
   void setAudioInputDevice(String deviceId) =>
       _update(state.copyWith(audioInputDeviceId: deviceId));
 

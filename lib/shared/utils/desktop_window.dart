@@ -1,9 +1,13 @@
 import 'dart:async';
 
+import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:universal_platform/universal_platform.dart';
 import 'package:window_manager/window_manager.dart';
+import 'package:tray_manager/tray_manager.dart';
+import 'dart:io';
 
 /// Persists and restores the desktop window's last size, position, and
 /// maximized state across launches. No-op on web and mobile (where the OS owns
@@ -22,6 +26,8 @@ bool get _isDesktop =>
         UniversalPlatform.isLinux ||
         UniversalPlatform.isMacOS);
 
+final container = ProviderContainer();
+
 /// Restores the saved window geometry and starts persisting future changes.
 /// Call once during startup, after `setupHive()` (so the box is open) and
 /// before `runApp()`.
@@ -29,6 +35,21 @@ Future<void> setupDesktopWindow() async {
   if (!_isDesktop) return;
 
   await windowManager.ensureInitialized();
+
+  //Init systray icon
+  Future<void> _initTray() async {
+    await trayManager.setIcon(
+        UniversalPlatform.isWindows ? 'assets/images/icon.ico' : 'assets/images/icon.png');
+    await trayManager.setToolTip('Daccord');
+
+    await trayManager.setContextMenu(
+      Menu(items: [
+        MenuItem(key: 'show', label: 'Show'),
+        MenuItem.separator(),
+        MenuItem(key: 'exit', label: 'Exit'),
+      ]),
+    );
+  }
 
   final box = Hive.box(windowStateBoxName);
   final raw = box.get(_key);
@@ -55,14 +76,18 @@ Future<void> setupDesktopWindow() async {
     await windowManager.show();
     await windowManager.focus();
   });
-
+  windowManager.setPreventClose(true); /// Allows to intercept and minimize to systray
   windowManager.addListener(_WindowStatePersister(box));
+  trayManager.addListener(_WindowStatePersister(box));
+  _initTray();
+
+
 }
 
 /// Saves window geometry on move/resize/(un)maximize, debounced so a drag
 /// doesn't write to Hive on every frame. While maximized, only the flag is
 /// updated — the last normal bounds are preserved for un-maximize restore.
-class _WindowStatePersister extends WindowListener {
+class _WindowStatePersister extends WindowListener with TrayListener {
   _WindowStatePersister(this._box);
 
   final Box _box;
@@ -104,4 +129,41 @@ class _WindowStatePersister extends WindowListener {
 
   @override
   void onWindowUnmaximize() => _scheduleSave();
+
+
+
+  @override
+  void onWindowClose() async {
+    debugPrint(container.read(settingsControllerProvider).exitToTray.toString());
+    if(container.read(settingsControllerProvider).exitToTray) {
+      await windowManager.hide();
+    } else {
+      windowManager.destroy();
+      trayManager.destroy();
+      exit(0);
+    }
+  }
+
+  @override
+  void onTrayIconMouseDown() {
+    windowManager.show();
+    windowManager.focus();
+  }
+
+  @override
+  void onTrayIconRightMouseDown() {
+    trayManager.popUpContextMenu();
+  }
+
+  @override
+  void onTrayMenuItemClick(MenuItem menuItem) {
+    if (menuItem.key == 'show') {
+      windowManager.show();
+      windowManager.focus();
+    } else if (menuItem.key == 'exit') {
+      trayManager.destroy();
+      windowManager.destroy();
+      exit(0);
+    }
+  }
 }

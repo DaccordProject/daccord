@@ -28,6 +28,7 @@ import 'package:bonfire/theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:universal_platform/universal_platform.dart';
 
 /// Client settings: appearance (theme preset + accent), notifications, account.
 ///
@@ -500,6 +501,17 @@ class _NotificationsSection extends StatelessWidget {
               ? controller.setSuppressEveryone
               : null,
         ),
+
+        if (UniversalPlatform.isDesktop) ///Only desktops have a systray IIRC
+        SwitchListTile(
+          title: const Text('Exit to Sys-tray'),
+          subtitle: const Text('Runs in the background to continue call audio,'
+              ' notifications, etc.'),
+          value: settings.exitToTray,
+          onChanged: controller.setExitToTray
+        ),
+
+
         // Android sideload builds only — see [isBackgroundConnectionAvailable].
         // Without this entry the foreground service could not be turned on at
         // all, so the whole feature was unreachable from the UI (#306).

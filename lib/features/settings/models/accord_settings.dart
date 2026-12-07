@@ -68,6 +68,7 @@ class AccordSettings {
     this.notificationsEnabled = true,
     this.suppressEveryone = false,
     this.backgroundConnection = false,
+    this.exitToTray = true,
     this.soundsEnabled = true,
     this.sfxVolume = 1.0,
     this.videoResolution = 1,
@@ -138,6 +139,9 @@ class AccordSettings {
   /// OS freezing the app. Off by default — it shows a persistent notification
   /// and costs battery.
   final bool backgroundConnection;
+
+  ///Whether to hide window in systray on close
+  final bool exitToTray;
 
   /// Whether to play SFX (message sent/received, mentions).
   final bool soundsEnabled;
@@ -312,6 +316,8 @@ class AccordSettings {
   /// [minChannelListWidth]–[maxChannelListWidth]; persisted across restarts.
   final double channelListWidth;
 
+
+
   AccordSettings copyWith({
     AppThemePreset? themePreset,
     int? accentColor,
@@ -326,6 +332,7 @@ class AccordSettings {
     int? screenShareResolution,
     int? screenShareFps,
     bool? screenShareMotionPriority,
+    bool? exitToTray,
     String? audioInputDeviceId,
     String? audioOutputDeviceId,
     String? videoInputDeviceId,
@@ -378,6 +385,7 @@ class AccordSettings {
       screenShareFps: screenShareFps ?? this.screenShareFps,
       screenShareMotionPriority:
           screenShareMotionPriority ?? this.screenShareMotionPriority,
+      exitToTray: exitToTray ?? this.exitToTray,
       audioInputDeviceId: audioInputDeviceId ?? this.audioInputDeviceId,
       audioOutputDeviceId: audioOutputDeviceId ?? this.audioOutputDeviceId,
       videoInputDeviceId: videoInputDeviceId ?? this.videoInputDeviceId,
@@ -550,6 +558,7 @@ class AccordSettings {
     'screenShareResolution': screenShareResolution,
     'screenShareFps': screenShareFps,
     'screenShareMotionPriority': screenShareMotionPriority,
+    'exitToTray': exitToTray,
     'audioInputDeviceId': audioInputDeviceId,
     'audioOutputDeviceId': audioOutputDeviceId,
     'videoInputDeviceId': videoInputDeviceId,
@@ -616,6 +625,7 @@ class AccordSettings {
           : defaultScreenShareFps,
       screenShareMotionPriority:
           json['screenShareMotionPriority'] as bool? ?? true,
+      exitToTray: json['exitToTray'] as bool? ?? true,
       audioInputDeviceId: (json['audioInputDeviceId'] as String?) ?? '',
       audioOutputDeviceId: (json['audioOutputDeviceId'] as String?) ?? '',
       videoInputDeviceId: (json['videoInputDeviceId'] as String?) ?? '',
