@@ -12,6 +12,8 @@ import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart'
     show VoiceSession;
 import 'package:bonfire/features/voice/utils/participant_display.dart';
+import 'package:bonfire/features/voice/utils/voice_logic.dart'
+    show SpotlightKey, resolveSpotlightIndex;
 import 'package:bonfire/features/voice/views/screen_share_picker.dart';
 import 'package:bonfire/features/voice/views/voice_settings_screen.dart';
 import 'package:bonfire/features/voice/views/voice_text_panel.dart';
@@ -166,7 +168,7 @@ class VoiceChannelView extends ConsumerStatefulWidget {
 }
 
 class _VoiceChannelViewState extends ConsumerState<VoiceChannelView> {
-  String? _spotlightUserId;
+  SpotlightKey? _spotlightKey;
 
   /// One global key per video tile of this view, so a tile moving between the
   /// grid and the spotlight is moved, not rebuilt: rebuilding tears down and
@@ -205,7 +207,7 @@ class _VoiceChannelViewState extends ConsumerState<VoiceChannelView> {
     // The message pane reuses one [VoiceChannelView] across channel switches, so
     // per-channel view state has to be re-derived rather than carried over.
     if (oldWidget.channelId != widget.channelId) {
-      _spotlightUserId = null;
+      _spotlightKey = null;
       _chatOpen = _defaultChatOpen();
       _tileKeys.clear();
     }
@@ -267,10 +269,9 @@ class _VoiceChannelViewState extends ConsumerState<VoiceChannelView> {
             spaceId: widget.spaceId,
             fullScreen: widget.fullScreen,
             videoBuilder: widget.videoBuilder,
-            spotlightUserId: _spotlightUserId,
-            onToggleSpotlight: (userId) => setState(
-              () =>
-                  _spotlightUserId = _spotlightUserId == userId ? null : userId,
+            spotlightKey: _spotlightKey,
+            onToggleSpotlight: (key) => setState(
+              () => _spotlightKey = _spotlightKey == key ? null : key,
             ),
           )
         : VoiceLobbyBody(
@@ -453,6 +454,10 @@ class _Tile {
   final bool muted;
 
   String get tileKey => '$userId:$isScreen';
+
+  /// Identifies this tile by `(userId, isScreen)` so spotlighting a user's
+  /// screen share selects the screen tile rather than their camera/avatar tile.
+  SpotlightKey get spotlightKey => (userId: userId, isScreen: isScreen);
 }
 
 /// The in-call body: the video grid (or spotlight + strip).
@@ -461,7 +466,7 @@ class _ConnectedBody extends ConsumerWidget {
     required this.tileKeys,
     required this.channelId,
     required this.spaceId,
-    required this.spotlightUserId,
+    required this.spotlightKey,
     required this.onToggleSpotlight,
     this.fullScreen = false,
     this.videoBuilder,
@@ -478,8 +483,8 @@ class _ConnectedBody extends ConsumerWidget {
 
   final String channelId;
   final String? spaceId;
-  final String? spotlightUserId;
-  final ValueChanged<String> onToggleSpotlight;
+  final SpotlightKey? spotlightKey;
+  final ValueChanged<SpotlightKey> onToggleSpotlight;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -528,14 +533,17 @@ class _ConnectedBody extends ConsumerWidget {
       videoBuilder: videoBuilder,
       tile: t,
       speaking: speaking.contains(t.userId),
-      spotlighted: spotlightUserId == t.userId,
-      onDoubleTap: () => onToggleSpotlight(t.userId),
+      spotlighted: spotlightKey == t.spotlightKey,
+      onDoubleTap: () => onToggleSpotlight(t.spotlightKey),
     );
 
-    // Spotlight a chosen tile (or any active screen-share) above a strip.
-    final spotlightIdx = spotlightUserId != null
-        ? tiles.indexWhere((t) => t.userId == spotlightUserId)
-        : tiles.indexWhere((t) => t.isScreen);
+    // Spotlight a chosen tile (or any active screen share, remote first) above
+    // a strip.
+    final spotlightIdx = resolveSpotlightIndex(
+      [for (final t in tiles) t.spotlightKey],
+      spotlight: spotlightKey,
+      myId: myId,
+    );
     if (spotlightIdx >= 0 && tiles.length > 1) {
       return _SpotlightLayout(
         spotlight: tiles[spotlightIdx],
@@ -714,6 +722,7 @@ class _VideoTile extends StatelessWidget {
     final colors = BonfireThemeExtension.of(context);
     final initial = accordInitial(tile.name);
     return GestureDetector(
+      key: ValueKey(tile.tileKey),
       onDoubleTap: onDoubleTap,
       child: Container(
         clipBehavior: Clip.antiAlias,

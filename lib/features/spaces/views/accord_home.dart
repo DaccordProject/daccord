@@ -154,6 +154,15 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
     _pendingChannelName = widget.initialChannelName;
     _pendingMessageId = widget.initialMessageId;
     mcpHomeBridge.registerAll(_mcpNavHandlers());
+    // Landing here directly — a web reload or a shared `/spaces?channel=…`
+    // link — skips the sign-in screen, which is where the saved session is
+    // normally restored. Restore it here, or hand over to sign-in; the auth
+    // listener in [build] only reacts to *changes*, so an initial logged-out
+    // state would otherwise leave an empty shell saying the server is
+    // unreachable.
+    if (ref.read(accordAuthProvider) is! AccordAuthLoggedIn) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _restoreOrRedirect());
+    }
     // Passive, throttled startup update check (gated on the setting).
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -183,6 +192,36 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
     mcpHomeBridge.clear();
     accordVisibleChannel = null;
     super.dispose();
+  }
+
+  /// Restores a saved session when landing directly on `/spaces` without an
+  /// active login, or sends the user to sign-in when nothing can be restored.
+  Future<void> _restoreOrRedirect() async {
+    if (!mounted) return;
+    final notifier = ref.read(accordAuthProvider.notifier);
+    AccordAuthState restored;
+    try {
+      restored = await notifier.restoreSession();
+    } catch (e, st) {
+      debugPrint('Session restore from /spaces failed: $e\n$st');
+      restored = ref.read(accordAuthProvider);
+    }
+    if (!mounted) return;
+    if (restored is! AccordAuthLoggedIn &&
+        ref.read(accordAuthProvider) is! AccordAuthLoggedIn) {
+      _goToSignInIfOnAppRoute();
+    }
+  }
+
+  /// Navigates to `/` unless the router has already moved onto a sign-in route
+  /// (e.g. a `?connect=` web entry link routing straight to `/login`).
+  void _goToSignInIfOnAppRoute() {
+    if (!mounted) return;
+    final router = GoRouter.maybeOf(context);
+    if (router == null) return;
+    final path = router.routeInformationProvider.value.uri.path;
+    if (path == '/' || path == '/login' || path == '/register') return;
+    router.go('/');
   }
 
   /// Navigation handlers the local MCP server's `navigate` tools delegate to.
@@ -469,9 +508,9 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
   Widget build(BuildContext context) {
     ref.listen(accordAuthProvider, (previous, next) {
       if (next is! AccordAuthLoggedIn) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) context.go('/');
-        });
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _goToSignInIfOnAppRoute(),
+        );
       }
     });
 
@@ -504,6 +543,15 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
         }
       },
     );
+
+    final colors = BonfireThemeExtension.of(context);
+    final auth = ref.watch(accordAuthProvider);
+    if (auth is! AccordAuthLoggedIn) {
+      return ColoredBox(
+        color: colors.background,
+        child: const LoadingView(),
+      );
+    }
 
     final spaces = ref.watch(spacesControllerProvider);
     final activeKey = ref.watch(
@@ -606,7 +654,6 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
     );
 
     final shownSpaceId = effectiveSpaceId;
-    final colors = BonfireThemeExtension.of(context);
 
     Future<void> logout() async {
       if (!await confirmLogout(context)) return;
