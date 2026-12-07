@@ -19,6 +19,11 @@ class AccordSettings {
   /// native platforms (200 % = 2× gain).
   static const int maxUserVolume = 200;
 
+  /// Default push-to-talk key: the one left of "1" (` on QWERTY, ² on
+  /// AZERTY), as a USB HID usage (`PhysicalKeyboardKey.backquote`).
+  static const int defaultPushToTalkKey = 0x00070035;
+  static const String defaultPushToTalkKeyLabel = '`';
+
   /// Per-channel notification levels — `channel_id → 'all' | 'mentions' |
   /// 'nothing'`. Missing entries fall back to the global default ("mentions").
   /// Mirrors the reference client's `Config.set_channel_notification_level`.
@@ -34,11 +39,13 @@ class AccordSettings {
   static const List<int> videoFpsOptions = [15, 30, 60];
 
   /// Screen-share capture resolution labels, indexed by [screenShareResolution].
-  /// Separate from the camera ladder: 480p makes shared UI text unreadable.
+  /// 480p is available for weak uplinks; shared text is harder to read at it.
   static const List<String> screenShareResolutionLabels = [
+    '480p',
     '720p',
     '1080p',
     '1440p',
+    '2160p (4K)',
   ];
 
   /// Selectable screen-share frame rates.
@@ -46,7 +53,7 @@ class AccordSettings {
 
   /// Default screen-share resolution index (720p): roughly half the pixel rate
   /// of 1080p60, so most machines and links can sustain it at 60 fps.
-  static const int defaultScreenShareResolution = 0;
+  static const int defaultScreenShareResolution = 1;
 
   /// Default screen-share frame rate; see [screenShareFps].
   static const int defaultScreenShareFps = 60;
@@ -92,6 +99,14 @@ class AccordSettings {
     this.voiceAfkTimeoutMinutes = defaultAfkTimeoutMinutes,
     this.voiceAfkAutoMove = true,
     this.voiceRelayOnly = false,
+    this.pushToTalk = false,
+    this.pushToTalkKey = defaultPushToTalkKey,
+    this.pushToTalkKeyLabel = defaultPushToTalkKeyLabel,
+    this.screenShareAudio = true,
+    this.voiceNoiseSuppression = true,
+    this.voiceEchoCancellation = true,
+    this.voiceAutoGainControl = true,
+    this.voiceHighQualityAudio = false,
     this.recentEmoji = const [],
     this.masterServerUrl = defaultMasterServerUrl,
     this.channelNotifications = const <String, String>{},
@@ -115,6 +130,8 @@ class AccordSettings {
     this.showEmbeds = true,
     this.convertEmoticons = true,
     this.reducedMotion = false,
+    this.uiSaturation = 1.0,
+    this.disabledSounds = const <String>[],
     this.uiScale = 1.0,
     this.spaceOrder = const <String>[],
     this.spaceFolders = const <SpaceFolder>[],
@@ -163,7 +180,8 @@ class AccordSettings {
   final int videoFps;
 
   /// Screen-share capture resolution index into [screenShareResolutionLabels]
-  /// (0 = 720p, 1 = 1080p, 2 = 1440p), independent of [videoResolution].
+  /// (0 = 480p, 1 = 720p, 2 = 1080p, 3 = 1440p, 4 = 2160p), independent of
+  /// [videoResolution].
   final int screenShareResolution;
 
   /// Screen-share capture frame rate (one of [screenShareFpsOptions]).
@@ -214,6 +232,34 @@ class AccordSettings {
 
   /// Require TURN relay candidates for all voice/video media connections.
   final bool voiceRelayOnly;
+
+  /// Push-to-talk: the mic transmits only while [pushToTalkKey] is held (or
+  /// the hold-to-talk button is pressed).
+  final bool pushToTalk;
+
+  /// The push-to-talk key as a physical-key USB HID usage, so the binding
+  /// follows the key's position whatever the keyboard layout.
+  final int pushToTalkKey;
+
+  /// How [pushToTalkKey] is shown (its label on the layout used to bind it).
+  final String pushToTalkKeyLabel;
+
+  /// Share the shared browser tab or screen's audio alongside the video where
+  /// the platform supports capturing it (desktop browsers).
+  final bool screenShareAudio;
+
+  /// Ask the platform to filter background noise from the microphone.
+  final bool voiceNoiseSuppression;
+
+  /// Ask the platform to cancel speaker echo picked up by the microphone.
+  final bool voiceEchoCancellation;
+
+  /// Ask the platform to level the microphone volume automatically.
+  final bool voiceAutoGainControl;
+
+  /// Publish the microphone at 128 kbps mono Opus instead of 96 kbps
+  /// (music, instruments).
+  final bool voiceHighQualityAudio;
 
   /// Most-recently-used emoji tokens (unicode chars or `name:id` custom refs),
   /// most-recent first.
@@ -308,6 +354,13 @@ class AccordSettings {
   /// `accessibility.reduced_motion`.
   final bool reducedMotion;
 
+  /// Colour saturation of the whole UI, 0.0 (greyscale) – 1.0 (normal).
+  final double uiSaturation;
+
+  /// Sound names (see `SoundManager.userSounds`) the user switched off one by
+  /// one, while sounds as a whole stay on.
+  final List<String> disabledSounds;
+
   /// App-wide text scale factor, clamped to [minUiScale]–[maxUiScale]. Mirrors
   /// `accessibility.ui_scale`.
   final double uiScale;
@@ -356,6 +409,14 @@ class AccordSettings {
     int? voiceAfkTimeoutMinutes,
     bool? voiceAfkAutoMove,
     bool? voiceRelayOnly,
+    bool? pushToTalk,
+    int? pushToTalkKey,
+    String? pushToTalkKeyLabel,
+    bool? screenShareAudio,
+    bool? voiceNoiseSuppression,
+    bool? voiceEchoCancellation,
+    bool? voiceAutoGainControl,
+    bool? voiceHighQualityAudio,
     List<String>? recentEmoji,
     String? masterServerUrl,
     Map<String, String>? channelNotifications,
@@ -379,6 +440,8 @@ class AccordSettings {
     bool? showEmbeds,
     bool? convertEmoticons,
     bool? reducedMotion,
+    double? uiSaturation,
+    List<String>? disabledSounds,
     double? uiScale,
     List<String>? spaceOrder,
     List<SpaceFolder>? spaceFolders,
@@ -411,6 +474,17 @@ class AccordSettings {
           voiceAfkTimeoutMinutes ?? this.voiceAfkTimeoutMinutes,
       voiceAfkAutoMove: voiceAfkAutoMove ?? this.voiceAfkAutoMove,
       voiceRelayOnly: voiceRelayOnly ?? this.voiceRelayOnly,
+      pushToTalk: pushToTalk ?? this.pushToTalk,
+      pushToTalkKey: pushToTalkKey ?? this.pushToTalkKey,
+      pushToTalkKeyLabel: pushToTalkKeyLabel ?? this.pushToTalkKeyLabel,
+      screenShareAudio: screenShareAudio ?? this.screenShareAudio,
+      voiceNoiseSuppression:
+          voiceNoiseSuppression ?? this.voiceNoiseSuppression,
+      voiceEchoCancellation:
+          voiceEchoCancellation ?? this.voiceEchoCancellation,
+      voiceAutoGainControl: voiceAutoGainControl ?? this.voiceAutoGainControl,
+      voiceHighQualityAudio:
+          voiceHighQualityAudio ?? this.voiceHighQualityAudio,
       recentEmoji: recentEmoji ?? this.recentEmoji,
       masterServerUrl: masterServerUrl ?? this.masterServerUrl,
       channelNotifications: channelNotifications ?? this.channelNotifications,
@@ -435,6 +509,8 @@ class AccordSettings {
       showEmbeds: showEmbeds ?? this.showEmbeds,
       convertEmoticons: convertEmoticons ?? this.convertEmoticons,
       reducedMotion: reducedMotion ?? this.reducedMotion,
+      uiSaturation: uiSaturation ?? this.uiSaturation,
+      disabledSounds: disabledSounds ?? this.disabledSounds,
       uiScale: uiScale ?? this.uiScale,
       spaceOrder: spaceOrder ?? this.spaceOrder,
       spaceFolders: spaceFolders ?? this.spaceFolders,
@@ -443,6 +519,10 @@ class AccordSettings {
       channelListWidth: channelListWidth ?? this.channelListWidth,
     );
   }
+
+  /// Whether the named sound (see `SoundManager.userSounds`) is enabled
+  /// individually (independent of the master [soundsEnabled] toggle).
+  bool isSoundEnabled(String name) => !disabledSounds.contains(name);
 
   /// Whether [spaceId]'s notifications are muted.
   bool isSpaceMuted(String serverKey, String spaceId) =>
@@ -512,10 +592,14 @@ class AccordSettings {
   /// [screenShareResolution].
   (int, int) get screenShareDimensions {
     switch (screenShareResolution) {
-      case 1:
-        return (1920, 1080);
+      case 0:
+        return (854, 480);
       case 2:
+        return (1920, 1080);
+      case 3:
         return (2560, 1440);
+      case 4:
+        return (3840, 2160);
       default:
         return (1280, 720);
     }
@@ -550,8 +634,10 @@ class AccordSettings {
   /// rates scale sub-linearly: less-correlated frames each cost more.
   int get screenShareBitrate {
     final base = switch (screenShareResolution) {
-      1 => 6000000, // 1080p60
-      2 => 9000000, // 1440p60
+      0 => 1500000, // 480p60
+      2 => 6000000, // 1080p60
+      3 => 9000000, // 1440p60
+      4 => 16000000, // 2160p60
       _ => 3000000, // 720p60
     };
     final scale = screenShareFps <= 15
@@ -595,7 +681,7 @@ class AccordSettings {
     'sfxVolume': sfxVolume,
     'videoResolution': videoResolution,
     'videoFps': videoFps,
-    'screenShareResolution': screenShareResolution,
+    'screenShareQuality': screenShareResolution,
     'screenShareFps': screenShareFps,
     'screenShareMotionPriority': screenShareMotionPriority,
     'audioInputDeviceId': audioInputDeviceId,
@@ -607,6 +693,14 @@ class AccordSettings {
     'voiceAfkTimeoutMinutes': voiceAfkTimeoutMinutes,
     'voiceAfkAutoMove': voiceAfkAutoMove,
     'voiceRelayOnly': voiceRelayOnly,
+    'pushToTalk': pushToTalk,
+    'pushToTalkKey': pushToTalkKey,
+    'pushToTalkKeyLabel': pushToTalkKeyLabel,
+    'screenShareAudio': screenShareAudio,
+    'voiceNoiseSuppression': voiceNoiseSuppression,
+    'voiceEchoCancellation': voiceEchoCancellation,
+    'voiceAutoGainControl': voiceAutoGainControl,
+    'voiceHighQualityAudio': voiceHighQualityAudio,
     'recentEmoji': recentEmoji,
     'masterServerUrl': masterServerUrl,
     'channelNotifications': channelNotifications,
@@ -630,6 +724,8 @@ class AccordSettings {
     'showEmbeds': showEmbeds,
     'convertEmoticons': convertEmoticons,
     'reducedMotion': reducedMotion,
+    'uiSaturation': uiSaturation,
+    'disabledSounds': disabledSounds,
     'uiScale': uiScale,
     'spaceOrder': spaceOrder,
     'spaceFolders': [for (final f in spaceFolders) f.toJson()],
@@ -640,6 +736,7 @@ class AccordSettings {
 
   factory AccordSettings.fromJson(Map<dynamic, dynamic> json) {
     final master = (json['masterServerUrl'] as String?)?.trim();
+    final pttLabel = (json['pushToTalkKeyLabel'] as String?)?.trim();
     return AccordSettings(
       themePreset: AppThemePreset.fromName(json['themePreset'] as String?),
       accentColor: (json['accentColor'] as num?)?.toInt(),
@@ -652,12 +749,7 @@ class AccordSettings {
       videoFps: (json['videoFps'] as num?)?.toInt() ?? 30,
       // Missing screen-share keys use the motion-friendly defaults, not the
       // camera values.
-      screenShareResolution:
-          (json['screenShareResolution'] as num?)?.toInt().clamp(
-            0,
-            screenShareResolutionLabels.length - 1,
-          ) ??
-          defaultScreenShareResolution,
+      screenShareResolution: _screenShareQualityFrom(json),
       screenShareFps:
           screenShareFpsOptions.contains(
             (json['screenShareFps'] as num?)?.toInt(),
@@ -677,6 +769,17 @@ class AccordSettings {
           defaultAfkTimeoutMinutes,
       voiceAfkAutoMove: json['voiceAfkAutoMove'] as bool? ?? true,
       voiceRelayOnly: json['voiceRelayOnly'] as bool? ?? false,
+      pushToTalk: json['pushToTalk'] as bool? ?? false,
+      pushToTalkKey:
+          (json['pushToTalkKey'] as num?)?.toInt() ?? defaultPushToTalkKey,
+      pushToTalkKeyLabel: (pttLabel == null || pttLabel.isEmpty)
+          ? defaultPushToTalkKeyLabel
+          : pttLabel,
+      screenShareAudio: json['screenShareAudio'] as bool? ?? true,
+      voiceNoiseSuppression: json['voiceNoiseSuppression'] as bool? ?? true,
+      voiceEchoCancellation: json['voiceEchoCancellation'] as bool? ?? true,
+      voiceAutoGainControl: json['voiceAutoGainControl'] as bool? ?? true,
+      voiceHighQualityAudio: json['voiceHighQualityAudio'] as bool? ?? false,
       recentEmoji: [
         for (final e in (json['recentEmoji'] as List? ?? const []))
           e.toString(),
@@ -739,6 +842,12 @@ class AccordSettings {
       showEmbeds: json['showEmbeds'] as bool? ?? true,
       convertEmoticons: json['convertEmoticons'] as bool? ?? true,
       reducedMotion: json['reducedMotion'] as bool? ?? false,
+      uiSaturation:
+          (json['uiSaturation'] as num?)?.toDouble().clamp(0.0, 1.0) ?? 1.0,
+      disabledSounds: [
+        for (final v in json['disabledSounds'] as List? ?? const [])
+          if (v is String) v,
+      ],
       uiScale:
           (json['uiScale'] as num?)?.toDouble().clamp(minUiScale, maxUiScale) ??
           1.0,
@@ -765,4 +874,16 @@ class AccordSettings {
           defaultChannelListWidth,
     );
   }
+}
+
+/// Decodes the saved screen-share quality. `screenShareQuality` indexes the
+/// ladder with 480p at 0; the older `screenShareResolution` started at 720p,
+/// one step up. Out-of-range values are clamped; nothing saved uses the
+/// default.
+int _screenShareQualityFrom(Map<dynamic, dynamic> json) {
+  final current = (json['screenShareQuality'] as num?)?.toInt();
+  final legacy = (json['screenShareResolution'] as num?)?.toInt();
+  final index = current ?? (legacy == null ? null : legacy + 1);
+  if (index == null) return AccordSettings.defaultScreenShareResolution;
+  return index.clamp(0, AccordSettings.screenShareResolutionLabels.length - 1);
 }
