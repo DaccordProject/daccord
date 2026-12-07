@@ -4,6 +4,7 @@ import 'package:bonfire/features/messaging/views/box/accord_markdown_box.dart';
 import 'package:bonfire/features/messaging/views/box/accord_message_markup.dart';
 import 'package:bonfire/features/messaging/views/message_media_gate.dart';
 import 'package:bonfire/theme/app_theme.dart';
+import 'package:bonfire/theme/theme.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,10 +21,11 @@ String _paragraphText(WidgetTester tester) {
   return buffer.toString();
 }
 
-Widget _host(Widget child) => MaterialApp(
-  theme: buildAppTheme(AppThemePreset.dark),
-  home: Scaffold(body: child),
-);
+Widget _host(Widget child, {AppThemePreset preset = AppThemePreset.dark}) =>
+    MaterialApp(
+      theme: buildAppTheme(preset),
+      home: Scaffold(body: child),
+    );
 
 void main() {
   testWidgets(
@@ -153,4 +155,51 @@ void main() {
       findsNWidgets(2),
     );
   });
+
+  for (final preset in [AppThemePreset.dark, AppThemePreset.light]) {
+    testWidgets(
+      'hidden spoiler differs from pane background and reveals on tap (${preset.name})',
+      (tester) async {
+        await tester.pumpWidget(
+          _host(
+            AccordMarkdownBox(
+              content: 'look ||secret|| here',
+              syntaxExtensions: accordMarkupSyntaxes(
+                const AccordMarkupContext(),
+              ),
+              elementBuilders: accordMarkupBuilders(),
+            ),
+            preset: preset,
+          ),
+        );
+        await tester.pump();
+
+        Color? boxColor() => tester
+            .widgetList<Container>(
+              find.ancestor(
+                of: find.text('secret'),
+                matching: find.byType(Container),
+              ),
+            )
+            .map((c) => (c.decoration as BoxDecoration?)?.color)
+            .firstWhere((c) => c != null, orElse: () => null);
+        Color? textColor() =>
+            tester.widget<Text>(find.text('secret')).style?.color;
+
+        final theme = BonfireThemeExtension.of(
+          tester.element(find.text('secret')),
+        );
+        expect(boxColor(), isNotNull);
+        expect(boxColor(), isNot(theme.background));
+        expect(boxColor()!.a, greaterThan(0));
+        expect(textColor(), Colors.transparent);
+
+        await tester.tap(find.text('secret'));
+        await tester.pump();
+
+        expect(boxColor(), Colors.transparent);
+        expect(textColor(), theme.dirtyWhite);
+      },
+    );
+  }
 }
