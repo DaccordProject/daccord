@@ -457,13 +457,18 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
         widget.onUserContextMenu != null &&
         (widget.author?.user != null || widget.authorUser != null);
     void openPopout() => _openPopout(message.authorId);
+    final activeServerKey = ref.watchActiveServerKey() ?? '';
+    final ephemeral = isEphemeralMessage(message);
     // Hover actions are mouse-driven and have no affordance on touch, where
     // `Opacity` would still reserve their width and squeeze the message content
     // into a narrow column. Omit them on mobile so the content uses the full
     // row width. On desktop they render inline at the end of the row, or —
     // when [narrow] — floated over it (see [_FloatingActionsOverlay]).
     final hoverActions =
-        _editing || widget.selecting || !shouldUseDesktopLayout(context)
+        _editing ||
+            widget.selecting ||
+            ephemeral ||
+            !shouldUseDesktopLayout(context)
         ? null
         : _HoverActions(
             // Floated (see below), the bar is only built while hovered, so it
@@ -507,10 +512,10 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
           // `deferToChild` a long-press over the text hits nothing and never
           // fires. Only the avatar (which paints a background) responded before.
           behavior: HitTestBehavior.opaque,
-          onLongPressStart: widget.selecting
+          onLongPressStart: widget.selecting || ephemeral
               ? null
               : (d) => _showActionsMenu(message, d.globalPosition),
-          onSecondaryTapUp: widget.selecting
+          onSecondaryTapUp: widget.selecting || ephemeral
               ? null
               : (d) => _showActionsMenu(message, d.globalPosition),
           onTap: widget.selecting ? widget.onToggleSelected : null,
@@ -579,6 +584,12 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
                         ),
                       if (message.replyTo != null)
                         _buildReplyPreview(message, colors),
+                      if (message.interaction case final interaction?)
+                        MessageInteractionHeader(
+                          interaction: interaction,
+                          serverKey: activeServerKey,
+                          spaceId: widget.spaceId,
+                        ),
                       if (!widget.grouped)
                         MessageAuthorHeader(
                           name: _authorName,
@@ -601,6 +612,8 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
                         ),
                       if (_editing)
                         _buildEditor(theme, colors)
+                      else if (isLoadingMessage(message))
+                        MessageThinking(botName: _authorName)
                       else if (message.type == 'member_join' ||
                           message.content.isNotEmpty)
                         Padding(
@@ -629,6 +642,22 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
                           (message.flags & (1 << 2)) == 0)
                         for (final embed in message.embeds)
                           AccordEmbedBox(embed: embed, cdnUrl: cdnUrl),
+                      if (message.components != null)
+                        MessageComponentsView(
+                          message: message,
+                          serverKey: activeServerKey,
+                        ),
+                      if (ephemeral)
+                        EphemeralFooter(
+                          onDismiss: () => ref
+                              .read(
+                                accordMessagesControllerProvider(
+                                  ref.readActiveServerKey() ?? '',
+                                  widget.channelId,
+                                ).notifier,
+                              )
+                              .removeMessage(message.id),
+                        ),
                       if ((message.reactions ?? const []).isNotEmpty)
                         _buildReactions(message, theme, colors, cdnUrl),
                       if (message.replyCount > 0)

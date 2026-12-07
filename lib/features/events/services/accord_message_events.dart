@@ -12,6 +12,7 @@ import 'package:bonfire/features/messaging/controllers/typing.dart';
 import 'package:bonfire/features/messaging/controllers/withdrawn_attachments.dart';
 import 'package:bonfire/features/messaging/utils/attachment_withdrawal.dart';
 import 'package:bonfire/features/messaging/utils/emoji_catalog.dart';
+import 'package:bonfire/features/messaging/utils/interaction_logic.dart';
 import 'package:bonfire/features/notifications/services/notification.dart';
 import 'package:bonfire/features/notifications/services/sound.dart';
 import 'package:bonfire/features/notifications/utils/notification_gate.dart';
@@ -89,6 +90,10 @@ void bindMessageEvents(
             )
             .addMessage(message);
       }
+      // Ephemeral interaction responses exist only in this session and are
+      // never stored on the server, so they must not advance read cursors or
+      // trigger unread indicators.
+      if (isEphemeralMessage(message)) return;
       if (isDirectMessage) {
         ref
             .read(dmChannelsControllerProvider(serverKey).notifier)
