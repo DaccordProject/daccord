@@ -423,6 +423,7 @@ class VoiceController extends _$VoiceController {
       await _session?.setScreenShareEnabled(false);
     }
     state = state.copyWith(selfStream: enable);
+    soundManager.play(enable ? 'stream_start' : 'stream_stop');
     _sendVoiceStateUpdate();
   }
 

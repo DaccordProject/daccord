@@ -32,7 +32,35 @@ class SoundManager {
     'unmute': 'sfx/unmute.wav',
     'deafen': 'sfx/deafen.wav',
     'undeafen': 'sfx/undeafen.wav',
+    // A screen share starting or ending.
+    'stream_start': 'sfx/stream_start.wav',
+    'stream_stop': 'sfx/stream_stop.wav',
+    // The ringtones, for a one-shot preview from Settings; calls loop them
+    // through [startRingtone].
+    'ringtone': 'sfx/ringtone.wav',
+    'ring_outgoing': 'sfx/ring_outgoing.wav',
   };
+
+  /// The sounds the user can switch off one by one in Settings ›
+  /// Notifications, as (name, label). Names are the keys [play] and
+  /// [startRingtone] are called with.
+  static const List<(String, String)> userSounds = [
+    ('message_received', 'Message'),
+    ('mention_received', 'Mention'),
+    ('message_sent', 'Message sent'),
+    ('voice_join', 'Voice connected'),
+    ('voice_leave', 'Voice disconnected'),
+    ('peer_join', 'Someone joins your voice channel'),
+    ('peer_leave', 'Someone leaves your voice channel'),
+    ('mute', 'Mute'),
+    ('unmute', 'Unmute'),
+    ('deafen', 'Deafen'),
+    ('undeafen', 'Undeafen'),
+    ('stream_start', 'Stream started'),
+    ('stream_stop', 'Stream ended'),
+    ('ringtone', 'Incoming call'),
+    ('ring_outgoing', 'Outgoing call'),
+  ];
 
   static const _poolSize = 4;
 
@@ -73,6 +101,10 @@ class SoundManager {
 
   /// Mirrors `AccordSettings.sfxVolume` (0.0–1.0).
   double volume = 1.0;
+
+  /// Mirrors `AccordSettings.disabledSounds`: names [play] and
+  /// [startRingtone] stay silent for. [preview] ignores it.
+  Set<String> disabledSounds = const {};
 
   /// Whether a LiveKit voice session is live. `VoiceController` raises this
   /// before the media session connects and clears it after it disconnects; see
@@ -191,19 +223,83 @@ class SoundManager {
     required bool isWeb,
   }) => isWeb || platform != TargetPlatform.iOS;
 
-  /// Plays the named SFX from [_sounds]. No-ops when disabled, muted, or the
-  /// name is unknown — and, while a voice session is live, on the platforms
-  /// where a one-shot would break the call's audio session
-  /// ([allowsOneShotInCall]).
-  Future<void> play(String name) async {
-    if (silent || _unavailable || !enabled || volume <= 0.0) return;
+  /// Pure decision half of [play] and [preview]: returns the asset path
+  /// (relative to `assets/`) to play for [name], or null for silence.
+  ///
+  /// When [isPreview] is true (the Settings "Listen" button), [disabledSounds]
+  /// is ignored so a user can audition a muted sound before re-enabling it.
+  static String? assetForSound(
+    String name, {
+    required bool enabled,
+    required double volume,
+    Set<String> disabledSounds = const {},
+    bool isPreview = false,
+    bool voiceSessionActive = false,
+    TargetPlatform platform = TargetPlatform.linux,
+    bool isWeb = false,
+  }) {
+    if (!enabled || volume <= 0.0) return null;
+    if (!isPreview && disabledSounds.contains(name)) return null;
     if (voiceSessionActive &&
-        !allowsOneShotInCall(platform: defaultTargetPlatform, isWeb: kIsWeb)) {
-      return;
+        !allowsOneShotInCall(platform: platform, isWeb: isWeb)) {
+      return null;
     }
-    final asset = _sounds[name];
-    if (asset == null) return;
+    return _sounds[name];
+  }
 
+  /// Pure decision half of [startRingtone]: returns the asset path to loop, or
+  /// null when ringing should not start.
+  static String? assetForRingtone({
+    required bool outgoing,
+    required bool enabled,
+    required double volume,
+    required bool alreadyRinging,
+    Set<String> disabledSounds = const {},
+  }) {
+    if (alreadyRinging || !enabled || volume <= 0.0) return null;
+    final key = outgoing ? 'ring_outgoing' : 'ringtone';
+    if (disabledSounds.contains(key)) return null;
+    return _sounds[key];
+  }
+
+  /// Plays the named SFX from [_sounds]. No-ops when disabled, individually
+  /// muted in [disabledSounds], muted via [volume], or unknown — and, while a
+  /// voice session is live, on the platforms where a one-shot would break the
+  /// call's audio session ([allowsOneShotInCall]).
+  Future<void> play(String name) async {
+    if (silent || _unavailable) return;
+    final asset = assetForSound(
+      name,
+      enabled: enabled,
+      volume: volume,
+      disabledSounds: disabledSounds,
+      voiceSessionActive: voiceSessionActive,
+      platform: defaultTargetPlatform,
+      isWeb: kIsWeb,
+    );
+    if (asset == null) return;
+    await _playAsset(asset);
+  }
+
+  /// Plays [name] regardless of [disabledSounds] — the Settings page's
+  /// "Listen" button.
+  Future<void> preview(String name) async {
+    if (silent || _unavailable) return;
+    final asset = assetForSound(
+      name,
+      enabled: enabled,
+      volume: volume,
+      disabledSounds: disabledSounds,
+      isPreview: true,
+      voiceSessionActive: voiceSessionActive,
+      platform: defaultTargetPlatform,
+      isWeb: kIsWeb,
+    );
+    if (asset == null) return;
+    await _playAsset(asset);
+  }
+
+  Future<void> _playAsset(String asset) async {
     final player = _pool[_next];
     _next = (_next + 1) % _poolSize;
     await _quietly(() async {
@@ -297,17 +393,22 @@ class SoundManager {
   }
 
   /// Starts looping the incoming-call ringtone until [stopRingtone]. No-ops if
-  /// already ringing, disabled, or muted.
+  /// already ringing, disabled, individually muted in [disabledSounds], or
+  /// muted via [volume].
   Future<void> startRingtone({bool outgoing = false}) async {
-    if (silent || _unavailable || _ringing || !enabled || volume <= 0.0) {
-      return;
-    }
+    if (silent || _unavailable) return;
+    final asset = assetForRingtone(
+      outgoing: outgoing,
+      enabled: enabled,
+      volume: volume,
+      alreadyRinging: _ringing,
+      disabledSounds: disabledSounds,
+    );
+    if (asset == null) return;
     _ringing = true;
     await _quietly(() async {
       await _ringPlayer.setVolume(volume.clamp(0.0, 1.0).toDouble());
-      await _ringPlayer.play(
-        AssetSource(outgoing ? 'sfx/ring_outgoing.wav' : 'sfx/ringtone.wav'),
-      );
+      await _ringPlayer.play(AssetSource(asset));
     });
   }
 
