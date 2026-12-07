@@ -88,6 +88,7 @@ import 'package:pasteboard/pasteboard.dart';
 
 part 'attachments.dart';
 part 'composer.dart';
+part 'dividers.dart';
 part 'mention_popup.dart';
 part 'message_row.dart';
 part 'message_row_actions.dart';
@@ -234,6 +235,20 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
   AccordMessage? _replyTo;
   final ScrollController _scroll = ScrollController();
 
+  /// The read position when this channel was opened: the "NEW" divider sits
+  /// above the first message newer than this id. Null when nothing was unread.
+  String? _unreadFrom;
+
+  void _captureUnreadFrom() {
+    final key = ref.readActiveServerKey();
+    final channelId = widget.channelId;
+    _unreadFrom = key == null || channelId == null
+        ? null
+        : ref
+              .read(readStateControllerProvider(key).notifier)
+              .readBefore(channelId);
+  }
+
   /// Set to a message id to open that row's inline editor (↑ in the empty
   /// composer edits the current user's last message).
   final _editRequest = ValueNotifier<String?>(null);
@@ -248,6 +263,7 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
   @override
   void initState() {
     super.initState();
+    _captureUnreadFrom();
     _scroll.addListener(_onScroll);
     _readLifecycle = AppLifecycleListener(
       onResume: () {
@@ -262,6 +278,7 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
     super.didUpdateWidget(oldWidget);
     // Clear any pending reply or selection when switching channels.
     if (oldWidget.channelId != widget.channelId) {
+      _captureUnreadFrom();
       if (_replyTo != null) _replyTo = null;
       if (_selecting || _selectedMessageIds.isNotEmpty) {
         _selecting = false;
@@ -806,8 +823,8 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
                     // unmounting a row mid-dialog) each time the list
                     // shifted. See #198.
                     findChildIndexCallback: (key) {
-                      if (key is! ValueKey<String>) return null;
-                      return childIndexByMessageId[key.value];
+                      if (key is! MessageRowKey) return null;
+                      return childIndexByMessageId[key.messageId];
                     },
                     itemBuilder: (context, index) {
                       if (index == messages.length) {
@@ -866,7 +883,7 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
                             mentionEveryone: message.mentionEveryone,
                             suppressEveryone: suppressEveryone,
                           );
-                      return _MessageRow(
+                      final row = _MessageRow(
                         // Keyed by message id, not list position. Under
                         // `reverse: true` every index shifts when a message
                         // arrives, so without a key Flutter re-binds a live
@@ -898,6 +915,13 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
                         onToggleSelected: () => _toggleSelected(message.id),
                         messagesById: messagesById,
                         onReply: () => setState(() => _replyTo = message),
+                      );
+                      return withMessageDividers(
+                        row,
+                        key: MessageRowKey(message.id),
+                        previous: prev,
+                        message: message,
+                        unreadFrom: _unreadFrom,
                       );
                     },
                   ),
@@ -970,6 +994,7 @@ bool _isGrouped({
   final t0 = parseServerTimestamp(previous.timestamp);
   final t1 = parseServerTimestamp(current.timestamp);
   if (t0 == null || t1 == null) return false;
+  if (!_isSameLocalDay(t0.toLocal(), t1.toLocal())) return false;
   return t1.difference(t0).abs() < _messageGroupWindow;
 }
 
