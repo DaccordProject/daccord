@@ -408,6 +408,49 @@ void main() {
       expect(req.method, 'POST');
       expect(req.url.path, '/api/v1/channels/5/call/cancel');
     });
+
+    test('updateStage patches @me hand raise and deserializes voice state',
+        () async {
+      rest = mockRest(
+          log: log,
+          responder: (_) => jsonData({
+                'user_id': '1',
+                'space_id': '7',
+                'channel_id': '5',
+                'session_id': 's1',
+                'suppress': true,
+                'request_to_speak_timestamp': '2026-10-24T10:00:00Z',
+              }));
+      final result = await VoiceApi(rest)
+          .updateStage('7', '@me', requestToSpeak: true);
+      expect(req.method, 'PATCH');
+      expect(req.url.path, '/api/v1/spaces/7/voice-states/@me');
+      expect(req.jsonBody, {'request_to_speak': true});
+      final vs = result.data as AccordVoiceState;
+      expect(vs.suppress, isTrue);
+      expect(vs.requestToSpeakTimestamp, '2026-10-24T10:00:00Z');
+    });
+
+    test('updateStage patches target suppress without request_to_speak',
+        () async {
+      rest = mockRest(
+          log: log,
+          responder: (_) => jsonData({
+                'user_id': '2',
+                'space_id': '7',
+                'channel_id': '5',
+                'session_id': 's2',
+                'suppress': false,
+              }));
+      final result =
+          await VoiceApi(rest).updateStage('7', '2', suppress: false);
+      expect(req.method, 'PATCH');
+      expect(req.url.path, '/api/v1/spaces/7/voice-states/2');
+      expect(req.jsonBody, {'suppress': false});
+      final vs = result.data as AccordVoiceState;
+      expect(vs.suppress, isFalse);
+      expect(vs.requestToSpeakTimestamp, isNull);
+    });
   });
 
   group('DirectoryApi', () {

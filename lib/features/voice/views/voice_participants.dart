@@ -8,6 +8,8 @@ import 'package:bonfire/features/user/controllers/accord_users.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/features/voice/utils/participant_display.dart';
+import 'package:bonfire/features/voice/utils/stage_logic.dart';
+import 'package:bonfire/features/voice/views/stage_view.dart';
 import 'package:bonfire/features/voice/views/user_volume_menu.dart';
 import 'package:bonfire/features/voice/views/voice_moderation_menu.dart';
 import 'package:bonfire/shared/utils/platform.dart';
@@ -104,6 +106,12 @@ class VoiceParticipantList extends ConsumerWidget {
 
     final dragSpaceId = spaceId;
     final desktopLayout = shouldUseDesktopLayout(context);
+    final isStage = watchIsStage(
+      ref,
+      spaceId,
+      channelId,
+      serverKey: serverKey,
+    );
 
     Widget wrapDraggable(
       Widget child, {
@@ -123,7 +131,10 @@ class VoiceParticipantList extends ConsumerWidget {
         feedback: Material(
           color: Colors.transparent,
           child: Chip(
-            avatar: const Icon(Icons.volume_up, size: 16),
+            avatar: Icon(
+              isStage ? Icons.podcasts : Icons.volume_up,
+              size: 16,
+            ),
             label: Text(name),
           ),
         ),
@@ -153,6 +164,7 @@ class VoiceParticipantList extends ConsumerWidget {
                     (selfAfk && row.voiceState.userId == selfUserId) ||
                     accordPresenceStatus(presences, row.voiceState.userId) ==
                         'idle',
+                isStage: isStage,
                 onOpenMenu: canModerate
                     ? (position) => showVoiceModerationMenu(
                         context,
@@ -196,6 +208,7 @@ class _ParticipantRow extends StatelessWidget {
     required this.roles,
     required this.speaking,
     required this.afk,
+    this.isStage = false,
     this.onOpenMenu,
   });
 
@@ -207,6 +220,9 @@ class _ParticipantRow extends StatelessWidget {
 
   /// Away from keyboard: dims the row and adds a moon badge.
   final bool afk;
+
+  /// Whether this participant is in a stage channel.
+  final bool isStage;
 
   /// Opens the participant menu (volume and/or moderation; right-click with a
   /// pointer position on desktop, long-press with null position for a bottom
@@ -317,9 +333,19 @@ class _ParticipantRow extends StatelessWidget {
       flags.add(
         _serverFlag(
           Icons.mic_off,
-          "Can't speak in this channel",
+          isStage ? 'In the audience' : "Can't speak in this channel",
           colors.gray,
           const Key('voice-participant-suppressed'),
+        ),
+      );
+    }
+    if (isStage && hasRaisedHand(voiceState)) {
+      flags.add(
+        _serverFlag(
+          Icons.back_hand,
+          'Hand raised',
+          colors.primary,
+          const Key('voice-participant-hand-raised'),
         ),
       );
     }

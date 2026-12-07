@@ -14,6 +14,7 @@ import 'package:bonfire/features/voice/services/mobile_call_bridge.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
 import 'package:bonfire/features/voice/utils/audio_output_support.dart';
+import 'package:bonfire/features/voice/utils/stage_logic.dart';
 import 'package:bonfire/features/voice/utils/voice_logic.dart';
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
@@ -47,6 +48,7 @@ class VoiceConnection {
     this.serverMute = false,
     this.serverDeaf = false,
     this.suppressed = false,
+    this.stage = false,
   });
 
   final String? channelId;
@@ -88,10 +90,16 @@ class VoiceConnection {
   /// A moderator deafened us (the server sends us nothing, takes nothing).
   final bool serverDeaf;
 
-  /// The channel denies us `speak`.
+  /// The channel denies us `speak` — or, on a stage, we're in the audience.
   final bool suppressed;
 
+  /// Whether the connected channel is a stage.
+  final bool stage;
+
   bool get isConnected => channelId != null;
+
+  /// Whether we're currently sitting in a stage channel's audience.
+  bool get inStageAudience => stage && suppressed;
 
   /// Whether the server carries our microphone right now.
   bool get canSpeak => !(serverMute || serverDeaf || suppressed);
@@ -101,6 +109,7 @@ class VoiceConnection {
     serverMute: serverMute,
     serverDeaf: serverDeaf,
     suppressed: suppressed,
+    stage: stage,
   );
 
   VoiceConnection copyWith({
@@ -121,6 +130,7 @@ class VoiceConnection {
     bool? serverMute,
     bool? serverDeaf,
     bool? suppressed,
+    bool? stage,
   }) {
     return VoiceConnection(
       channelId: channelId ?? this.channelId,
@@ -139,6 +149,7 @@ class VoiceConnection {
       serverMute: serverMute ?? this.serverMute,
       serverDeaf: serverDeaf ?? this.serverDeaf,
       suppressed: suppressed ?? this.suppressed,
+      stage: stage ?? this.stage,
     );
   }
 }
@@ -405,6 +416,7 @@ class VoiceController extends _$VoiceController {
       serverMute: info.voiceState?.mute ?? false,
       serverDeaf: info.voiceState?.deaf ?? false,
       suppressed: info.voiceState?.suppress ?? false,
+      stage: _isStage(serverKey, spaceId, channelId),
     );
     final settings = ref.read(settingsControllerProvider);
     _resetPushToTalk(notifySession: false);
@@ -539,8 +551,18 @@ class VoiceController extends _$VoiceController {
     final session = _session;
     if (session == null || couldSpeak == state.canSpeak) return;
     if (!state.canSpeak) {
-      state = state.copyWith(error: state.speakBlockedReason);
+      final clearStageMedia =
+          state.inStageAudience && (state.selfVideo || state.selfStream);
+      state = state.copyWith(
+        error: state.speakBlockedReason,
+        selfVideo: clearStageMedia ? false : null,
+        selfStream: clearStageMedia ? false : null,
+      );
       unawaited(session.setMicEnabled(false));
+      if (clearStageMedia) {
+        unawaited(session.setCameraEnabled(false));
+        unawaited(session.setScreenShareEnabled(false));
+      }
     } else if (!state.selfMute) {
       unawaited(_applyMic(session, enabled: true));
     }
@@ -582,6 +604,10 @@ class VoiceController extends _$VoiceController {
   Future<void> toggleVideo() async {
     if (!state.isConnected) return;
     final enable = !state.selfVideo;
+    if (enable && state.inStageAudience) {
+      state = state.copyWith(error: stageAudienceReason);
+      return;
+    }
     if (enable) {
       final settings = ref.read(settingsControllerProvider);
       final (width, height) = settings.videoDimensions;
@@ -607,6 +633,10 @@ class VoiceController extends _$VoiceController {
   Future<void> toggleScreenShare({String? sourceId}) async {
     if (!state.isConnected) return;
     final enable = !state.selfStream;
+    if (enable && state.inStageAudience) {
+      state = state.copyWith(error: stageAudienceReason);
+      return;
+    }
     if (enable) {
       final settings = ref.read(settingsControllerProvider);
       final (width, height) = settings.screenShareDimensions;
@@ -687,6 +717,11 @@ class VoiceController extends _$VoiceController {
       serverMute: flags?.mute ?? state.serverMute,
       serverDeaf: flags?.deaf ?? state.serverDeaf,
       suppressed: flags?.suppress ?? false,
+      stage: _isStage(
+        state.serverKey,
+        info.spaceId.isEmpty ? null : info.spaceId,
+        info.channelId,
+      ),
       clearError: true,
     );
     _reconnectAttempted = false;
@@ -756,6 +791,15 @@ class VoiceController extends _$VoiceController {
     soundManager.voiceSessionActive = false;
     state = const VoiceConnection();
     _syncAfk();
+  }
+
+  bool _isStage(String? serverKey, String? spaceId, String? channelId) {
+    if (serverKey == null || spaceId == null || channelId == null) return false;
+    return ref
+            .read(accordChannelsControllerProvider(serverKey, spaceId))
+            ?.firstWhereOrNull((c) => c.id == channelId)
+            ?.type ==
+        'stage';
   }
 
   VoiceSession _buildSession() => VoiceSession(

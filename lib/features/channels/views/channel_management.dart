@@ -4,6 +4,7 @@ import 'package:bonfire/shared/utils/client_access.dart';
 import 'package:bonfire/shared/utils/rest_result_ext.dart';
 import 'package:bonfire/features/channels/controllers/accord_channels.dart';
 import 'package:bonfire/features/channels/views/channel_permissions.dart';
+import 'package:bonfire/features/voice/utils/stage_logic.dart';
 import 'package:bonfire/theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 const _channelTypes = <({String value, String label, IconData icon})>[
   (value: 'text', label: 'Text', icon: Icons.tag),
   (value: 'voice', label: 'Voice', icon: Icons.volume_up),
+  (value: 'stage', label: 'Stage', icon: Icons.podcasts),
   (value: 'forum', label: 'Forum', icon: Icons.forum),
   (value: 'announcement', label: 'Announcement', icon: Icons.campaign),
   (value: 'arcade', label: 'Arcade', icon: Icons.sports_esports_outlined),
@@ -156,7 +158,7 @@ class _ChannelEditorDialogState extends ConsumerState<_ChannelEditorDialog> {
       return;
     }
     var parsedUserLimit = 0;
-    if (_type == 'voice') {
+    if (isVoiceChannelType(_type)) {
       final rawLimit = _userLimitController.text.trim();
       if (rawLimit.isNotEmpty) {
         final parsed = int.tryParse(rawLimit);
@@ -195,7 +197,7 @@ class _ChannelEditorDialogState extends ConsumerState<_ChannelEditorDialog> {
           'type': _type,
         if (supportsModeration) 'nsfw': _nsfw,
         if (supportsModeration) 'rate_limit': _rateLimit,
-        if (_type == 'voice') 'user_limit': parsedUserLimit,
+        if (isVoiceChannelType(_type)) 'user_limit': parsedUserLimit,
       };
       ok = await controller.updateChannel(client, widget.channel!.id, data);
     } else {
@@ -206,7 +208,7 @@ class _ChannelEditorDialogState extends ConsumerState<_ChannelEditorDialog> {
         if (_parentId != null && _type != 'category') 'parent_id': _parentId,
         if (supportsModeration && _nsfw) 'nsfw': true,
         if (supportsModeration && _rateLimit > 0) 'rate_limit': _rateLimit,
-        if (_type == 'voice' && parsedUserLimit > 0)
+        if (isVoiceChannelType(_type) && parsedUserLimit > 0)
           'user_limit': parsedUserLimit,
       };
       ok = await controller.createChannel(client, data) != null;
@@ -327,7 +329,7 @@ class _ChannelEditorDialogState extends ConsumerState<_ChannelEditorDialog> {
                   onRateLimitChanged: (v) =>
                       setState(() => _rateLimit = v ?? 0),
                 ),
-              if (_type == 'voice')
+              if (isVoiceChannelType(_type))
                 _VoiceUserLimitField(
                   controller: _userLimitController,
                   userLimit: _userLimit,

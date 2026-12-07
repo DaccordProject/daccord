@@ -5,6 +5,7 @@ library;
 import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart'
     show VoiceSessionState;
+import 'package:bonfire/features/voice/utils/stage_logic.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, immutable, kIsWeb, visibleForTesting;
 import 'package:livekit_client/livekit_client.dart'
@@ -347,14 +348,17 @@ String describeMicFailure(Object error) {
 }
 
 /// Why the server won't carry our voice right now (a moderator muted or
-/// deafened us, or the channel denies `speak`), or null when it will.
+/// deafened us, the channel denies `speak`, or we're in a stage audience), or
+/// null when it will.
 String? voiceSpeakBlockedReason({
   required bool serverMute,
   required bool serverDeaf,
   required bool suppressed,
+  bool stage = false,
 }) {
   if (serverDeaf) return 'A moderator has deafened you.';
   if (serverMute) return 'A moderator has muted you.';
+  if (suppressed && stage) return stageAudienceReason;
   if (suppressed) return "You don't have permission to speak in this channel.";
   return null;
 }
