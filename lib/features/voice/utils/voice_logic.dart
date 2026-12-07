@@ -5,15 +5,58 @@ library;
 import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart'
     show VoiceSessionState;
-import 'package:flutter/foundation.dart' show immutable;
+import 'package:flutter/foundation.dart'
+    show immutable, kIsWeb, visibleForTesting;
 import 'package:livekit_client/livekit_client.dart'
     show AudioCaptureOptions, AudioEncoding, AudioPublishOptions;
 
 /// Converts a 0–200% volume preference into a WebRTC gain multiplier (0.0–2.0),
-/// clamping out-of-range input. LiveKit has no per-track volume, so gain is
-/// applied via `Helper.setVolume`; 100% is unity.
+/// clamping out-of-range input. Gain is applied per remote track; 100% is
+/// unity.
 double voiceGain(num volumePercent) =>
     (volumePercent / 100).clamp(0.0, 2.0).toDouble();
+
+/// Highest gain a remote track gets on native platforms, where WebRTC scales
+/// the decoded audio itself.
+const double maxNativeTrackGain = 2.0;
+
+/// Highest gain on the web, where remote audio plays through an
+/// `HTMLAudioElement` whose `volume` cannot exceed 1.
+const double maxWebTrackGain = 1.0;
+
+/// Highest remote volume percentage the UI slider offers for [isWeb]:
+/// 100 % on the web (where `HTMLAudioElement.volume` cannot exceed 1.0) and
+/// 200 % on native platforms.
+int maxRemoteVolumePercent({required bool isWeb}) => isWeb ? 100 : 200;
+
+/// Forces [effectiveMaxRemoteVolumePercent] in tests, which run on the Dart VM
+/// where `kIsWeb` is always false. Null in production.
+@visibleForTesting
+int? debugMaxRemoteVolumePercent;
+
+/// Highest remote volume percentage offered by volume sliders on the current
+/// platform (100 % on the web, 200 % on native).
+int get effectiveMaxRemoteVolumePercent =>
+    debugMaxRemoteVolumePercent ?? maxRemoteVolumePercent(isWeb: kIsWeb);
+
+/// The volume entry for [userId]'s screen-share audio. Kept beside their voice
+/// volume (same maps, same 0–200 %), so a loud stream can be turned down
+/// without making their voice quiet too.
+String streamVolumeId(String userId) => '$userId#stream';
+
+/// The gain for one remote participant's audio: our global output gain times
+/// that participant's own volume ([userVolumePercent], 100 when unset),
+/// clamped to [maxGain]. Zero when they are muted for us.
+double participantGain({
+  required double outputGain,
+  int? userVolumePercent,
+  bool locallyMuted = false,
+  double maxGain = maxNativeTrackGain,
+}) {
+  if (locallyMuted) return 0;
+  final userGain = voiceGain(userVolumePercent ?? 100);
+  return (outputGain * userGain).clamp(0.0, maxGain).toDouble();
+}
 
 /// Whether the microphone should transmit right now: the user hasn't muted
 /// it, and in push-to-talk mode the key or hold-to-talk button is active.

@@ -20,6 +20,74 @@ void main() {
     });
   });
 
+  group('streamVolumeId', () {
+    test('is kept apart from the voice volume ID and deterministic', () {
+      expect(streamVolumeId('42'), isNot('42'));
+      expect(streamVolumeId('42'), streamVolumeId('42'));
+    });
+  });
+
+  group('maxRemoteVolumePercent', () {
+    test('caps web sliders at 100 % and native sliders at 200 %', () {
+      expect(maxRemoteVolumePercent(isWeb: true), 100);
+      expect(maxRemoteVolumePercent(isWeb: false), 200);
+    });
+  });
+
+  group('participantGain', () {
+    test('defaults to the global gain when no user volume is set', () {
+      expect(participantGain(outputGain: 1.0), 1.0);
+      expect(participantGain(outputGain: 0.5), 0.5);
+      expect(participantGain(outputGain: 1.0, userVolumePercent: 100), 1.0);
+    });
+
+    test('multiplies the global gain by the user volume', () {
+      expect(participantGain(outputGain: 1.0, userVolumePercent: 50), 0.5);
+      expect(participantGain(outputGain: 0.5, userVolumePercent: 150), 0.75);
+      expect(participantGain(outputGain: 1.5, userVolumePercent: 0), 0.0);
+    });
+
+    test('clamps to the native ceiling', () {
+      expect(participantGain(outputGain: 2.0, userVolumePercent: 200), 2.0);
+      expect(participantGain(outputGain: 1.5, userVolumePercent: 150), 2.0);
+      expect(participantGain(outputGain: 1.0, userVolumePercent: 300), 2.0);
+    });
+
+    test('clamps to 1.0 with the web ceiling', () {
+      expect(
+        participantGain(
+          outputGain: 1.0,
+          userVolumePercent: 200,
+          maxGain: maxWebTrackGain,
+        ),
+        1.0,
+      );
+      expect(
+        participantGain(
+          outputGain: 0.5,
+          userVolumePercent: 150,
+          maxGain: maxWebTrackGain,
+        ),
+        0.75,
+      );
+    });
+
+    test('is silent when the user is muted for us', () {
+      expect(
+        participantGain(
+          outputGain: 2.0,
+          userVolumePercent: 200,
+          locallyMuted: true,
+        ),
+        0.0,
+      );
+    });
+
+    test('never goes negative', () {
+      expect(participantGain(outputGain: 1.0, userVolumePercent: -20), 0.0);
+    });
+  });
+
   group('micTransmits', () {
     test('follows the mute state when push-to-talk is off', () {
       expect(

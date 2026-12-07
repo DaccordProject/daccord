@@ -10,6 +10,7 @@ import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart';
 import 'package:bonfire/features/voice/utils/voice_logic.dart';
+import 'package:bonfire/shared/models/server_entity_key.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -29,7 +30,9 @@ class _FakeSession extends VoiceSession {
   String? connectedOutputDeviceId;
   int? connectedInputVolume;
   int? connectedOutputVolume;
+  Map<String, int>? connectedUserVolumes;
   VoiceAudioOptions? connectedAudio;
+  final updatedUserVolumes = <Map<String, int>>[];
   final micToggles = <bool>[];
   final audioOptionUpdates = <VoiceAudioOptions>[];
 
@@ -50,6 +53,7 @@ class _FakeSession extends VoiceSession {
     int outputVolume = 100,
     int inputVolume = 100,
     bool relayOnly = false,
+    Map<String, int>? userVolumes,
     VoiceAudioOptions? audio,
   }) async {
     connects++;
@@ -59,7 +63,13 @@ class _FakeSession extends VoiceSession {
     connectedOutputDeviceId = audioOutputDeviceId;
     connectedInputVolume = inputVolume;
     connectedOutputVolume = outputVolume;
+    connectedUserVolumes = userVolumes;
     connectedAudio = audio;
+  }
+
+  @override
+  Future<void> setUserVolumes(Map<String, int> userVolumes) async {
+    updatedUserVolumes.add(userVolumes);
   }
 
   @override
@@ -104,6 +114,8 @@ class _FixedSettingsController extends SettingsController {
 
   @override
   AccordSettings build() => _initial;
+
+  void emitForTest(AccordSettings next) => state = next;
 
   @override
   void setVoiceNoiseSuppression(bool enabled) =>
@@ -170,8 +182,8 @@ AccordClient _client() {
 
 ({ProviderContainer container, _FakeSession session}) _harness({
   VoiceController Function()? voice,
-  AccordSettings? settings,
   bool relayOnly = false,
+  AccordSettings? settings,
 }) {
   final client = _client();
   addTearDown(client.dispose);
@@ -216,6 +228,64 @@ void main() {
       await pump();
       expect(h.session.connects, 2);
       expect(h.session.connectedRelayOnly, isTrue);
+    },
+  );
+
+  test(
+    'per-user and per-stream volumes reach initial join, SFU reconnect, and live updates',
+    () async {
+      final aliceKey = const ServerEntityKey('server-key', 'alice').encoded;
+      final streamKey = ServerEntityKey(
+        'server-key',
+        streamVolumeId('alice'),
+      ).encoded;
+      final bobKey = const ServerEntityKey('server-key', 'bob').encoded;
+      final initial = AccordSettings(
+        outputVolume: 85,
+        userVolumes: {aliceKey: 140, streamKey: 60},
+        locallyMutedUsers: [bobKey],
+      );
+      final h = _harness(settings: initial);
+      final controller = h.container.read(voiceControllerProvider.notifier);
+
+      await controller.join('c1', 's1');
+      expect(h.session.connectedOutputVolume, 85);
+      expect(h.session.connectedUserVolumes, {
+        'alice': 140,
+        streamVolumeId('alice'): 60,
+        'bob': 0,
+      });
+
+      // SFU-move server_update preserves volumes and devices.
+      controller.handleServerUpdate(
+        AccordVoiceServerUpdate.fromJson({
+          'channel_id': 'c1',
+          'livekit_url': 'wss://livekit.example',
+          'token': 'moved',
+        }),
+      );
+      await pump();
+      expect(h.session.connects, 2);
+      expect(h.session.connectedOutputVolume, 85);
+      expect(h.session.connectedUserVolumes, {
+        'alice': 140,
+        streamVolumeId('alice'): 60,
+        'bob': 0,
+      });
+
+      // Live volume update reaches the active session without reconnecting.
+      final settingsCtrl =
+          h.container.read(settingsControllerProvider.notifier)
+              as _FixedSettingsController;
+      settingsCtrl.emitForTest(
+        initial.copyWith(
+          userVolumes: {aliceKey: 75, streamKey: 30},
+          locallyMutedUsers: const [],
+        ),
+      );
+      expect(h.session.updatedUserVolumes, [
+        {'alice': 75, streamVolumeId('alice'): 30},
+      ]);
     },
   );
 

@@ -36,6 +36,7 @@ class _RecordingPttSession extends VoiceSession {
     String? audioOutputDeviceId,
     int outputVolume = 100,
     int inputVolume = 100,
+    Map<String, int>? userVolumes,
     VoiceAudioOptions? audio,
   }) async {}
 
