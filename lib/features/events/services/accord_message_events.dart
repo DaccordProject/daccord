@@ -157,6 +157,7 @@ void bindMessageEvents(
       // active connection, which owns that pointer.
       final notify = MessageNotificationGate.shouldNotify(
         notificationsEnabled: settings.notificationsEnabled,
+        streamerMode: settings.streamerMode,
         fromBlockedUser: blockedAuthor,
         suppressEveryone: settings.suppressEveryone,
         isOwnMessage: isOwn,
@@ -194,6 +195,7 @@ void bindMessageEvents(
       // never for our own messages, a muted space or a silenced channel. A DM
       // chimes like a mention.
       if (settings.soundsEnabled &&
+          !settings.streamerMode &&
           !spaceMuted &&
           !isOwn &&
           !blockedAuthor &&

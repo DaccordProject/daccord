@@ -11,6 +11,7 @@ import 'package:bonfire/features/events/services/accord_message_events.dart';
 import 'package:bonfire/features/events/services/accord_ready_sync.dart';
 import 'package:bonfire/features/experiences/controllers/turns.dart';
 import 'package:bonfire/features/member/controllers/accord_members.dart';
+import 'package:bonfire/features/member/controllers/profile_extras.dart';
 import 'package:bonfire/features/messaging/controllers/accord_messages.dart';
 import 'package:bonfire/features/messaging/controllers/forum_posts.dart';
 import 'package:bonfire/features/messaging/controllers/pending_uploads.dart';
@@ -230,6 +231,24 @@ VoidCallback handleAccordEvents(
   subs.add(client.onRelationshipAdd.listen((_) => refreshBlocked()));
   subs.add(client.onRelationshipUpdate.listen((_) => refreshBlocked()));
   subs.add(client.onRelationshipRemove.listen((_) => refreshBlocked()));
+
+  // ── Profile extras & private notes ───────────────────────────────────────
+  // Refresh cached profile extras when a user updates their pronouns/theme or
+  // when another session edits one of our private notes.
+  subs.add(
+    client.onRawEvent.listen((event) {
+      if (event.type != 'user.profile_update' &&
+          event.type != 'user.note_update') {
+        return;
+      }
+      final userId = event.data['user_id']?.toString();
+      if (userId == null || userId.isEmpty) return;
+      ref.invalidate(profileExtrasProvider(serverKey, userId));
+      if (isActive() && serverKey.isNotEmpty) {
+        ref.invalidate(profileExtrasProvider('', userId));
+      }
+    }),
+  );
 
   // ── User cache (profile changes) ─────────────────────────────────────────
   // `user.update` refreshes the per-server user cache and the user embedded in
