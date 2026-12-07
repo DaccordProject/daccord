@@ -109,6 +109,8 @@ class AccordSettings {
     this.showEmbeds = true,
     this.convertEmoticons = true,
     this.reducedMotion = false,
+    this.uiSaturation = 1.0,
+    this.disabledSounds = const <String>[],
     this.uiScale = 1.0,
     this.spaceOrder = const <String>[],
     this.spaceFolders = const <SpaceFolder>[],
@@ -304,6 +306,13 @@ class AccordSettings {
   /// `accessibility.reduced_motion`.
   final bool reducedMotion;
 
+  /// Colour saturation of the whole UI, 0.0 (greyscale) – 1.0 (normal).
+  final double uiSaturation;
+
+  /// Sound names (see `SoundManager.userSounds`) the user switched off one by
+  /// one, while sounds as a whole stay on.
+  final List<String> disabledSounds;
+
   /// App-wide text scale factor, clamped to [minUiScale]–[maxUiScale]. Mirrors
   /// `accessibility.ui_scale`.
   final double uiScale;
@@ -377,6 +386,8 @@ class AccordSettings {
     bool? showEmbeds,
     bool? convertEmoticons,
     bool? reducedMotion,
+    double? uiSaturation,
+    List<String>? disabledSounds,
     double? uiScale,
     List<String>? spaceOrder,
     List<SpaceFolder>? spaceFolders,
@@ -438,6 +449,8 @@ class AccordSettings {
       showEmbeds: showEmbeds ?? this.showEmbeds,
       convertEmoticons: convertEmoticons ?? this.convertEmoticons,
       reducedMotion: reducedMotion ?? this.reducedMotion,
+      uiSaturation: uiSaturation ?? this.uiSaturation,
+      disabledSounds: disabledSounds ?? this.disabledSounds,
       uiScale: uiScale ?? this.uiScale,
       spaceOrder: spaceOrder ?? this.spaceOrder,
       spaceFolders: spaceFolders ?? this.spaceFolders,
@@ -446,6 +459,10 @@ class AccordSettings {
       channelListWidth: channelListWidth ?? this.channelListWidth,
     );
   }
+
+  /// Whether the named sound (see `SoundManager.userSounds`) is enabled
+  /// individually (independent of the master [soundsEnabled] toggle).
+  bool isSoundEnabled(String name) => !disabledSounds.contains(name);
 
   /// Whether [spaceId]'s notifications are muted.
   bool isSpaceMuted(String serverKey, String spaceId) =>
@@ -612,6 +629,8 @@ class AccordSettings {
     'showEmbeds': showEmbeds,
     'convertEmoticons': convertEmoticons,
     'reducedMotion': reducedMotion,
+    'uiSaturation': uiSaturation,
+    'disabledSounds': disabledSounds,
     'uiScale': uiScale,
     'spaceOrder': spaceOrder,
     'spaceFolders': [for (final f in spaceFolders) f.toJson()],
@@ -713,6 +732,12 @@ class AccordSettings {
       showEmbeds: json['showEmbeds'] as bool? ?? true,
       convertEmoticons: json['convertEmoticons'] as bool? ?? true,
       reducedMotion: json['reducedMotion'] as bool? ?? false,
+      uiSaturation:
+          (json['uiSaturation'] as num?)?.toDouble().clamp(0.0, 1.0) ?? 1.0,
+      disabledSounds: [
+        for (final v in json['disabledSounds'] as List? ?? const [])
+          if (v is String) v,
+      ],
       uiScale:
           (json['uiScale'] as num?)?.toDouble().clamp(minUiScale, maxUiScale) ??
           1.0,

@@ -14,21 +14,23 @@ class _FloatingActionsOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final actions = this.actions;
-    if (actions == null) return child;
     final colors = BonfireThemeExtension.of(context);
+    // Always keep [child] in a [Stack] so toggling [actions] on hover never
+    // reparents the row subtree (which would reset its [SelectionArea]).
     return Stack(
       children: [
         child,
-        Positioned(
-          top: 0,
-          right: 4,
-          child: Material(
-            color: colors.foreground,
-            borderRadius: BorderRadius.circular(8),
-            clipBehavior: Clip.antiAlias,
-            child: actions,
+        if (actions != null)
+          Positioned(
+            top: 0,
+            right: 4,
+            child: Material(
+              color: colors.foreground,
+              borderRadius: BorderRadius.circular(8),
+              clipBehavior: Clip.antiAlias,
+              child: actions,
+            ),
           ),
-        ),
       ],
     );
   }
@@ -122,6 +124,8 @@ class _HoverActions extends StatelessWidget {
     required this.canPin,
     required this.canReport,
     required this.pinned,
+    this.onForward,
+    this.onCopyLink,
     required this.onEdit,
     required this.onDelete,
     this.onBlock,
@@ -139,6 +143,8 @@ class _HoverActions extends StatelessWidget {
   final bool canPin;
   final bool canReport;
   final bool pinned;
+  final VoidCallback? onForward;
+  final VoidCallback? onCopyLink;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
   final VoidCallback? onBlock;
@@ -169,14 +175,16 @@ class _HoverActions extends StatelessWidget {
             icon: Icon(Icons.forum_outlined, size: 18, color: colors.gray),
           ),
           // canEdit implies canDelete, so this matches the original
-          // isOwn || canManageMessages || canReport gate.
-          if (canDelete || canReport)
+          // isOwn || canManageMessages || canReport gate plus forward/link.
+          if (canDelete || canReport || onForward != null || onCopyLink != null)
             _MessageActions(
               canEdit: canEdit,
               canDelete: canDelete,
               canPin: canPin,
               canReport: canReport,
               pinned: pinned,
+              onForward: onForward,
+              onCopyLink: onCopyLink,
               onEdit: onEdit,
               onDelete: onDelete,
               onBlock: onBlock,
@@ -197,6 +205,8 @@ class _MessageActions extends StatelessWidget {
     required this.canPin,
     required this.canReport,
     required this.pinned,
+    this.onForward,
+    this.onCopyLink,
     required this.onEdit,
     required this.onDelete,
     this.onBlock,
@@ -210,6 +220,8 @@ class _MessageActions extends StatelessWidget {
   final bool canPin;
   final bool canReport;
   final bool pinned;
+  final VoidCallback? onForward;
+  final VoidCallback? onCopyLink;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
   final VoidCallback? onBlock;
@@ -232,6 +244,10 @@ class _MessageActions extends StatelessWidget {
       onSelected: (value) {
         onMenuStateChanged(false);
         switch (value) {
+          case 'forward':
+            onForward?.call();
+          case 'copy_link':
+            onCopyLink?.call();
           case 'edit':
             onEdit();
           case 'block':
@@ -245,6 +261,13 @@ class _MessageActions extends StatelessWidget {
         }
       },
       itemBuilder: (context) => [
+        if (onForward != null)
+          const PopupMenuItem(value: 'forward', child: Text('Forward')),
+        if (onCopyLink != null)
+          const PopupMenuItem(
+            value: 'copy_link',
+            child: Text('Copy message link'),
+          ),
         if (canPin)
           PopupMenuItem(value: 'pin', child: Text(pinned ? 'Unpin' : 'Pin')),
         if (canEdit) const PopupMenuItem(value: 'edit', child: Text('Edit')),

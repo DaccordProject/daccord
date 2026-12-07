@@ -15,6 +15,10 @@ void main() {
         suppressEveryone: true,
         soundsEnabled: false,
         sfxVolume: 0.42,
+        disabledSounds: const ['message_sent', 'mute'],
+        reducedMotion: true,
+        uiScale: 1.2,
+        uiSaturation: 0.6,
         recentEmoji: ['😀', 'party:123'],
         masterServerUrl: 'https://master.example.com',
         mutedSpaces: [
@@ -32,6 +36,12 @@ void main() {
       expect(restored.suppressEveryone, isTrue);
       expect(restored.soundsEnabled, isFalse);
       expect(restored.sfxVolume, 0.42);
+      expect(restored.disabledSounds, ['message_sent', 'mute']);
+      expect(restored.isSoundEnabled('message_sent'), isFalse);
+      expect(restored.isSoundEnabled('message_received'), isTrue);
+      expect(restored.reducedMotion, isTrue);
+      expect(restored.uiScale, 1.2);
+      expect(restored.uiSaturation, 0.6);
       expect(restored.recentEmoji, ['😀', 'party:123']);
       expect(restored.masterServerUrl, 'https://master.example.com');
       expect(restored.mutedSpaces, settings.mutedSpaces);
@@ -62,6 +72,10 @@ void main() {
       expect(settings.suppressEveryone, isFalse);
       expect(settings.soundsEnabled, isTrue);
       expect(settings.sfxVolume, 1.0);
+      expect(settings.disabledSounds, isEmpty);
+      expect(settings.reducedMotion, isFalse);
+      expect(settings.uiScale, 1.0);
+      expect(settings.uiSaturation, 1.0);
       expect(settings.recentEmoji, isEmpty);
       expect(settings.masterServerUrl, AccordSettings.defaultMasterServerUrl);
       expect(settings.convertEmoticons, isTrue);
@@ -156,6 +170,36 @@ void main() {
       final settings = AccordSettings.fromJson(const {'sfxVolume': 1});
       expect(settings.sfxVolume, 1.0);
       expect(settings.sfxVolume, isA<double>());
+    });
+
+    test('uiSaturation and uiScale clamp out-of-range persisted values', () {
+      expect(
+        AccordSettings.fromJson(const {'uiSaturation': 2.5}).uiSaturation,
+        1.0,
+      );
+      expect(
+        AccordSettings.fromJson(const {'uiSaturation': -0.5}).uiSaturation,
+        0.0,
+      );
+      expect(
+        AccordSettings.fromJson(const {'uiSaturation': 0}).uiSaturation,
+        0.0,
+      );
+      expect(
+        AccordSettings.fromJson(const {'uiScale': 5.0}).uiScale,
+        AccordSettings.maxUiScale,
+      );
+      expect(
+        AccordSettings.fromJson(const {'uiScale': 0.1}).uiScale,
+        AccordSettings.minUiScale,
+      );
+    });
+
+    test('disabledSounds ignores non-string entries on load', () {
+      final settings = AccordSettings.fromJson(const {
+        'disabledSounds': ['mute', 42, null, 'ringtone'],
+      });
+      expect(settings.disabledSounds, ['mute', 'ringtone']);
     });
   });
 
