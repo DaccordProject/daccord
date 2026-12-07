@@ -103,6 +103,7 @@ class AccordSettings {
     this.lastChannelId = '',
     this.compactMode = false,
     this.showEmbeds = true,
+    this.closeToTray = true,
     this.convertEmoticons = true,
     this.reducedMotion = false,
     this.uiScale = 1.0,
@@ -278,6 +279,10 @@ class AccordSettings {
   /// Local display preference, independent of message suppression flags.
   final bool showEmbeds;
 
+  /// Desktop (Windows, macOS, Linux): closing the window hides Daccord to the
+  /// system tray / menu bar instead of quitting. Ignored on mobile and web.
+  final bool closeToTray;
+
   /// Whether text emoticons (`:)`, `<3`, `xD`, …) are replaced with the
   /// matching emoji when a message is sent or edited. On by default, matching
   /// Discord; see `applyEmoticons` in the messaging feature.
@@ -354,6 +359,7 @@ class AccordSettings {
     String? lastChannelId,
     bool? compactMode,
     bool? showEmbeds,
+    bool? closeToTray,
     bool? convertEmoticons,
     bool? reducedMotion,
     double? uiScale,
@@ -408,6 +414,7 @@ class AccordSettings {
       lastChannelId: lastChannelId ?? this.lastChannelId,
       compactMode: compactMode ?? this.compactMode,
       showEmbeds: showEmbeds ?? this.showEmbeds,
+      closeToTray: closeToTray ?? this.closeToTray,
       convertEmoticons: convertEmoticons ?? this.convertEmoticons,
       reducedMotion: reducedMotion ?? this.reducedMotion,
       uiScale: uiScale ?? this.uiScale,
@@ -578,6 +585,7 @@ class AccordSettings {
     'lastChannelId': lastChannelId,
     'compactMode': compactMode,
     'showEmbeds': showEmbeds,
+    'closeToTray': closeToTray,
     'convertEmoticons': convertEmoticons,
     'reducedMotion': reducedMotion,
     'uiScale': uiScale,
@@ -675,6 +683,7 @@ class AccordSettings {
       lastChannelId: (json['lastChannelId'] as String?) ?? '',
       compactMode: json['compactMode'] as bool? ?? false,
       showEmbeds: json['showEmbeds'] as bool? ?? true,
+      closeToTray: json['closeToTray'] as bool? ?? true,
       convertEmoticons: json['convertEmoticons'] as bool? ?? true,
       reducedMotion: json['reducedMotion'] as bool? ?? false,
       uiScale:

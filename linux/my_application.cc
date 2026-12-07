@@ -8,6 +8,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "taskbar_badge.h"
+#include "tray_host.h"
 // #include <webview_cef/webview_cef_plugin.h>
 
 struct _MyApplication
@@ -39,12 +40,16 @@ static void my_application_activate(GApplication *application)
 {
   MyApplication *self = MY_APPLICATION(application);
 
-  // Single-instance mode: focus the existing window instead of spawning a
-  // second window (which would collide on Hive storage locks).
+  // Single-instance mode: unhide (if in the system tray), unminimise, and
+  // focus the existing window instead of spawning a second window (which would
+  // collide on Hive storage locks).
   GList *windows = gtk_application_get_windows(GTK_APPLICATION(application));
   if (windows != nullptr)
   {
-    gtk_window_present(GTK_WINDOW(windows->data));
+    GtkWindow *existing = GTK_WINDOW(windows->data);
+    gtk_widget_show(GTK_WIDGET(existing));
+    gtk_window_deiconify(existing);
+    gtk_window_present(existing);
     return;
   }
 
@@ -101,6 +106,10 @@ static void my_application_activate(GApplication *application)
   // Unread taskbar/dock badge over the Unity Launcher API. Lives in the runner
   // rather than a plugin because it needs nothing but the session bus.
   taskbar_badge_register(view);
+
+  // StatusNotifierWatcher D-Bus probe so close-to-tray degrades gracefully
+  // when the desktop environment has no tray host.
+  tray_host_register(view);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

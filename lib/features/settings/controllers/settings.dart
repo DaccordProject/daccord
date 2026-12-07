@@ -223,6 +223,9 @@ class SettingsController extends _$SettingsController {
   void setShowEmbeds(bool enabled) =>
       _update(state.copyWith(showEmbeds: enabled));
 
+  void setCloseToTray(bool enabled) =>
+      _update(state.copyWith(closeToTray: enabled));
+
   void setCompactMode(bool enabled) =>
       _update(state.copyWith(compactMode: enabled));
 

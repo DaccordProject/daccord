@@ -20,6 +20,7 @@ import 'package:bonfire/features/user/views/accord_profile_edit.dart';
 import 'package:bonfire/features/authentication/models/app_terms.dart';
 import 'package:bonfire/features/authentication/views/terms_gate.dart';
 import 'package:bonfire/shared/app_info.dart';
+import 'package:bonfire/shared/services/desktop_tray.dart';
 import 'package:bonfire/shared/utils/external_url.dart';
 import 'package:bonfire/shared/utils/rest_result_ext.dart';
 import 'package:bonfire/features/voice/views/voice_settings_screen.dart';
@@ -28,6 +29,7 @@ import 'package:bonfire/theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:universal_platform/universal_platform.dart';
 
 /// Client settings: appearance (theme preset + accent), notifications, account.
 ///
@@ -417,6 +419,20 @@ class _AppearanceSection extends StatelessWidget {
             ],
           ),
         ),
+        if (isDesktopTraySupported)
+          SwitchListTile(
+            key: const Key('settings-close-to-tray'),
+            title: const Text('Close to system tray'),
+            subtitle: Text(
+              UniversalPlatform.isMacOS
+                  ? 'Closing the window keeps Daccord running in the menu bar; '
+                        'quit with Cmd+Q or from the menu bar icon'
+                  : 'Closing the window keeps Daccord running in the system '
+                        'tray; quit from the tray icon',
+            ),
+            value: settings.closeToTray,
+            onChanged: controller.setCloseToTray,
+          ),
         SwitchListTile(
           title: const Text('Show embeds and link previews'),
           subtitle: const Text(
