@@ -404,17 +404,27 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
     setState(() => _menuOpen = open);
   }
 
-  Future<void> _delete(String messageId) async {
+  Future<void> _delete(
+    AccordMessage message, {
+    required String authorName,
+  }) async {
     final client = _client;
     if (client == null || _busy) return;
-    final confirmed = await showConfirmDialog(
-      context,
-      title: 'Delete message',
-      message: 'This message will be permanently deleted.',
-      confirmLabel: 'Delete',
-      danger: true,
-    );
-    if (confirmed != true || !mounted) return;
+    // Holding Shift while choosing Delete skips confirmation on desktop
+    // pointer platforms; touch devices always confirm.
+    final skipConfirm =
+        isDesktopDeletePlatform(Theme.of(context).platform) &&
+        HardwareKeyboard.instance.isShiftPressed;
+    final confirmed =
+        skipConfirm ||
+        await showDeleteMessageDialog(
+              context,
+              message: message,
+              authorName: authorName,
+              timestamp: messageTimestampFromIso(message.timestamp),
+            ) ==
+            true;
+    if (!confirmed || !mounted) return;
     setState(() => _busy = true);
     final ok = await ref
         .read(
@@ -423,7 +433,7 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
             widget.channelId,
           ).notifier,
         )
-        .delete(client, messageId);
+        .delete(client, message.id);
     if (!mounted) return;
     // Row disappears on success; if it failed we re-enable and say so, rather
     // than leaving the message sitting there as if nothing had been asked.
@@ -501,6 +511,7 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
     // into a narrow column. Omit them on mobile so the content uses the full
     // row width. On desktop they render inline at the end of the row, or —
     // when [narrow] — floated over it (see [_FloatingActionsOverlay]).
+    final authorName = _authorName;
     final showHoverActions =
         !(_editing || widget.selecting || !shouldUseDesktopLayout(context));
     Widget hoverActionsFor(bool hovered) => _HoverActions(
@@ -520,7 +531,7 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
       canReport: !widget.isOwn,
       pinned: message.pinned,
       onEdit: () => _startEdit(message),
-      onDelete: () => _delete(message.id),
+      onDelete: () => _delete(message, authorName: authorName),
       onBlock:
           (widget.canManageMessages || ref.readIsAdmin()) &&
               message.attachments.isNotEmpty &&
@@ -847,6 +858,7 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
     VoidCallback? copySelection,
   ]) {
     if (_editing) return;
+    final authorName = _authorName;
     final canDelete = widget.isOwn || widget.canManageMessages;
     final canReport = !widget.isOwn;
     final canForward = isMessageForwardable(
@@ -888,11 +900,11 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
           onSelected: () => _copyMessageLink(spaceId, message),
         ),
       ...buildMessageActionEntries(
-        content: accordMessageText(message, authorName: _authorName),
+        content: accordMessageText(message, authorName: authorName),
         canEdit: widget.isOwn && !isSystemMessage(message),
         canDelete: canDelete,
         onEdit: () => _startEdit(message),
-        onDelete: () => _delete(message.id),
+        onDelete: () => _delete(message, authorName: authorName),
         // Pin sits between Edit and Delete in this menu; it's site-specific
         // (the thread view has no pinning) so it slots in via [beforeDelete].
         beforeDelete: [
@@ -1200,4 +1212,127 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
       ),
     );
   }
+}
+
+/// Whether [platform] is a desktop pointer platform where Shift+Click skips
+/// the delete confirmation dialog and the Shift shortcut tip is relevant.
+bool isDesktopDeletePlatform(TargetPlatform platform) =>
+    platform == TargetPlatform.macOS ||
+    platform == TargetPlatform.linux ||
+    platform == TargetPlatform.windows;
+
+/// Shows a delete confirmation dialog with a preview of [message].
+///
+/// Desktop pointer platforms display a Shift+Click skip hint; mobile touch
+/// platforms show an unambiguous permanent-deletion notice without desktop
+/// keyboard jargon, inside a scrollable body so compact screens never overflow.
+Future<bool?> showDeleteMessageDialog(
+  BuildContext context, {
+  required AccordMessage message,
+  required String authorName,
+  required String timestamp,
+}) {
+  final colors = BonfireThemeExtension.of(context);
+  final preview = plainMessagePreview(
+    accordMessageText(message, authorName: authorName),
+  );
+  final fallbackPreview = message.attachments.isNotEmpty
+      ? (message.attachments.length == 1
+            ? '(attachment)'
+            : '(${message.attachments.length} attachments)')
+      : '(no text)';
+  final desktop = isDesktopDeletePlatform(Theme.of(context).platform);
+
+  return showDialog<bool>(
+    context: context,
+    builder: (ctx) {
+      final textTheme = Theme.of(ctx).textTheme;
+      return AlertDialog(
+        title: const Text('Delete Message'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('Are you sure you want to delete this message?'),
+                const SizedBox(height: 12),
+                Container(
+                  key: const Key('delete-message-preview'),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: colors.background,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: colors.gray.withValues(alpha: 0.24),
+                    ),
+                    boxShadow: const [
+                      BoxShadow(color: Colors.black26, blurRadius: 6),
+                    ],
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              authorName,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.titleSmall,
+                            ),
+                          ),
+                          if (timestamp.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                timestamp,
+                                overflow: TextOverflow.ellipsis,
+                                style: textTheme.labelSmall!.copyWith(
+                                  color: colors.gray,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        preview.isEmpty ? fallbackPreview : preview,
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  desktop
+                      ? 'Tip: hold Shift while clicking Delete to skip this '
+                            'confirmation.'
+                      : 'This message will be permanently deleted.',
+                  style: textTheme.labelSmall!.copyWith(color: colors.gray),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: colors.red,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Delete'),
+          ),
+        ],
+      );
+    },
+  );
 }

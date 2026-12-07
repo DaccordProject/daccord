@@ -40,6 +40,7 @@ import 'package:bonfire/features/spaces/models/space_folder.dart';
 import 'package:bonfire/features/spaces/services/create_space.dart';
 import 'package:bonfire/features/spaces/utils/leave_space.dart';
 import 'package:bonfire/features/spaces/utils/space_display.dart';
+import 'package:bonfire/features/spaces/utils/web_channel_url.dart';
 import 'package:bonfire/features/spaces/views/role_preview_banner.dart';
 import 'package:bonfire/features/spaces/views/accord_discovery.dart';
 import 'package:bonfire/features/spaces/views/accord_gates.dart';
@@ -324,6 +325,10 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
       ref.read(openTabsControllerProvider.notifier).activate(existing.key);
       setState(() => _pendingOpenSpaceId = null);
       markChannelRead(ref, existing.channelId);
+      syncWebChannelUrl(
+        spaceId: existing.spaceId,
+        channelId: existing.channelId,
+      );
     } else {
       setState(() => _pendingOpenSpaceId = spaceId);
     }
@@ -342,6 +347,7 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
     ref
         .read(settingsControllerProvider.notifier)
         .setLastSelection(tab.serverKey, tab.spaceId, tab.channelId);
+    syncWebChannelUrl(spaceId: tab.spaceId, channelId: tab.channelId);
   }
 
   /// Opens (or switches to) a tab for [channelId] in [spaceId] on the active
@@ -387,6 +393,7 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
     ref
         .read(settingsControllerProvider.notifier)
         .setLastSelection(activeKey, spaceId, channelId);
+    syncWebChannelUrl(spaceId: spaceId, channelId: channelId);
     return true;
   }
 
@@ -500,6 +507,7 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
       ref
           .read(settingsControllerProvider.notifier)
           .setLastSelection(activeKey, spaceId, channel.id);
+      syncWebChannelUrl(spaceId: spaceId, channelId: channel.id, replace: true);
       if (_pendingOpenSpaceId != null) {
         setState(() => _pendingOpenSpaceId = null);
       }
