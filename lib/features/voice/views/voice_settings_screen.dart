@@ -5,9 +5,11 @@ import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
 import 'package:bonfire/features/voice/utils/audio_output_support.dart';
+import 'package:bonfire/features/voice/utils/voice_logic.dart';
 import 'package:bonfire/features/voice/views/mic_level_meter.dart';
 import 'package:bonfire/theme/theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:livekit_client/livekit_client.dart';
 
@@ -94,6 +96,36 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
             value: settings.inputVolume,
             onChanged: controller.setInputVolume,
           ),
+          SectionHeader('Input mode'),
+          SwitchListTile(
+            key: const Key('push-to-talk-switch'),
+            title: const Text('Push to talk'),
+            subtitle: Text(
+              'Your mic only transmits while you hold the push-to-talk key '
+              '(with the app focused) or the hold-to-talk button.',
+              style: theme.textTheme.bodySmall!.copyWith(color: colors.gray),
+            ),
+            value: settings.pushToTalk,
+            onChanged: controller.setPushToTalk,
+          ),
+          ListTile(
+            key: const Key('push-to-talk-key'),
+            enabled: settings.pushToTalk,
+            title: const Text('Push-to-talk key'),
+            subtitle: Text(settings.pushToTalkKeyLabel),
+            trailing: TextButton(
+              key: const Key('push-to-talk-key-change'),
+              onPressed: settings.pushToTalk
+                  ? () async {
+                      final key = await _captureKey(context);
+                      if (key != null && mounted) {
+                        controller.setPushToTalkKey(key.$1, key.$2);
+                      }
+                    }
+                  : null,
+              child: const Text('Change'),
+            ),
+          ),
           SectionHeader('Mic test'),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -124,6 +156,50 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
             onChanged: controller.setInputSensitivity,
           ),
           const Divider(height: 24),
+          SectionHeader('Voice processing'),
+          SwitchListTile(
+            key: const Key('noise-suppression-switch'),
+            title: const Text('Noise suppression'),
+            subtitle: Text(
+              'Filters background noise such as fans, keyboards and traffic.',
+              style: theme.textTheme.bodySmall!.copyWith(color: colors.gray),
+            ),
+            value: settings.voiceNoiseSuppression,
+            onChanged: controller.setVoiceNoiseSuppression,
+          ),
+          SwitchListTile(
+            key: const Key('echo-cancellation-switch'),
+            title: const Text('Echo cancellation'),
+            subtitle: Text(
+              'Stops others hearing themselves through your speakers.',
+              style: theme.textTheme.bodySmall!.copyWith(color: colors.gray),
+            ),
+            value: settings.voiceEchoCancellation,
+            onChanged: controller.setVoiceEchoCancellation,
+          ),
+          SwitchListTile(
+            key: const Key('auto-gain-switch'),
+            title: const Text('Automatic gain control'),
+            subtitle: Text(
+              'Keeps your voice at a steady level.',
+              style: theme.textTheme.bodySmall!.copyWith(color: colors.gray),
+            ),
+            value: settings.voiceAutoGainControl,
+            onChanged: controller.setVoiceAutoGainControl,
+          ),
+          SwitchListTile(
+            key: const Key('high-quality-audio-switch'),
+            title: const Text('High quality audio'),
+            subtitle: Text(
+              'Sends your microphone at 128 kbps instead of 96 — for music or '
+              'instruments (uses more bandwidth). Turn the three filters above '
+              'off for the cleanest result.',
+              style: theme.textTheme.bodySmall!.copyWith(color: colors.gray),
+            ),
+            value: settings.voiceHighQualityAudio,
+            onChanged: controller.setVoiceHighQualityAudio,
+          ),
+          const Divider(height: 24),
           if (canPickAudioOutputDevice) ...[
             SectionHeader('Output device'),
             _DeviceDropdown(
@@ -136,8 +212,13 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
             ),
           ],
           _PercentSlider(
+            key: const Key('output-volume-slider'),
             label: 'Output volume',
-            value: settings.outputVolume,
+            value: settings.outputVolume.clamp(
+              0,
+              effectiveMaxRemoteVolumePercent,
+            ),
+            max: effectiveMaxRemoteVolumePercent,
             onChanged: controller.setOutputVolume,
           ),
           const Divider(height: 24),
@@ -293,6 +374,18 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
               ],
             ),
           ),
+          if (canShareScreenAudio)
+            SwitchListTile(
+              key: const Key('screen-share-audio-switch'),
+              title: const Text('Share audio'),
+              subtitle: Text(
+                'Include sound from the shared browser tab or screen when '
+                'offered by the browser.',
+                style: theme.textTheme.bodySmall!.copyWith(color: colors.gray),
+              ),
+              value: settings.screenShareAudio,
+              onChanged: controller.setScreenShareAudio,
+            ),
           SwitchListTile(
             key: const Key('screen-share-motion-switch'),
             title: const Text('Prioritise smooth motion'),
@@ -308,6 +401,56 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
       ),
     );
   }
+}
+
+/// Waits for the next key press and returns its physical USB HID usage and a
+/// display label, or null when the dialog is dismissed.
+Future<(int, String)?> _captureKey(BuildContext context) {
+  var popped = false;
+  return showDialog<(int, String)>(
+    context: context,
+    builder: (dialogContext) => Focus(
+      autofocus: true,
+      onKeyEvent: (_, event) {
+        if (popped) return KeyEventResult.handled;
+        if (event is! KeyDownEvent) return KeyEventResult.handled;
+        popped = true;
+        if (event.logicalKey == LogicalKeyboardKey.escape) {
+          Navigator.of(dialogContext).pop();
+          return KeyEventResult.handled;
+        }
+        Navigator.of(
+          dialogContext,
+        ).pop((event.physicalKey.usbHidUsage, pushToTalkKeyLabel(event)));
+        return KeyEventResult.handled;
+      },
+      child: AlertDialog(
+        title: const Text('Push-to-talk key'),
+        content: const Text('Press the key to use. Esc cancels.'),
+        actions: [
+          TextButton(
+            onPressed: () {
+              if (popped) return;
+              popped = true;
+              Navigator.of(dialogContext).pop();
+            },
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// How a bound key is shown: the character it types on the current layout,
+/// else the key's name (F-keys, Ctrl, Space…).
+String pushToTalkKeyLabel(KeyEvent event) {
+  if (event.logicalKey == LogicalKeyboardKey.space) return 'Space';
+  final character = event.character?.trim() ?? '';
+  if (character.isNotEmpty) return character.toUpperCase();
+  final label = event.logicalKey.keyLabel.trim();
+  if (label.isNotEmpty) return label;
+  return 'Key ${event.physicalKey.usbHidUsage.toRadixString(16)}';
 }
 
 /// A device picker with a leading "System default" option (empty id).
@@ -361,6 +504,7 @@ class _DeviceDropdown extends StatelessWidget {
 /// A labelled 0–[max]% slider showing the current percentage.
 class _PercentSlider extends StatelessWidget {
   const _PercentSlider({
+    super.key,
     required this.label,
     required this.value,
     required this.onChanged,

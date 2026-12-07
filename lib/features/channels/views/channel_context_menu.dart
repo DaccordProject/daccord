@@ -62,6 +62,7 @@ Future<void> showChannelContextMenu(
     ref,
     channel.id,
     fallbackMessageId: channel.lastMessageId,
+    releaseHold: true,
   );
 
   final entries = <AccordMenuEntry>[

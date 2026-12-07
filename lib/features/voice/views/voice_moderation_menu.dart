@@ -7,6 +7,7 @@ import 'package:bonfire/features/spaces/controllers/role_preview.dart';
 import 'package:bonfire/features/spaces/controllers/spaces.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/features/voice/utils/voice_logic.dart';
+import 'package:bonfire/features/voice/views/user_volume_menu.dart';
 import 'package:bonfire/shared/utils/client_access.dart';
 import 'package:bonfire/shared/utils/platform.dart';
 import 'package:bonfire/shared/utils/rest_result_ext.dart';
@@ -276,8 +277,12 @@ Future<void> showVoiceModerationMenu(
   required String userId,
   required String name,
   Offset? globalPosition,
+  bool includeVolume = false,
+  String? volumeServerKey,
+  bool stream = false,
 }) {
   final colors = BonfireThemeExtension.of(context);
+  final effectiveVolumeServerKey = volumeServerKey ?? serverKey;
   if (shouldUseDesktopLayout(context) && globalPosition != null) {
     final overlay =
         Overlay.of(context).context.findRenderObject() as RenderBox?;
@@ -286,14 +291,23 @@ Future<void> showVoiceModerationMenu(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ListTile(
-          dense: true,
-          title: Text(
-            name,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleSmall,
+        if (includeVolume) ...[
+          UserVolumePanel(
+            serverKey: effectiveVolumeServerKey,
+            userId: userId,
+            name: name,
+            stream: stream,
           ),
-        ),
+          const Divider(height: 1),
+        ] else
+          ListTile(
+            dense: true,
+            title: Text(
+              name,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+          ),
         VoiceModerationPanel(
           serverKey: serverKey,
           spaceId: spaceId,
@@ -313,7 +327,7 @@ Future<void> showVoiceModerationMenu(
       popUpAnimationStyle: AnimationStyle(
         duration: _kAnchoredMenuDuration,
       ),
-      items: [_PanelMenuEntry(height: 248, child: panel)],
+      items: [_PanelMenuEntry(height: includeVolume ? 448 : 248, child: panel)],
     );
   }
   return showModalBottomSheet<void>(
@@ -326,14 +340,23 @@ Future<void> showVoiceModerationMenu(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ListTile(
-              leading: Icon(Icons.person_outline, color: colors.dirtyWhite),
-              title: Text(
-                name,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(sheetCtx).textTheme.titleSmall,
+            if (includeVolume) ...[
+              UserVolumePanel(
+                serverKey: effectiveVolumeServerKey,
+                userId: userId,
+                name: name,
+                stream: stream,
               ),
-            ),
+              const Divider(height: 1),
+            ] else
+              ListTile(
+                leading: Icon(Icons.person_outline, color: colors.dirtyWhite),
+                title: Text(
+                  name,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(sheetCtx).textTheme.titleSmall,
+                ),
+              ),
             VoiceModerationPanel(
               serverKey: serverKey,
               spaceId: spaceId,
