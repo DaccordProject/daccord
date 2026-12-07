@@ -1092,6 +1092,7 @@ class AccordAuth extends _$AccordAuth {
               GatewayIntents.presences,
               GatewayIntents.voiceStates,
               GatewayIntents.experiences,
+              GatewayIntents.scheduledEvents,
               // Device approval prompts and device-list changes for private
               // chat encryption (`encryption.*`); no other event uses it.
               GatewayIntents.directMessages,
