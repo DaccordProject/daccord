@@ -15,6 +15,7 @@ import '../models/message.dart';
 import '../models/presence.dart';
 import '../models/sound.dart';
 import '../models/space.dart';
+import '../models/sticker.dart';
 import '../models/user.dart';
 import '../models/voice_server_update.dart';
 import '../models/voice_state.dart';
@@ -37,6 +38,7 @@ import '../rest/endpoints/reports_api.dart';
 import '../rest/endpoints/roles_api.dart';
 import '../rest/endpoints/soundboard_api.dart';
 import '../rest/endpoints/spaces_api.dart';
+import '../rest/endpoints/stickers_api.dart';
 import '../rest/endpoints/users_api.dart';
 import '../rest/endpoints/voice_api.dart';
 import 'accord_config.dart';
@@ -79,6 +81,7 @@ class AccordClient {
   late final DirectoryApi directory;
   late final FederationApi federation;
   late final AutomodApi automod;
+  late final StickersApi stickers;
 
   AccordClient({
     EncryptionKeyStore? encryptionStore,
@@ -139,6 +142,7 @@ class AccordClient {
     directory = DirectoryApi(rest);
     federation = FederationApi(rest);
     automod = AutomodApi(rest);
+    stickers = StickersApi(rest);
 
     gateway = GatewaySocket(
       connectionFactory: connectionFactory,
@@ -280,6 +284,10 @@ class AccordClient {
   Stream<Map<String, dynamic>> get onEmojiCreate => gateway.onEmojiCreate;
   Stream<Map<String, dynamic>> get onEmojiUpdate => gateway.onEmojiUpdate;
   Stream<Map<String, dynamic>> get onEmojiDelete => gateway.onEmojiDelete;
+
+  Stream<AccordSticker> get onStickerCreate => gateway.onStickerCreate;
+  Stream<AccordSticker> get onStickerUpdate => gateway.onStickerUpdate;
+  Stream<Map<String, dynamic>> get onStickerDelete => gateway.onStickerDelete;
 
   Stream<AccordSound> get onSoundboardCreate => gateway.onSoundboardCreate;
   Stream<AccordSound> get onSoundboardUpdate => gateway.onSoundboardUpdate;

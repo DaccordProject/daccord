@@ -611,6 +611,8 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
                             spaceId: widget.spaceId,
                           ),
                         ),
+                      for (final sticker in message.stickers)
+                        MessageSticker(sticker: sticker),
                       for (final attachment in message.attachments)
                         Padding(
                           padding: const EdgeInsets.only(top: 4),
@@ -878,7 +880,11 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
             .ensure,
       );
       final content = accordMessageText(referenced, authorName: name);
-      preview = content.isEmpty ? '(attachment)' : content;
+      preview = content.isEmpty
+          ? (referenced.stickers.isNotEmpty
+                ? referenced.stickers.map((s) => s.name).join(', ')
+                : '(attachment)')
+          : content;
     }
     return Padding(
       padding: const EdgeInsets.only(bottom: 2, left: 2),
