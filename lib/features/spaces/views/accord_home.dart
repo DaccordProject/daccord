@@ -26,6 +26,7 @@ import 'package:bonfire/features/onboarding/models/onboarding_step.dart';
 import 'package:bonfire/features/onboarding/views/onboarding_anchors.dart';
 import 'package:bonfire/features/messaging/views/thread_view.dart';
 import 'package:bonfire/features/messaging/controllers/accord_messages.dart';
+import 'package:bonfire/features/messaging/controllers/message_jump.dart';
 import 'package:bonfire/features/messaging/views/message_pane/message_pane.dart';
 import 'package:bonfire/features/member/utils/permissions.dart';
 import 'package:bonfire/features/server/controllers/connections.dart';
@@ -412,6 +413,18 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
         _pendingMessageId = null;
       });
       if (messageId == null || messageId.isEmpty) return;
+
+      // Standard text channels jump directly in the message pane (loading
+      // older history if needed and highlighting the target row). Non-timeline
+      // channel types (forum/voice/arcade) keep the direct thread-panel fallback.
+      if (channel.type != 'forum' &&
+          channel.type != 'voice' &&
+          channel.type != 'arcade') {
+        ref
+            .read(messageJumpProvider.notifier)
+            .request(channel.id, messageId, serverKey: serverKey);
+        return;
+      }
 
       final cached = ref
           .read(accordMessagesControllerProvider(serverKey, channel.id))

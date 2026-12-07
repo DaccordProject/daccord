@@ -35,12 +35,11 @@ class _MessageRow extends ConsumerStatefulWidget {
   /// "jump to message" target into view. See `_MessagePaneState._jumpTo`.
   final Map<String, BuildContext>? rowRegistry;
 
-  /// Tinted for a moment after a jump landed on this row.
+  /// Tinted briefly after a jump-to-message lands on this row.
   final bool highlighted;
 
   /// Scrolls the pane to a referenced message id (for replies and pin notices).
   final ValueChanged<String>? onJumpToMessage;
-
   /// The pane asks a row to open its inline editor by setting this to the
   /// row's message id (↑ in the empty composer edits your last message).
   final ValueListenable<String?>? editRequest;
@@ -557,7 +556,7 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
               ? BoxDecoration(color: colors.primary.withValues(alpha: 0.14))
               : widget.highlighted
               ? BoxDecoration(
-                  color: colors.primary.withValues(alpha: 0.16),
+                  color: colors.primary.withValues(alpha: 0.22),
                   border: widget.mentionsMe
                       ? Border(
                           left: BorderSide(color: colors.primary, width: 3),

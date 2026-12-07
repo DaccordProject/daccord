@@ -134,7 +134,7 @@ Future<void> _tick(WidgetTester tester, {int frames = 12}) async {
 bool _hasRowHighlight(WidgetTester tester, String messageId) {
   final rowFinder = find.byKey(ValueKey(messageId));
   final themeColors = BonfireThemeExtension.of(tester.element(rowFinder));
-  final highlightColor = themeColors.primary.withValues(alpha: 0.16);
+  final highlightColor = themeColors.primary.withValues(alpha: 0.22);
   final containers = tester.widgetList<Container>(
     find.descendant(of: rowFinder, matching: find.byType(Container)),
   );
