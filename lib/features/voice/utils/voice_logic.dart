@@ -4,6 +4,8 @@ library;
 
 import 'package:bonfire/features/voice/services/voice_session.dart'
     show VoiceSessionState;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
 
 /// Converts a 0–200% volume preference into a WebRTC gain multiplier (0.0–2.0),
 /// clamping out-of-range input. LiveKit has no per-track volume, so gain is
@@ -24,6 +26,35 @@ const int defaultScreenShareFps = 60;
 /// Send-bitrate ceiling used for a screen share when the caller doesn't pass
 /// one. Matches `AccordSettings.screenShareBitrate` at its 720p60 default.
 const int defaultScreenShareBitrate = 3000000;
+
+/// Forces [screenShareCapturesApp] in tests so widget and unit tests can
+/// exercise mobile self-share behaviour without running on a mobile host.
+@visibleForTesting
+bool? debugScreenShareCapturesApp;
+
+/// Whether screen sharing captures the entire display including this app.
+///
+/// True on Android and iOS, where rendering our own local screen-share track
+/// inside the call grid or PiP would film itself in an endless mirror loop and
+/// saturate the encoder. Desktops share a chosen monitor or window instead.
+bool get screenShareCapturesApp =>
+    debugScreenShareCapturesApp ??
+    (!kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS));
+
+/// How far the encoder scales a screen capture down so its long side fits
+/// [targetLongSide]: Android captures the whole panel at its native size
+/// (e.g. 1440×3200 on many phones) regardless of the requested capture
+/// dimensions, and encoding that in full stalls phones. Never scales up.
+double captureDownscale({
+  required int sourceLongSide,
+  required int targetLongSide,
+}) {
+  if (sourceLongSide <= 0 || targetLongSide <= 0) return 1;
+  final scale = sourceLongSide / targetLongSide;
+  return scale > 1 ? scale : 1;
+}
 
 /// Whether the controller should attempt an auto-reconnect after a session
 /// disconnect: only for an unintentional drop while we still believe we're

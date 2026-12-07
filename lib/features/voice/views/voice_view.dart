@@ -12,6 +12,8 @@ import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart'
     show VoiceSession;
 import 'package:bonfire/features/voice/utils/participant_display.dart';
+import 'package:bonfire/features/voice/utils/voice_logic.dart'
+    show screenShareCapturesApp;
 import 'package:bonfire/features/voice/views/screen_share_picker.dart';
 import 'package:bonfire/features/voice/views/voice_settings_screen.dart';
 import 'package:bonfire/features/voice/views/voice_text_panel.dart';
@@ -319,6 +321,7 @@ class _Tile {
     required this.track,
     required this.isScreen,
     required this.muted,
+    this.previewHidden = false,
   });
 
   final String userId;
@@ -328,6 +331,11 @@ class _Tile {
   final VideoTrack? track;
   final bool isScreen;
   final bool muted;
+
+  /// True for our own screen share on Android/iOS, where rendering the local
+  /// capture track would film itself in an endless mirror loop. A card stands
+  /// in instead of [lk.VideoTrackRenderer].
+  final bool previewHidden;
 }
 
 /// The in-call body: the video grid (or spotlight + strip).
@@ -449,10 +457,13 @@ class _ConnectedBody extends ConsumerWidget {
           muted: vs.selfMute || vs.selfDeaf,
         ),
       );
-      if (vs.selfStream && session != null) {
-        final screen = isMe
-            ? session.localScreenTrack
-            : session.remoteScreenTrack(vs.userId);
+      if (vs.selfStream && (session != null || (isMe && screenShareCapturesApp))) {
+        final hidePreview = isMe && screenShareCapturesApp;
+        final screen = hidePreview
+            ? null
+            : isMe
+            ? session?.localScreenTrack
+            : session?.remoteScreenTrack(vs.userId);
         tiles.add(
           _Tile(
             userId: vs.userId,
@@ -462,6 +473,7 @@ class _ConnectedBody extends ConsumerWidget {
             track: screen,
             isScreen: true,
             muted: false,
+            previewHidden: hidePreview,
           ),
         );
       }
@@ -583,7 +595,9 @@ class _VideoTile extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (tile.track != null)
+            if (tile.previewHidden)
+              const _SharingCard()
+            else if (tile.track != null)
               lk.VideoTrackRenderer(
                 tile.track!,
                 fit: tile.isScreen
@@ -631,6 +645,38 @@ class _VideoTile extends StatelessWidget {
                   ],
                 ),
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Stands in for our own screen share on Android/iOS, where previewing the
+/// capture would film itself in a feedback loop (see [_Tile.previewHidden]).
+class _SharingCard extends StatelessWidget {
+  const _SharingCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = BonfireThemeExtension.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.screen_share, size: 32, color: colors.green),
+            const SizedBox(height: 8),
+            Text(
+              "You're sharing your screen",
+              key: const Key('own-share-card'),
+              textAlign: TextAlign.center,
+              style: Theme.of(
+                context,
+              ).textTheme.titleSmall?.copyWith(color: colors.dirtyWhite),
             ),
           ],
         ),

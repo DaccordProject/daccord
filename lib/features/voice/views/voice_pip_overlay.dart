@@ -4,6 +4,8 @@ import 'package:bonfire/features/user/controllers/accord_users.dart';
 import 'package:bonfire/features/voice/controllers/call.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
+import 'package:bonfire/features/voice/utils/voice_logic.dart'
+    show screenShareCapturesApp;
 import 'package:bonfire/features/voice/views/voice_view.dart'
     show showFullScreenVoice;
 import 'package:bonfire/theme/theme.dart';
@@ -191,7 +193,9 @@ class _VoicePipOverlayState extends ConsumerState<VoicePipOverlay> {
     final voice = ref.read(voiceControllerProvider);
     final myId = ref.readUserId();
 
-    if (voice.selfStream && session.localScreenTrack != null) {
+    if (voice.selfStream &&
+        session.localScreenTrack != null &&
+        !screenShareCapturesApp) {
       return session.localScreenTrack;
     }
     if (voice.selfVideo && session.localCameraTrack != null) {

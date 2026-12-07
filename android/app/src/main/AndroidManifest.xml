@@ -25,6 +25,14 @@
         android:name="android.permission.CAMERA" />
     <uses-permission
         android:name="android.permission.RECORD_AUDIO" />
+    <!-- Android 14+ foreground service types for active voice calls
+         (microphone) and active screen sharing (mediaProjection). -->
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission
         android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission
@@ -91,6 +99,14 @@
         </activity>
         <!-- BackgroundConnectionService is declared in the `github` flavor only
              (src/github/AndroidManifest.xml); the Play build ships without it. -->
+        <service
+            android:name=".VoiceCallService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+        <service
+            android:name=".ScreenCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

@@ -1,9 +1,64 @@
 import 'package:bonfire/features/voice/services/voice_session.dart'
     show VoiceSessionState;
 import 'package:bonfire/features/voice/utils/voice_logic.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  group('captureDownscale', () {
+    test('scales a high-DPI phone panel down to the chosen target', () {
+      expect(captureDownscale(sourceLongSide: 3200, targetLongSide: 1280), 2.5);
+      expect(
+        captureDownscale(sourceLongSide: 2560, targetLongSide: 1280),
+        2.0,
+      );
+    });
+
+    test('never scales up or divides by zero', () {
+      expect(captureDownscale(sourceLongSide: 800, targetLongSide: 1280), 1);
+      expect(captureDownscale(sourceLongSide: 1280, targetLongSide: 1280), 1);
+      expect(captureDownscale(sourceLongSide: 0, targetLongSide: 1280), 1);
+      expect(captureDownscale(sourceLongSide: -10, targetLongSide: 1280), 1);
+      expect(captureDownscale(sourceLongSide: 3200, targetLongSide: 0), 1);
+      expect(captureDownscale(sourceLongSide: 3200, targetLongSide: -720), 1);
+    });
+  });
+
+  group('screenShareCapturesApp', () {
+    tearDown(() {
+      debugScreenShareCapturesApp = null;
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    test('is true on Android and iOS, false on desktop', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      expect(screenShareCapturesApp, isTrue);
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      expect(screenShareCapturesApp, isTrue);
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      expect(screenShareCapturesApp, isFalse);
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      expect(screenShareCapturesApp, isFalse);
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      expect(screenShareCapturesApp, isFalse);
+    });
+
+    test('honours debugScreenShareCapturesApp override', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      debugScreenShareCapturesApp = true;
+      expect(screenShareCapturesApp, isTrue);
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      debugScreenShareCapturesApp = false;
+      expect(screenShareCapturesApp, isFalse);
+    });
+  });
+
   group('voiceGain', () {
     test('100% is unity, 0% is silent, 200% is double', () {
       expect(voiceGain(100), 1.0);

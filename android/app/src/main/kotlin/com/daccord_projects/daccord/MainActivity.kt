@@ -18,10 +18,15 @@ import java.io.File
 ///
 /// Also hosts `com.daccord.app/background_connection`, which starts/stops the
 /// [BackgroundConnectionService] foreground service (see
-/// `lib/features/notifications/controllers/background_connection.dart`).
+/// `lib/features/notifications/controllers/background_connection.dart`), and
+/// `com.daccord.app/mobile_call`, which manages [VoiceCallService] (ongoing
+/// call notification + Bluetooth headset controls) and [ScreenCaptureService]
+/// (Android 14+ `mediaProjection` foreground service).
 class MainActivity : FlutterActivity() {
     private val channelName = "com.daccord.app/installer"
     private val backgroundChannelName = "com.daccord.app/background_connection"
+    private val mobileCallChannelName = "com.daccord.app/mobile_call"
+    private var mobileCallChannel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -62,6 +67,54 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        val callChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            mobileCallChannelName,
+        )
+        mobileCallChannel = callChannel
+        VoiceCallService.actionListener = { action ->
+            runOnUiThread {
+                mobileCallChannel?.invokeMethod(action, null)
+            }
+        }
+        callChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "startCall" -> {
+                    val channelLabel = call.argument<String>("channelName") ?: "Voice call"
+                    val muted = call.argument<Boolean>("muted") ?: false
+                    VoiceCallService.start(this, channelLabel, muted)
+                    result.success(null)
+                }
+                "updateCall" -> {
+                    val channelLabel = call.argument<String>("channelName") ?: "Voice call"
+                    val muted = call.argument<Boolean>("muted") ?: false
+                    VoiceCallService.update(this, channelLabel, muted)
+                    result.success(null)
+                }
+                "stopCall" -> {
+                    VoiceCallService.stop(this)
+                    result.success(null)
+                }
+                "startScreenCapture" -> {
+                    ScreenCaptureService.start(this) { ready ->
+                        result.success(ready)
+                    }
+                }
+                "stopScreenCapture" -> {
+                    ScreenCaptureService.stop(this)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        VoiceCallService.actionListener = null
+        mobileCallChannel?.setMethodCallHandler(null)
+        mobileCallChannel = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     private fun installApk(path: String) {
