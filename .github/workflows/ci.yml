@@ -157,9 +157,11 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .dart_tool/build
-          key: codegen-${{ runner.os }}-${{ matrix.channel }}-${{ hashFiles('pubspec.lock') }}
-          restore-keys: |
-            codegen-${{ runner.os }}-${{ matrix.channel }}-
+          # Include vendored path-package sources in the cache key (without a
+          # stale fallback restore-key): build_runner 2.15.1 deadlocks or throws
+          # InvalidOutputException on incremental builds when a cached asset
+          # graph predates files added/removed in local path dependencies.
+          key: codegen-${{ runner.os }}-${{ matrix.channel }}-${{ hashFiles('pubspec.lock', 'packages/*/lib/**') }}
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2

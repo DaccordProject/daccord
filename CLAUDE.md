@@ -59,6 +59,7 @@ lib/
 packages/
   accordkit/       # Accord protocol SDK (REST + gateway + models) — networking layer, maintained here
   livekit_client/  # local fork of livekit_client 2.8.0 (#68 native-release fix) — voice transport
+                   #   + RemoteAudioTrack.setVolume (per-participant & stream volume; web sets the <audio> element volume, max 1)
   media_kit/       # local fork of media_kit 1.1.11 (player-dispose SIGABRT fix) — video decode
   audioplayers_linux/ # local fork of audioplayers_linux 4.2.1 (no-GStreamer abort fix) — SFX
   markdown_viewer/ # custom markdown rendering — protocol-agnostic, KEEP
@@ -183,6 +184,7 @@ When in doubt about Accord behaviour, read `packages/accordkit` (the vendored SD
   volatile dependency versions or test counts.
 - Keep changes minimal and reuse-first; this is a port, not a rewrite.
 - Session credential references remain random and profile-local. Platform vault operations share an isolate-wide queue because the Linux backend rewrites the entire vault; see `test/features/authentication/session_credential_vault_test.dart`.
+- Auth bodies and each gateway READY carry a per-server `device_fingerprint` (`lib/features/authentication/services/device_fingerprint.dart`): SHA-256 of a stable device id plus the server's endpoint identity; the raw id never leaves the device, and its vault fallback reuses the shared vault queue. Failures omit the field and never block sign-in. Tests asserting auth bodies or READY requests should override `deviceFingerprintProvider`.
 - Don't reintroduce Discord endpoints, Discord branding, or Firebase push without explicit instruction.
 
 ## Admin onboarding

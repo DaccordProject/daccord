@@ -6,13 +6,18 @@ import 'package:bonfire/features/events/controllers/presence.dart';
 import 'package:bonfire/features/notifications/services/sound.dart';
 import 'package:bonfire/features/server/controllers/connections.dart';
 import 'package:bonfire/features/settings/controllers/settings.dart';
+import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/features/voice/services/afk_monitor.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
+import 'package:bonfire/features/voice/utils/audio_output_support.dart';
 import 'package:bonfire/features/voice/utils/voice_logic.dart';
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart'
+    show AppLifecycleListener, AppLifecycleState, EditableText, FocusManager;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -34,8 +39,12 @@ class VoiceConnection {
     this.selfStream = false,
     this.speakingUserIds = const {},
     this.isAfk = false,
+    this.pushToTalkActive = false,
     this.error,
     this.tick = 0,
+    this.serverMute = false,
+    this.serverDeaf = false,
+    this.suppressed = false,
   });
 
   final String? channelId;
@@ -60,6 +69,10 @@ class VoiceConnection {
   /// `idle`.
   final bool isAfk;
 
+  /// Whether push-to-talk is currently transmitting (while the bound key or
+  /// hold-to-talk button is held, plus the brief release tail).
+  final bool pushToTalkActive;
+
   /// Transient error message for the voice bar (auto-dismissed by the UI).
   final String? error;
 
@@ -67,7 +80,26 @@ class VoiceConnection {
   /// video grid watches it to rebuild its tiles.
   final int tick;
 
+  /// A moderator muted us (the server sends none of our audio).
+  final bool serverMute;
+
+  /// A moderator deafened us (the server sends us nothing, takes nothing).
+  final bool serverDeaf;
+
+  /// The channel denies us `speak`.
+  final bool suppressed;
+
   bool get isConnected => channelId != null;
+
+  /// Whether the server carries our microphone right now.
+  bool get canSpeak => !(serverMute || serverDeaf || suppressed);
+
+  /// Why we can't speak (see [canSpeak]), or null.
+  String? get speakBlockedReason => voiceSpeakBlockedReason(
+    serverMute: serverMute,
+    serverDeaf: serverDeaf,
+    suppressed: suppressed,
+  );
 
   VoiceConnection copyWith({
     String? channelId,
@@ -80,9 +112,13 @@ class VoiceConnection {
     bool? selfStream,
     Set<String>? speakingUserIds,
     bool? isAfk,
+    bool? pushToTalkActive,
     String? error,
     bool clearError = false,
     int? tick,
+    bool? serverMute,
+    bool? serverDeaf,
+    bool? suppressed,
   }) {
     return VoiceConnection(
       channelId: channelId ?? this.channelId,
@@ -95,8 +131,12 @@ class VoiceConnection {
       selfStream: selfStream ?? this.selfStream,
       speakingUserIds: speakingUserIds ?? this.speakingUserIds,
       isAfk: isAfk ?? this.isAfk,
+      pushToTalkActive: pushToTalkActive ?? this.pushToTalkActive,
       error: clearError ? null : (error ?? this.error),
       tick: tick ?? this.tick,
+      serverMute: serverMute ?? this.serverMute,
+      serverDeaf: serverDeaf ?? this.serverDeaf,
+      suppressed: suppressed ?? this.suppressed,
     );
   }
 }
@@ -155,11 +195,23 @@ class VoiceController extends _$VoiceController {
           audioOutputDeviceId: s.audioOutputDeviceId,
           outputVolume: s.outputVolume,
           inputVolume: s.inputVolume,
+          userVolumes: s.userVolumes,
+          locallyMutedUsers: s.locallyMutedUsers,
+          pushToTalk: s.pushToTalk,
+          pushToTalkKey: s.pushToTalkKey,
+          audio: voiceAudioOptionsOf(s),
         ),
       ),
       (prev, next) {
         if (prev?.afkTimeoutMinutes != next.afkTimeoutMinutes) {
           _syncAfk();
+        }
+        if (prev?.pushToTalk != next.pushToTalk) {
+          _resetPushToTalk(notifySession: false);
+          unawaited(_session?.setPushToTalk(next.pushToTalk));
+        } else if (prev?.pushToTalkKey != next.pushToTalkKey && _pttKeyHeld) {
+          _pttKeyHeld = false;
+          _syncPushToTalkPressed();
         }
         final session = _session;
         if (session == null || !state.isConnected) return;
@@ -175,9 +227,28 @@ class VoiceController extends _$VoiceController {
         if (prev?.inputVolume != next.inputVolume) {
           session.setInputVolume(next.inputVolume);
         }
+        if (prev?.userVolumes != next.userVolumes ||
+            prev?.locallyMutedUsers != next.locallyMutedUsers) {
+          session.setUserVolumes(
+            _userVolumes(ref.read(settingsControllerProvider)),
+          );
+        }
+        if (prev?.audio != next.audio) {
+          session.setAudioOptions(next.audio);
+        }
       },
     );
+    final keyHookAttached = _attachKeyHook();
+    final lifecycleListener = _attachLifecycleListener();
     ref.onDispose(() {
+      _removedReconnectTimer?.cancel();
+      _removedReconnectTimer = null;
+      if (keyHookAttached) {
+        HardwareKeyboard.instance.removeHandler(_onKeyEvent);
+      }
+      lifecycleListener?.dispose();
+      _releasePushToTalk?.cancel();
+      _releasePushToTalk = null;
       _afkMonitor?.dispose();
       _afkMonitor = null;
       _session?.dispose();
@@ -185,6 +256,17 @@ class VoiceController extends _$VoiceController {
       soundManager.voiceSessionActive = false;
     });
     return const VoiceConnection();
+  }
+
+  /// Grace timer after a `participantRemoved` LiveKit disconnect, cancelled
+  /// if a gateway move, forced disconnect, or local leave lands first.
+  Timer? _removedReconnectTimer;
+
+  /// Our per-participant and per-stream volumes on the server this session is
+  /// pinned to.
+  Map<String, int> _userVolumes(AccordSettings settings) {
+    final key = state.serverKey;
+    return key == null ? const {} : settings.userVolumesFor(key);
   }
 
   /// The client for the connection our voice session is pinned to
@@ -242,6 +324,8 @@ class VoiceController extends _$VoiceController {
     }
 
     _session ??= _buildSession();
+    _removedReconnectTimer?.cancel();
+    _removedReconnectTimer = null;
     _reconnectAttempted = false;
 
     final result = await client.voice.join(
@@ -252,7 +336,7 @@ class VoiceController extends _$VoiceController {
     final info = result.data;
     if (!result.ok || info is! AccordVoiceServerUpdate) {
       state = state.copyWith(
-        error: result.error?.message ?? 'Failed to join voice channel',
+        error: voiceJoinErrorMessage(result.error?.message),
       );
       return;
     }
@@ -272,21 +356,28 @@ class VoiceController extends _$VoiceController {
       serverKey: serverKey,
       sessionState: VoiceSessionState.connecting,
       clearError: true,
+      serverMute: info.voiceState?.mute ?? false,
+      serverDeaf: info.voiceState?.deaf ?? false,
+      suppressed: info.voiceState?.suppress ?? false,
     );
     final settings = ref.read(settingsControllerProvider);
+    _resetPushToTalk(notifySession: false);
+    await _session!.setPushToTalk(settings.pushToTalk);
     // Flag the live call *before* the media session comes up, so no chime can
     // reconfigure the platform audio session underneath it.
     soundManager.voiceSessionActive = true;
     await _session!.connect(
       url,
       token,
-      selfMute: state.selfMute,
+      selfMute: state.selfMute || !state.canSpeak,
       selfDeaf: state.selfDeaf,
       relayOnly: settings.voiceRelayOnly,
       audioInputDeviceId: settings.audioInputDeviceId,
       audioOutputDeviceId: settings.audioOutputDeviceId,
       outputVolume: settings.outputVolume,
       inputVolume: settings.inputVolume,
+      userVolumes: _userVolumes(settings),
+      audio: voiceAudioOptionsOf(settings),
     );
     _applyConnectOutcome();
     if (state.sessionState == VoiceSessionState.failed) return;
@@ -323,7 +414,10 @@ class VoiceController extends _$VoiceController {
   Future<void> _leaveLocked() async {
     final channelId = state.channelId;
     if (channelId == null) return;
+    _removedReconnectTimer?.cancel();
+    _removedReconnectTimer = null;
     _reconnectAttempted = false;
+    _resetPushToTalk(notifySession: false);
     await _session?.disconnect();
     soundManager.voiceSessionActive = false;
     await _client?.voice.leave(channelId);
@@ -336,11 +430,45 @@ class VoiceController extends _$VoiceController {
   void setMute(bool muted) {
     _afkMonitor?.markActivity();
     if (!state.isConnected) return;
+    if (muted) _resetPushToTalk(notifySession: true);
     state = state.copyWith(selfMute: muted);
     soundManager.play(muted ? 'mute' : 'unmute');
     _sendVoiceStateUpdate();
+    // Our own unmute still counts, but the mic stays off until the server
+    // lets us speak again (see [applyServerFlags]).
+    if (!muted && !state.canSpeak) {
+      state = state.copyWith(error: state.speakBlockedReason);
+      return;
+    }
     final session = _session;
     if (session != null) unawaited(_applyMic(session, enabled: !muted));
+  }
+
+  /// Our own voice state changed on the server: a moderator muted or deafened
+  /// us (or lifted it), or the channel's `speak` right changed. LiveKit already
+  /// enforces it; this keeps the bar and the microphone in step.
+  void applyServerFlags(AccordVoiceState vs) {
+    if (!state.isConnected || vs.channelId != state.channelId) return;
+    final couldSpeak = state.canSpeak;
+    final previousReason = state.speakBlockedReason;
+    state = state.copyWith(
+      serverMute: vs.mute,
+      serverDeaf: vs.deaf,
+      suppressed: vs.suppress,
+    );
+    if (state.canSpeak &&
+        previousReason != null &&
+        state.error == previousReason) {
+      state = state.copyWith(clearError: true);
+    }
+    final session = _session;
+    if (session == null || couldSpeak == state.canSpeak) return;
+    if (!state.canSpeak) {
+      state = state.copyWith(error: state.speakBlockedReason);
+      unawaited(session.setMicEnabled(false));
+    } else if (!state.selfMute) {
+      unawaited(_applyMic(session, enabled: true));
+    }
   }
 
   /// Applies a mute toggle to the media session. An *unmute* that fails (the
@@ -417,20 +545,93 @@ class VoiceController extends _$VoiceController {
         fps: settings.screenShareFps,
         bitrate: settings.screenShareBitrate,
         motionPriority: settings.screenShareMotionPriority,
+        withAudio: canShareScreenAudio && settings.screenShareAudio,
       );
       if (started != true) return;
     } else {
       await _session?.setScreenShareEnabled(false);
     }
     state = state.copyWith(selfStream: enable);
+    soundManager.play(enable ? 'stream_start' : 'stream_stop');
     _sendVoiceStateUpdate();
+  }
+
+  /// Whether we are receiving [userId]'s screen share.
+  bool isWatchingStream(String userId) =>
+      _session?.isWatchingStream(userId) ?? false;
+
+  /// Starts or stops receiving [userId]'s screen share.
+  Future<void> setWatchingStream(String userId, bool watch) async {
+    await _session?.setWatchingStream(userId, watch);
+  }
+
+  /// A peer in our channel went live or ended their stream.
+  void _onRemoteStreamChanged(String userId, {required bool started}) {
+    soundManager.play(started ? 'stream_start' : 'stream_stop');
   }
 
   /// Fresh LiveKit credentials arrived over the gateway. Reconnects only when
   /// the session has actually dropped ([needsReconnect]); serialized behind any
-  /// in-flight join.
-  void handleServerUpdate(AccordVoiceServerUpdate info) {
+  /// in-flight join. When [info.moved] is true, follows a moderator move into
+  /// the new channel without leaving voice first.
+  void handleServerUpdate(AccordVoiceServerUpdate info, {String? serverKey}) {
+    if (info.moved) {
+      if (serverKey != null && serverKey != state.serverKey) return;
+      _serialize(() => _followMoveLocked(info));
+      return;
+    }
     _serialize(() => _serverUpdateLocked(info));
+  }
+
+  /// A moderator moved us to another channel: reconnect to the new room with
+  /// the credentials the server sent, without leaving voice on the server
+  /// (it already moved us there).
+  Future<void> _followMoveLocked(AccordVoiceServerUpdate info) async {
+    if (!state.isConnected || info.channelId.isEmpty) return;
+    if (!isMoveForUs(
+      currentChannelId: state.channelId,
+      fromChannelId: info.fromChannelId,
+      toChannelId: info.channelId,
+    )) {
+      return;
+    }
+    final url = info.livekitUrl;
+    final token = info.token;
+    if (url == null || url.isEmpty || token == null || token.isEmpty) return;
+    _removedReconnectTimer?.cancel();
+    _removedReconnectTimer = null;
+    final flags = info.voiceState;
+    state = state.copyWith(
+      channelId: info.channelId,
+      spaceId: info.spaceId.isEmpty ? null : info.spaceId,
+      sessionState: VoiceSessionState.connecting,
+      // Camera and screen share don't follow us into the new room.
+      selfVideo: false,
+      selfStream: false,
+      serverMute: flags?.mute ?? state.serverMute,
+      serverDeaf: flags?.deaf ?? state.serverDeaf,
+      suppressed: flags?.suppress ?? false,
+      clearError: true,
+    );
+    _reconnectAttempted = false;
+    final settings = ref.read(settingsControllerProvider);
+    await _session?.connect(
+      url,
+      token,
+      selfMute: state.selfMute || !state.canSpeak,
+      selfDeaf: state.selfDeaf,
+      relayOnly: settings.voiceRelayOnly,
+      audioInputDeviceId: settings.audioInputDeviceId,
+      audioOutputDeviceId: settings.audioOutputDeviceId,
+      outputVolume: settings.outputVolume,
+      inputVolume: settings.inputVolume,
+      userVolumes: _userVolumes(settings),
+      audio: voiceAudioOptionsOf(settings),
+    );
+    _applyConnectOutcome();
+    if (state.sessionState == VoiceSessionState.failed) return;
+    soundManager.play('voice_join');
+    await _refreshVoiceStates(info.channelId);
   }
 
   Future<void> _serverUpdateLocked(AccordVoiceServerUpdate info) async {
@@ -440,12 +641,19 @@ class VoiceController extends _$VoiceController {
     if (url == null || url.isEmpty || token == null || token.isEmpty) return;
     final sessionState = _session?.state;
     if (sessionState == null || !needsReconnect(sessionState)) return;
+    final settings = ref.read(settingsControllerProvider);
     await _session?.connect(
       url,
       token,
-      selfMute: state.selfMute,
+      selfMute: state.selfMute || !state.canSpeak,
       selfDeaf: state.selfDeaf,
-      relayOnly: ref.read(settingsControllerProvider).voiceRelayOnly,
+      relayOnly: settings.voiceRelayOnly,
+      audioInputDeviceId: settings.audioInputDeviceId,
+      audioOutputDeviceId: settings.audioOutputDeviceId,
+      outputVolume: settings.outputVolume,
+      inputVolume: settings.inputVolume,
+      userVolumes: _userVolumes(settings),
+      audio: voiceAudioOptionsOf(settings),
     );
     _applyConnectOutcome();
     if (state.sessionState == VoiceSessionState.failed) return;
@@ -463,7 +671,10 @@ class VoiceController extends _$VoiceController {
   Future<void> _forcedDisconnectLocked(String? leftChannel) async {
     if (!state.isConnected) return;
     if (leftChannel != null && state.channelId != leftChannel) return;
+    _removedReconnectTimer?.cancel();
+    _removedReconnectTimer = null;
     _reconnectAttempted = false;
+    _resetPushToTalk(notifySession: false);
     await _session?.disconnect();
     soundManager.voiceSessionActive = false;
     state = const VoiceConnection();
@@ -473,8 +684,143 @@ class VoiceController extends _$VoiceController {
   VoiceSession _buildSession() => VoiceSession()
     ..onChanged = _onSessionChanged
     ..onTracksChanged = _onSessionTracksChanged
+    ..onRemoteStreamChanged = _onRemoteStreamChanged
     ..onStateChanged = _onSessionStateChanged
-    ..onDisconnected = _onSessionDisconnected;
+    ..onDisconnected = _onSessionDisconnected
+    ..setPushToTalk(ref.read(settingsControllerProvider).pushToTalk);
+
+  /// Pending close of the push-to-talk mic after release.
+  Timer? _releasePushToTalk;
+
+  bool _pttKeyHeld = false;
+  bool _pttButtonHeld = false;
+
+  /// Hooks [_onKeyEvent] into the app-wide keyboard. Returns false where no
+  /// services binding exists (pure-Dart tests), which have no keyboard anyway.
+  bool _attachKeyHook() {
+    try {
+      HardwareKeyboard.instance.addHandler(_onKeyEvent);
+      return true;
+    } on FlutterError {
+      return false;
+    }
+  }
+
+  /// Releases a held keyboard push-to-talk key if the app loses focus, since
+  /// the OS may swallow the matching key-up event while unfocused.
+  AppLifecycleListener? _attachLifecycleListener() {
+    try {
+      return AppLifecycleListener(
+        onStateChange: (lifecycleState) {
+          if (lifecycleState != AppLifecycleState.resumed && _pttKeyHeld) {
+            _pttKeyHeld = false;
+            _syncPushToTalkPressed();
+          }
+        },
+      );
+    } on FlutterError {
+      return null;
+    }
+  }
+
+  bool _isTextInputFocused() {
+    try {
+      final context = FocusManager.instance.primaryFocus?.context;
+      if (context == null) return false;
+      return context.widget is EditableText ||
+          context.findAncestorWidgetOfExactType<EditableText>() != null;
+    } on FlutterError {
+      return false;
+    }
+  }
+
+  /// Global key hook for push-to-talk. Never consumes the event, so the key
+  /// still behaves normally in text fields; non-modifier keys are suppressed
+  /// while a text input has focus.
+  bool _onKeyEvent(KeyEvent event) {
+    if (event is KeyRepeatEvent || !state.isConnected) return false;
+    final settings = ref.read(settingsControllerProvider);
+    if (!settings.pushToTalk ||
+        event.physicalKey.usbHidUsage != settings.pushToTalkKey) {
+      return false;
+    }
+    if (event is KeyDownEvent) {
+      if (!shouldTriggerPushToTalkKeyDown(
+        usbHidUsage: event.physicalKey.usbHidUsage,
+        textInputFocused: _isTextInputFocused(),
+      )) {
+        return false;
+      }
+      if (!_pttKeyHeld) {
+        _pttKeyHeld = true;
+        _syncPushToTalkPressed();
+      }
+    } else if (event is KeyUpEvent) {
+      if (_pttKeyHeld) {
+        _pttKeyHeld = false;
+        _syncPushToTalkPressed();
+      }
+    }
+    return false;
+  }
+
+  /// Hold-to-talk button pressed or released. Releasing keeps the mic open for
+  /// [pushToTalkReleaseDelay] so the last word isn't clipped.
+  void setPushToTalkPressed(bool pressed) {
+    _pttButtonHeld = pressed;
+    _syncPushToTalkPressed();
+  }
+
+  void _syncPushToTalkPressed() {
+    final session = _session;
+    final enabled = ref.read(settingsControllerProvider).pushToTalk;
+    if (!state.isConnected || state.selfMute || !enabled) {
+      _resetPushToTalk(notifySession: session != null);
+      return;
+    }
+    final held = _pttKeyHeld || _pttButtonHeld;
+    if (held) {
+      _releasePushToTalk?.cancel();
+      _releasePushToTalk = null;
+      _afkMonitor?.markActivity();
+      if (!state.pushToTalkActive) {
+        state = state.copyWith(pushToTalkActive: true);
+      }
+      if (session != null) {
+        unawaited(session.setPushToTalkPressed(true));
+      }
+    } else {
+      if (!state.pushToTalkActive && _releasePushToTalk == null) return;
+      _releasePushToTalk?.cancel();
+      _releasePushToTalk = Timer(pushToTalkReleaseDelay, () {
+        _releasePushToTalk = null;
+        if (!state.isConnected) return;
+        if (state.pushToTalkActive) {
+          state = state.copyWith(pushToTalkActive: false);
+        }
+        final current = _session;
+        if (current != null) {
+          unawaited(current.setPushToTalkPressed(false));
+        }
+      });
+    }
+  }
+
+  void _resetPushToTalk({required bool notifySession}) {
+    _releasePushToTalk?.cancel();
+    _releasePushToTalk = null;
+    _pttKeyHeld = false;
+    _pttButtonHeld = false;
+    if (state.pushToTalkActive) {
+      state = state.copyWith(pushToTalkActive: false);
+    }
+    if (notifySession) {
+      final session = _session;
+      if (session != null) {
+        unawaited(session.setPushToTalkPressed(false));
+      }
+    }
+  }
 
   /// High-frequency speaker churn (many times per second while anyone talks):
   /// only push a new state when the speaking set actually changed.
@@ -503,12 +849,33 @@ class VoiceController extends _$VoiceController {
     state = state.copyWith(sessionState: sessionState);
   }
 
-  void _onSessionDisconnected({required bool intentional}) {
+  void _onSessionDisconnected({
+    required bool intentional,
+    bool removed = false,
+  }) {
     if (!shouldAutoReconnect(
       intentional: intentional,
       stillConnected: state.isConnected,
       alreadyAttempted: _reconnectAttempted,
     )) {
+      return;
+    }
+    if (removed) {
+      // The server pulled us out of the room: a move or a disconnect is on its
+      // way over the gateway. Give it a moment before falling back to a
+      // reconnect, which would otherwise put us back where we were.
+      final channelBefore = state.channelId;
+      state = state.copyWith(sessionState: VoiceSessionState.reconnecting);
+      _removedReconnectTimer?.cancel();
+      _removedReconnectTimer = Timer(removedReconnectGrace, () {
+        _removedReconnectTimer = null;
+        if (!ref.mounted ||
+            !state.isConnected ||
+            state.channelId != channelBefore) {
+          return;
+        }
+        _serialize(_reconnectLocked);
+      });
       return;
     }
     // LiveKit gave up its own retries. Rather than wait on a gateway push that
@@ -553,17 +920,27 @@ class VoiceController extends _$VoiceController {
       );
       return;
     }
+    final flags = info.voiceState;
+    if (flags != null) {
+      state = state.copyWith(
+        serverMute: flags.mute,
+        serverDeaf: flags.deaf,
+        suppressed: flags.suppress,
+      );
+    }
     final settings = ref.read(settingsControllerProvider);
     await _session?.connect(
       url,
       token,
-      selfMute: state.selfMute,
+      selfMute: state.selfMute || !state.canSpeak,
       selfDeaf: state.selfDeaf,
       relayOnly: settings.voiceRelayOnly,
       audioInputDeviceId: settings.audioInputDeviceId,
       audioOutputDeviceId: settings.audioOutputDeviceId,
       outputVolume: settings.outputVolume,
       inputVolume: settings.inputVolume,
+      userVolumes: _userVolumes(settings),
+      audio: voiceAudioOptionsOf(settings),
     );
     _applyConnectOutcome();
     if (state.sessionState == VoiceSessionState.failed) return;
@@ -606,10 +983,11 @@ class VoiceController extends _$VoiceController {
   /// even with no keyboard/mouse input. Muted means no input by definition.
   bool _micActive() {
     final session = _session;
-    if (session == null || state.selfMute) return false;
+    if (session == null || state.selfMute || !state.canSpeak) return false;
+    final settings = ref.read(settingsControllerProvider);
+    if (settings.pushToTalk && !state.pushToTalkActive) return false;
     if (session.localIsSpeaking) return true;
-    final threshold = ref.read(settingsControllerProvider).speakingThreshold;
-    return session.localAudioLevel >= threshold;
+    return session.localAudioLevel >= settings.speakingThreshold;
   }
 
   void _onAfkChanged(bool afk) {
