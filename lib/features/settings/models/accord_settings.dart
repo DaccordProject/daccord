@@ -136,6 +136,7 @@ class AccordSettings {
     this.showEmbeds = true,
     this.closeToTray = true,
     this.convertEmoticons = true,
+    this.streamerMode = false,
     this.emojiSkinTone = 0,
     this.reducedMotion = false,
     this.uiSaturation = 1.0,
@@ -377,6 +378,10 @@ class AccordSettings {
   /// Discord; see `applyEmoticons` in the messaging feature.
   final bool convertEmoticons;
 
+  /// Streamer mode: hides private details (notes, invite codes) and silences
+  /// notifications and message chimes while streaming or sharing the screen.
+  final bool streamerMode;
+
   /// Default skin tone for the emoji picker and `:shortcode:` suggestions:
   /// 0 = none (yellow), 1–5 = light → dark.
   final int emojiSkinTone;
@@ -484,6 +489,7 @@ class AccordSettings {
     bool? showEmbeds,
     bool? closeToTray,
     bool? convertEmoticons,
+    bool? streamerMode,
     int? emojiSkinTone,
     bool? reducedMotion,
     double? uiSaturation,
@@ -562,6 +568,7 @@ class AccordSettings {
       showEmbeds: showEmbeds ?? this.showEmbeds,
       closeToTray: closeToTray ?? this.closeToTray,
       convertEmoticons: convertEmoticons ?? this.convertEmoticons,
+      streamerMode: streamerMode ?? this.streamerMode,
       emojiSkinTone: emojiSkinTone ?? this.emojiSkinTone,
       reducedMotion: reducedMotion ?? this.reducedMotion,
       uiSaturation: uiSaturation ?? this.uiSaturation,
@@ -805,6 +812,7 @@ class AccordSettings {
     'showEmbeds': showEmbeds,
     'closeToTray': closeToTray,
     'convertEmoticons': convertEmoticons,
+    'streamerMode': streamerMode,
     'emojiSkinTone': emojiSkinTone,
     'reducedMotion': reducedMotion,
     'uiSaturation': uiSaturation,
@@ -933,6 +941,7 @@ class AccordSettings {
       showEmbeds: json['showEmbeds'] as bool? ?? true,
       closeToTray: json['closeToTray'] as bool? ?? true,
       convertEmoticons: json['convertEmoticons'] as bool? ?? true,
+      streamerMode: json['streamerMode'] as bool? ?? false,
       emojiSkinTone: ((json['emojiSkinTone'] as num?)?.toInt() ?? 0).clamp(
         0,
         5,

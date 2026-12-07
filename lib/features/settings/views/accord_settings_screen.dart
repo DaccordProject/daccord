@@ -531,6 +531,16 @@ class _AccessibilitySection extends StatelessWidget {
       children: [
         SectionHeader('Accessibility'),
         SwitchListTile(
+          key: const Key('settings-streamer-mode'),
+          title: const Text('Streamer mode'),
+          subtitle: const Text(
+            'Hide your notes and invite codes and silence notifications '
+            'while you stream or share your screen',
+          ),
+          value: settings.streamerMode,
+          onChanged: controller.setStreamerMode,
+        ),
+        SwitchListTile(
           key: const Key('settings-reduced-motion'),
           title: const Text('Reduced motion'),
           subtitle: const Text('Minimise UI animations'),
@@ -827,7 +837,7 @@ class _AccountSection extends StatelessWidget {
         ListTile(
           leading: Icon(Icons.edit_outlined, color: colors.dirtyWhite),
           title: const Text('Edit profile'),
-          subtitle: const Text('Display name, bio, avatar'),
+          subtitle: const Text('Display name, pronouns, bio, theme, avatar'),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => showAccordProfileEdit(context),
         ),

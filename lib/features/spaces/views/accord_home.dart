@@ -21,6 +21,8 @@ import 'package:bonfire/features/channels/utils/channel_sort.dart';
 import 'package:bonfire/features/developer/services/mcp_home_bridge.dart';
 import 'package:bonfire/features/member/controllers/accord_members.dart';
 import 'package:bonfire/features/member/views/accord_member_list.dart';
+import 'package:bonfire/features/member/views/profile_extras.dart'
+    show StreamerModeBar;
 import 'package:bonfire/features/member/views/remote_origin_badge.dart';
 import 'package:bonfire/features/onboarding/models/onboarding_step.dart';
 import 'package:bonfire/features/onboarding/views/onboarding_anchors.dart';
@@ -1115,6 +1117,7 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
         const UpdateBanner(),
         const WebUpdatePrompt(),
         const RolePreviewBanner(),
+        const StreamerModeBar(safeTop: true),
         Expanded(child: body),
       ],
     );

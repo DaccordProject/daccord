@@ -36,6 +36,7 @@ import '../rest/endpoints/members_api.dart';
 import '../rest/endpoints/messages_api.dart';
 import '../rest/endpoints/experiences_api.dart';
 import '../rest/endpoints/polls_api.dart';
+import '../rest/endpoints/profiles_api.dart';
 import '../rest/endpoints/reactions_api.dart';
 import '../rest/endpoints/reports_api.dart';
 import '../rest/endpoints/roles_api.dart';
@@ -87,6 +88,7 @@ class AccordClient {
   late final DirectoryApi directory;
   late final FederationApi federation;
   late final AutomodApi automod;
+  late final ProfilesApi profiles;
   late final StickersApi stickers;
   late final InteractionsApi interactions;
   late final EventsApi events;
@@ -153,6 +155,7 @@ class AccordClient {
     directory = DirectoryApi(rest);
     federation = FederationApi(rest);
     automod = AutomodApi(rest);
+    profiles = ProfilesApi(rest);
     stickers = StickersApi(rest);
     interactions = InteractionsApi(rest);
     events = EventsApi(rest);

@@ -45,6 +45,8 @@ class MessageNotificationGate {
   /// A DM is addressed to you by definition, so it notifies without needing an
   /// `@mention`; an explicit per-channel `'mentions'` level still
   /// narrows it back to mention-only, and `'nothing'` still silences it.
+  /// [streamerMode] mirrors `AccordSettings.streamerMode`: when true, all
+  /// message notifications are suppressed while streaming or screen sharing.
   static bool shouldNotify({
     required bool notificationsEnabled,
     required bool suppressEveryone,
@@ -56,8 +58,9 @@ class MessageNotificationGate {
     bool spaceMuted = false,
     String? channelLevel,
     bool isDirectMessage = false,
+    bool streamerMode = false,
   }) {
-    if (!notificationsEnabled) return false;
+    if (!notificationsEnabled || streamerMode) return false;
     if (isOwnMessage) return false;
     if (fromBlockedUser) return false;
     if (isVisibleChannel) return false;

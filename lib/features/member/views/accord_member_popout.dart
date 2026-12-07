@@ -5,12 +5,16 @@ import 'package:bonfire/shared/utils/server_timestamp.dart';
 import 'package:bonfire/shared/utils/ban_dialog.dart';
 import 'package:bonfire/shared/utils/confirm_dialog.dart';
 import 'package:bonfire/shared/utils/client_access.dart';
+import 'package:bonfire/shared/utils/platform.dart';
+import 'package:bonfire/shared/utils/responsive_dialog.dart';
 import 'package:bonfire/shared/utils/text_prompt_dialog.dart';
 import 'package:bonfire/features/events/controllers/presence.dart';
 import 'package:bonfire/features/member/controllers/accord_members.dart';
+import 'package:bonfire/features/member/controllers/profile_extras.dart';
 import 'package:bonfire/features/member/utils/member_display.dart';
 import 'package:bonfire/features/member/utils/permissions.dart';
 import 'package:bonfire/features/member/views/accord_member_avatar.dart';
+import 'package:bonfire/features/member/views/profile_extras.dart';
 import 'package:bonfire/features/member/views/remote_origin_badge.dart';
 import 'package:bonfire/features/spaces/controllers/spaces.dart';
 import 'package:bonfire/features/user/controllers/accord_users.dart';
@@ -382,17 +386,42 @@ class _MemberPopoutState extends ConsumerState<_MemberPopout> {
         .sortedBy<num>((r) => -r.position);
     final memberRoleIds = member?.roles ?? const <String>[];
 
+    final extras = ref
+        .watch(profileExtrasProvider(_serverKey, widget.userId))
+        .asData
+        ?.value;
+    final cardTheme = ProfileCardTheme.resolve(
+      extras: extras,
+      baseSurface: colors.foreground,
+      brightness: Theme.of(context).brightness,
+      colors: colors,
+    );
+    final readableNameColor = ensureReadableNameColor(
+      nameColor,
+      cardTheme.surface,
+    );
+    final isDesktop = shouldUseDesktopLayout(context);
+
     return Dialog(
-      backgroundColor: colors.foreground,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      backgroundColor: cardTheme.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: cardTheme.borderColor != null
+            ? BorderSide(color: cardTheme.borderColor!, width: 1.5)
+            : BorderSide.none,
+      ),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 360),
+        constraints: dialogConstraints(
+          context,
+          maxWidth: isDesktop ? 380 : 360,
+        ),
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
+          padding: EdgeInsets.all(isDesktop ? 20 : 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              ProfileThemeBand(serverKey: _serverKey, userId: widget.userId),
               _ProfileHeader(
                 name: name,
                 username: username,
@@ -402,9 +431,18 @@ class _MemberPopoutState extends ConsumerState<_MemberPopout> {
                   widget.userId,
                 ),
                 status: status,
-                nameColor: nameColor,
+                nameColor: readableNameColor,
+                foregroundColor: cardTheme.foreground,
+                mutedColor: cardTheme.mutedForeground,
                 customStatus: customStatus,
                 remoteDomain: remoteDomain,
+              ),
+              ProfileExtrasSection(
+                serverKey: _serverKey,
+                userId: widget.userId,
+                isSelf: isSelf,
+                bio: member?.user?.bio ?? cachedUser?.bio,
+                cardTheme: cardTheme,
               ),
               if (timedOut) ...[
                 const SizedBox(height: 12),
@@ -417,6 +455,8 @@ class _MemberPopoutState extends ConsumerState<_MemberPopout> {
                   member: member,
                   roles: roles,
                   memberRoleIds: memberRoleIds,
+                  foregroundColor: cardTheme.foreground,
+                  mutedColor: cardTheme.mutedForeground,
                 ),
               if (canManageRoles &&
                   member != null &&
@@ -425,6 +465,7 @@ class _MemberPopoutState extends ConsumerState<_MemberPopout> {
                   roles: assignableRoles,
                   memberRoleIds: memberRoleIds,
                   enabled: !_busy,
+                  mutedColor: cardTheme.mutedForeground,
                   onToggle: (role, add) => _toggleRole(member, role, add),
                 ),
               if (canEditNickname && member != null) ...[
@@ -434,13 +475,13 @@ class _MemberPopoutState extends ConsumerState<_MemberPopout> {
                   label: (member.nickname ?? '').isEmpty
                       ? 'Set nickname'
                       : 'Edit nickname',
-                  color: colors.dirtyWhite,
+                  color: cardTheme.foreground,
                   onTap: _busy ? null : () => _editNickname(member),
                 ),
               ],
               if (canKick || canBan || canTimeout) ...[
                 const SizedBox(height: 16),
-                Divider(color: colors.background, height: 1),
+                Divider(color: cardTheme.dividerColor, height: 1),
                 const SizedBox(height: 12),
                 _ModerationActions(
                   canKick: canKick,
@@ -524,6 +565,8 @@ class _ProfileHeader extends StatelessWidget {
     required this.avatarBackgroundColor,
     required this.status,
     required this.nameColor,
+    required this.foregroundColor,
+    required this.mutedColor,
     required this.customStatus,
     required this.remoteDomain,
   });
@@ -534,13 +577,14 @@ class _ProfileHeader extends StatelessWidget {
   final Color avatarBackgroundColor;
   final String status;
   final Color? nameColor;
+  final Color foregroundColor;
+  final Color mutedColor;
   final String? customStatus;
   final String? remoteDomain;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colors = BonfireThemeExtension.of(context);
     return Row(
       children: [
         AccordMemberAvatar(
@@ -557,26 +601,28 @@ class _ProfileHeader extends StatelessWidget {
             children: [
               Text(
                 name,
-                style: theme.textTheme.titleMedium!.copyWith(color: nameColor),
+                style: theme.textTheme.titleMedium!.copyWith(
+                  color: nameColor ?? foregroundColor,
+                ),
                 overflow: TextOverflow.ellipsis,
               ),
               if (username != null)
                 Text(
                   '@$username',
                   style: theme.textTheme.bodySmall!.copyWith(
-                    color: colors.gray,
+                    color: mutedColor,
                   ),
                 ),
               Text(
                 _statusLabel(status),
-                style: theme.textTheme.bodySmall!.copyWith(color: colors.gray),
+                style: theme.textTheme.bodySmall!.copyWith(color: mutedColor),
               ),
               if (customStatus != null) ...[
                 const SizedBox(height: 2),
                 Text(
                   customStatus!,
                   style: theme.textTheme.bodyMedium!.copyWith(
-                    color: colors.dirtyWhite,
+                    color: foregroundColor,
                   ),
                 ),
               ],
@@ -639,16 +685,19 @@ class _MembershipInfo extends StatelessWidget {
     required this.member,
     required this.roles,
     required this.memberRoleIds,
+    required this.foregroundColor,
+    required this.mutedColor,
   });
 
   final AccordMember member;
   final List<AccordRole> roles;
   final List<String> memberRoleIds;
+  final Color foregroundColor;
+  final Color mutedColor;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colors = BonfireThemeExtension.of(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -657,7 +706,7 @@ class _MembershipInfo extends StatelessWidget {
           const SizedBox(height: 12),
           Text(
             'Member since ${_date(member.joinedAt)}',
-            style: theme.textTheme.bodySmall!.copyWith(color: colors.gray),
+            style: theme.textTheme.bodySmall!.copyWith(color: mutedColor),
           ),
         ],
         if (memberRoleIds.isNotEmpty) ...[
@@ -665,7 +714,7 @@ class _MembershipInfo extends StatelessWidget {
           Text(
             'ROLES',
             style: theme.textTheme.labelSmall!.copyWith(
-              color: colors.gray,
+              color: mutedColor,
               fontWeight: FontWeight.bold,
             ),
           ),
@@ -676,7 +725,7 @@ class _MembershipInfo extends StatelessWidget {
             children: [
               for (final id in memberRoleIds)
                 if (roles.firstWhereOrNull((r) => r.id == id) case final role?)
-                  _RoleChip(role: role),
+                  _RoleChip(role: role, labelColor: foregroundColor),
             ],
           ),
         ],
@@ -693,14 +742,14 @@ class _MembershipInfo extends StatelessWidget {
 }
 
 class _RoleChip extends StatelessWidget {
-  const _RoleChip({required this.role});
+  const _RoleChip({required this.role, required this.labelColor});
 
   final AccordRole role;
+  final Color labelColor;
 
   @override
   Widget build(BuildContext context) {
-    final colors = BonfireThemeExtension.of(context);
-    final color = accordRoleColor(role.color) ?? colors.dirtyWhite;
+    final color = accordRoleColor(role.color) ?? labelColor;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
@@ -721,7 +770,7 @@ class _RoleChip extends StatelessWidget {
             role.name,
             style: Theme.of(
               context,
-            ).textTheme.bodySmall!.copyWith(color: colors.dirtyWhite),
+            ).textTheme.bodySmall!.copyWith(color: labelColor),
           ),
         ],
       ),
@@ -734,18 +783,19 @@ class _RoleEditor extends StatelessWidget {
     required this.roles,
     required this.memberRoleIds,
     required this.enabled,
+    required this.mutedColor,
     required this.onToggle,
   });
 
   final List<AccordRole> roles;
   final List<String> memberRoleIds;
   final bool enabled;
+  final Color mutedColor;
   final void Function(AccordRole role, bool add) onToggle;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colors = BonfireThemeExtension.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -753,7 +803,7 @@ class _RoleEditor extends StatelessWidget {
         Text(
           'ASSIGN ROLES',
           style: theme.textTheme.labelSmall!.copyWith(
-            color: colors.gray,
+            color: mutedColor,
             fontWeight: FontWeight.bold,
           ),
         ),

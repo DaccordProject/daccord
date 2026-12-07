@@ -7,6 +7,8 @@ import 'package:bonfire/features/authentication/repositories/accord_auth.dart';
 import 'package:bonfire/features/member/controllers/accord_members.dart';
 import 'package:bonfire/features/member/views/accord_member_popout.dart';
 import 'package:bonfire/features/server/models/accord_server.dart';
+import 'package:bonfire/features/settings/controllers/settings.dart';
+import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/spaces/controllers/spaces.dart';
 import 'package:bonfire/features/user/views/friend_action_button.dart';
 import 'package:bonfire/theme/app_theme.dart';
@@ -33,6 +35,11 @@ class _FakeSpaces extends SpacesController {
 
   @override
   List<AccordSpace>? build() => _spaces;
+}
+
+class _FakeSettings extends SettingsController {
+  @override
+  AccordSettings build() => const AccordSettings();
 }
 
 http.Response _json(Object body, [int status = 200]) => http.Response(
@@ -128,6 +135,7 @@ void main() {
         spacesControllerProvider.overrideWith(
           () => _FakeSpaces([AccordSpace(id: 'space1', name: 'General')]),
         ),
+        settingsControllerProvider.overrideWith(_FakeSettings.new),
       ],
     );
     addTearDown(container.dispose);
@@ -351,13 +359,19 @@ void main() {
     final selfHarness = makeHarness(members: members);
     await openPopout(selfHarness.container, 'me');
     expect(find.byKey(const Key('profile-friend-action')), findsNothing);
-    expect(selfHarness.requests, isEmpty);
+    expect(
+      selfHarness.requests.where((r) => r.url.path.contains('/relationships')),
+      isEmpty,
+    );
 
     // Bot member hides friend button.
     final botHarness = makeHarness(members: members);
     await openPopout(botHarness.container, 'bot1');
     expect(find.byKey(const Key('profile-friend-action')), findsNothing);
-    expect(botHarness.requests, isEmpty);
+    expect(
+      botHarness.requests.where((r) => r.url.path.contains('/relationships')),
+      isEmpty,
+    );
 
     // Webhook / unresolved author (not a member, /users/<id> 404) hides friend button.
     final webhookHarness = makeHarness(members: members);
