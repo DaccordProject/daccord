@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:bonfire/features/profiles/services/profile_store.dart';
 import 'package:bonfire/features/settings/models/accord_settings.dart';
+import 'package:bonfire/features/settings/models/custom_keybind.dart';
 import 'package:bonfire/features/spaces/models/space_folder.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
 import 'package:bonfire/shared/models/server_entity_key.dart';
@@ -134,8 +135,8 @@ class SettingsController extends _$SettingsController {
     _update(state.copyWith(videoFps: fps));
   }
 
-  /// Sets the screen-share capture resolution index (0 = 720p, 1 = 1080p,
-  /// 2 = 1440p). Independent of the camera resolution.
+  /// Sets the screen-share capture resolution index (0 = 480p, 1 = 720p,
+  /// 2 = 1080p, 3 = 1440p, 4 = 2160p). Independent of the camera resolution.
   void setScreenShareResolution(int index) => _update(
     state.copyWith(
       screenShareResolution: index.clamp(
@@ -168,6 +169,35 @@ class SettingsController extends _$SettingsController {
 
   void setVoiceRelayOnly(bool enabled) =>
       _update(state.copyWith(voiceRelayOnly: enabled));
+
+  void setPushToTalk(bool enabled) =>
+      _update(state.copyWith(pushToTalk: enabled));
+
+  /// Binds push-to-talk to the physical key [usbHidUsage], shown as [label].
+  void setPushToTalkKey(int usbHidUsage, String label) {
+    final trimmed = label.trim();
+    _update(
+      state.copyWith(
+        pushToTalkKey: usbHidUsage,
+        pushToTalkKeyLabel: trimmed.isEmpty ? '?' : trimmed,
+      ),
+    );
+  }
+
+  void setScreenShareAudio(bool enabled) =>
+      _update(state.copyWith(screenShareAudio: enabled));
+
+  void setVoiceNoiseSuppression(bool enabled) =>
+      _update(state.copyWith(voiceNoiseSuppression: enabled));
+
+  void setVoiceEchoCancellation(bool enabled) =>
+      _update(state.copyWith(voiceEchoCancellation: enabled));
+
+  void setVoiceAutoGainControl(bool enabled) =>
+      _update(state.copyWith(voiceAutoGainControl: enabled));
+
+  void setVoiceHighQualityAudio(bool enabled) =>
+      _update(state.copyWith(voiceHighQualityAudio: enabled));
 
   void setInputVolume(int volume) =>
       _update(state.copyWith(inputVolume: volume.clamp(0, 200)));
@@ -220,8 +250,47 @@ class SettingsController extends _$SettingsController {
     _update(state.copyWith(channelNotifications: next));
   }
 
+  /// Sets how loud [userId] sounds to us on [serverKey] (0–200 %). Setting the
+  /// default (100 %) drops the override so the stored map stays small.
+  void setUserVolume(String serverKey, String userId, int volume) {
+    final key = ServerEntityKey(serverKey, userId).encoded;
+    final clamped = volume.clamp(0, AccordSettings.maxUserVolume);
+    final next = Map<String, int>.from(state.userVolumes);
+    if (clamped == AccordSettings.defaultUserVolume) {
+      if (!next.containsKey(key)) return;
+      next.remove(key);
+    } else {
+      if (next[key] == clamped) return;
+      next[key] = clamped;
+    }
+    _update(state.copyWith(userVolumes: next));
+  }
+
+  /// Mutes or unmutes [userId] for us only ("Mute for me" / "Mute stream").
+  void setUserLocallyMuted(String serverKey, String userId, bool muted) {
+    final key = ServerEntityKey(serverKey, userId).encoded;
+    final current = state.locallyMutedUsers;
+    if (current.contains(key) == muted) return;
+    _update(
+      state.copyWith(
+        locallyMutedUsers: muted
+            ? [...current, key]
+            : current.where((k) => k != key).toList(),
+      ),
+    );
+  }
+
+  /// Restores [userId]'s default volume and unmutes them.
+  void resetUserVolume(String serverKey, String userId) {
+    setUserVolume(serverKey, userId, AccordSettings.defaultUserVolume);
+    setUserLocallyMuted(serverKey, userId, false);
+  }
+
   void setShowEmbeds(bool enabled) =>
       _update(state.copyWith(showEmbeds: enabled));
+
+  void setCloseToTray(bool enabled) =>
+      _update(state.copyWith(closeToTray: enabled));
 
   void setCompactMode(bool enabled) =>
       _update(state.copyWith(compactMode: enabled));
@@ -231,6 +300,20 @@ class SettingsController extends _$SettingsController {
 
   void setReducedMotion(bool enabled) =>
       _update(state.copyWith(reducedMotion: enabled));
+
+  void setUiSaturation(double value) =>
+      _update(state.copyWith(uiSaturation: value.clamp(0.0, 1.0).toDouble()));
+
+  /// Switches one named sound on or off (see `SoundManager.userSounds`).
+  void setSoundEnabled(String name, bool enabled) {
+    final disabled = {...state.disabledSounds};
+    if (enabled) {
+      disabled.remove(name);
+    } else {
+      disabled.add(name);
+    }
+    _update(state.copyWith(disabledSounds: disabled.toList()..sort()));
+  }
 
   void setUiScale(double scale) => _update(
     state.copyWith(
@@ -248,6 +331,13 @@ class SettingsController extends _$SettingsController {
         AccordSettings.maxChannelListWidth,
       ),
     ),
+  );
+
+  void setKeybinds(List<CustomKeybind> keybinds) =>
+      _update(state.copyWith(keybinds: List.unmodifiable(keybinds)));
+
+  void setDisabledDefaultKeybinds(Iterable<String> actions) => _update(
+    state.copyWith(disabledDefaultKeybinds: List.unmodifiable(actions.toSet())),
   );
 
   // ── Rail ordering & folders ───────────────────────────────────────────────

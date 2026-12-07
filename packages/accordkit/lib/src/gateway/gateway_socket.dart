@@ -13,6 +13,7 @@ import '../models/message.dart';
 import '../models/presence.dart';
 import '../models/sound.dart';
 import '../models/space.dart';
+import '../models/sticker.dart';
 import '../models/user.dart';
 import '../models/voice_server_update.dart';
 import '../models/voice_state.dart';
@@ -163,6 +164,10 @@ class GatewaySocket {
   late final _emojiUpdate = _ctrl<Map<String, dynamic>>();
   late final _emojiDelete = _ctrl<Map<String, dynamic>>();
 
+  late final _stickerCreate = _ctrl<AccordSticker>();
+  late final _stickerUpdate = _ctrl<AccordSticker>();
+  late final _stickerDelete = _ctrl<Map<String, dynamic>>();
+
   late final _soundboardCreate = _ctrl<AccordSound>();
   late final _soundboardUpdate = _ctrl<AccordSound>();
   late final _soundboardDelete = _ctrl<Map<String, dynamic>>();
@@ -258,6 +263,10 @@ class GatewaySocket {
   Stream<Map<String, dynamic>> get onEmojiCreate => _emojiCreate.stream;
   Stream<Map<String, dynamic>> get onEmojiUpdate => _emojiUpdate.stream;
   Stream<Map<String, dynamic>> get onEmojiDelete => _emojiDelete.stream;
+
+  Stream<AccordSticker> get onStickerCreate => _stickerCreate.stream;
+  Stream<AccordSticker> get onStickerUpdate => _stickerUpdate.stream;
+  Stream<Map<String, dynamic>> get onStickerDelete => _stickerDelete.stream;
 
   Stream<AccordSound> get onSoundboardCreate => _soundboardCreate.stream;
   Stream<AccordSound> get onSoundboardUpdate => _soundboardUpdate.stream;
@@ -865,6 +874,15 @@ class GatewaySocket {
         break;
       case 'emoji.delete':
         _emojiDelete.add(data);
+        break;
+      case 'sticker.create':
+        _stickerCreate.add(AccordSticker.fromJson(data));
+        break;
+      case 'sticker.update':
+        _stickerUpdate.add(AccordSticker.fromJson(data));
+        break;
+      case 'sticker.delete':
+        _stickerDelete.add(data);
         break;
       case 'soundboard.create':
         _soundboardCreate.add(AccordSound.fromJson(data));

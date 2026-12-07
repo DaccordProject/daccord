@@ -158,7 +158,9 @@ class _ChannelTileState extends ConsumerState<_ChannelTile> {
   /// succession can't be mistaken for a double-click.
   DateTime? _lastTapAt;
 
-  bool get _isVoice => widget.channel.type == 'voice';
+  bool get _isVoice => isVoiceChannelType(widget.channel.type);
+
+  bool get _isStage => widget.channel.type == 'stage';
 
   bool get _connectedHere =>
       ref.read(voiceControllerProvider).channelId == widget.channel.id;
@@ -200,7 +202,7 @@ class _ChannelTileState extends ConsumerState<_ChannelTile> {
       leadingEntries: [
         if (_isVoice && !connected)
           AccordMenuEntry(
-            label: 'Join Voice',
+            label: _isStage ? 'Join Stage' : 'Join Voice',
             icon: Icons.call,
             onSelected: _joinVoice,
           ),
@@ -221,6 +223,8 @@ class _ChannelTileState extends ConsumerState<_ChannelTile> {
     switch (widget.channel.type) {
       case 'voice':
         return Icons.volume_up;
+      case 'stage':
+        return Icons.podcasts;
       case 'forum':
         return Icons.forum;
       case 'announcement':
@@ -236,7 +240,7 @@ class _ChannelTileState extends ConsumerState<_ChannelTile> {
   Widget build(BuildContext context) {
     final colors = BonfireThemeExtension.of(context);
     final channel = widget.channel;
-    final isVoice = channel.type == 'voice';
+    final isVoice = isVoiceChannelType(channel.type);
     final enabled =
         isVoice ||
         channel.type == 'arcade' ||
@@ -334,12 +338,17 @@ class _ChannelTileState extends ConsumerState<_ChannelTile> {
                       spaceId: widget.spaceId!,
                       channelId: channel.id,
                     )
-                  else if (isVoice && voiceCount > 0)
+                  else if (isVoice &&
+                      voiceOccupancyLabel(voiceCount, channel.userLimit) !=
+                          null)
                     Text(
-                      '$voiceCount',
-                      style: Theme.of(
-                        context,
-                      ).textTheme.labelSmall!.copyWith(color: colors.gray),
+                      voiceOccupancyLabel(voiceCount, channel.userLimit)!,
+                      key: const Key('voice-channel-occupancy'),
+                      style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                        color: isVoiceChannelFull(voiceCount, channel.userLimit)
+                            ? colors.red
+                            : colors.gray,
+                      ),
                     )
                   else if (mentions > 0)
                     _MentionBadge(count: mentions)
@@ -362,7 +371,7 @@ class _ChannelTileState extends ConsumerState<_ChannelTile> {
                       widget.spaceId != null) ...[
                     const SizedBox(width: 4),
                     Tooltip(
-                      message: 'Join Voice',
+                      message: _isStage ? 'Join Stage' : 'Join Voice',
                       child: InkWell(
                         onTap: _joinVoice,
                         child: Icon(Icons.call, size: 14, color: colors.green),
@@ -385,7 +394,7 @@ class _ChannelTileState extends ConsumerState<_ChannelTile> {
     );
 
     if (!isVoice) return tileRow;
-    return OnboardingAnchor(
+    final voiceTile = OnboardingAnchor(
       anchor: OnboardingAnchorId.voiceChannel,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -393,6 +402,24 @@ class _ChannelTileState extends ConsumerState<_ChannelTile> {
           tileRow,
           VoiceParticipantList(channelId: channel.id, spaceId: widget.spaceId),
         ],
+      ),
+    );
+    final spaceId = widget.spaceId;
+    if (spaceId == null) return voiceTile;
+    // Drop target for a moderator dragging a participant across channels.
+    return DragTarget<VoiceMoveDrag>(
+      onWillAcceptWithDetails: (details) =>
+          details.data.canDropOn(spaceId, channel.id),
+      onAcceptWithDetails: (details) =>
+          moveVoiceParticipant(context, ref, details.data, channel.id),
+      builder: (context, candidates, _) => DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(8),
+          border: candidates.isEmpty
+              ? null
+              : Border.all(color: colors.green, width: 1.5),
+        ),
+        child: voiceTile,
       ),
     );
   }

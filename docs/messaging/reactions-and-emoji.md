@@ -42,3 +42,15 @@ A super reaction is a showier reaction: it glows, carries a sparkle, and pops wh
 - Click a super reaction to add or remove yours.
 - Super reactions are counted apart from normal reactions with the same emoji.
 - Burst and glow effects automatically turn off when **Reduced motion** is enabled.
+
+## Stickers
+
+Select the **sticker** button next to the emoji button in a space channel to
+send a sticker. The picker shows the stickers of every space you belong to,
+with the current space first — you can also send stickers from other spaces
+when channel permissions allow external stickers.
+
+Members with `manage_emojis` or `manage_space` permissions can upload stickers
+in **Space Settings → Stickers** (PNG, GIF, or WebP, up to 60 per space), and
+rename or delete them there. A deleted sticker displays its name in existing
+messages.

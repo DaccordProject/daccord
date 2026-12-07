@@ -59,6 +59,7 @@ lib/
 packages/
   accordkit/       # Accord protocol SDK (REST + gateway + models) — networking layer, maintained here
   livekit_client/  # local fork of livekit_client 2.8.0 (#68 native-release fix) — voice transport
+                   #   + RemoteAudioTrack.setVolume (per-participant & stream volume; web sets the <audio> element volume, max 1)
   media_kit/       # local fork of media_kit 1.1.11 (player-dispose SIGABRT fix) — video decode
   audioplayers_linux/ # local fork of audioplayers_linux 4.2.1 (no-GStreamer abort fix) — SFX
   markdown_viewer/ # custom markdown rendering — protocol-agnostic, KEEP
@@ -148,7 +149,7 @@ flutter build apk       --flavor github --no-tree-shake-icons -v          # Andr
 flutter build appbundle --flavor play  --dart-define=APP_STORE=true       # Play Store AAB
 flutter build web     --no-tree-shake-icons --release   # Web (JavaScript)
 flutter build windows -v
-flutter build linux   -v                                # needs libmpv/media_kit deps
+flutter build linux   -v                                # needs libmpv/media_kit & libayatana-appindicator3-dev deps
 flutter build ios     --release --no-tree-shake-icons --no-codesign -v
 ```
 
@@ -158,7 +159,7 @@ CI lives in `.github/workflows/` and is Daccord-native (no OpenBonfire infra):
 - Every workflow builds with the exact Flutter beta in `FLUTTER_VERSION`, mirrored in `.fvmrc`; analyze also runs the latest stable. Bump the pin deliberately after smoke-testing a desktop build — an unpinned beta once shipped a broken Linux renderer.
 - The blocking `linux-render` job (and a step in the release's Linux build) runs `dist/verify-linux-render.sh`: it launches the release bundle under Xvfb and fails unless every window quadrant is painted, on both the blit and the NVIDIA-style fallback compositor paths. Widget/integration tests can't see engine rendering faults.
 - CI also evaluates the Mac upload lane against Fastlane's directory validator (`bundle exec ruby fastlane/test/mac_upload_metadata_test.rb`); upload-only lanes must scope metadata and screenshots to their platform folders.
-- CI's `build_artifacts` input defaults to false for reusable calls and true for direct manual runs. Manual store recovery runs the test gates before its selected store build. Both Linux build matrices require `libsecret-1-dev` for secure storage.
+- CI's `build_artifacts` input defaults to false for reusable calls and true for direct manual runs. Manual store recovery runs the test gates before its selected store build. Both Linux build matrices require `libsecret-1-dev` for secure storage and `libayatana-appindicator3-dev` (`libayatana-appindicator3-1` at runtime) for the system tray; environments without a `StatusNotifierWatcher` tray host gracefully fall back to normal window close.
 - `release.yml` — tag-driven (`v*`); validates the tag matches `pubspec.yaml` version, gates on `ci.yml`, builds all platforms, publishes a GitHub Release.
 - `windows-signing-smoke.yml` — manual, non-publishing validation of the real Certum SimplySign login, timestamping, and Authenticode trust path.
 - `ios-simulator.yml` — manual iPad/iPhone simulator screenshot run for checking real iOS rendering (no signing or secrets needed).
@@ -183,6 +184,7 @@ When in doubt about Accord behaviour, read `packages/accordkit` (the vendored SD
   volatile dependency versions or test counts.
 - Keep changes minimal and reuse-first; this is a port, not a rewrite.
 - Session credential references remain random and profile-local. Platform vault operations share an isolate-wide queue because the Linux backend rewrites the entire vault; see `test/features/authentication/session_credential_vault_test.dart`.
+- Auth bodies and each gateway READY carry a per-server `device_fingerprint` (`lib/features/authentication/services/device_fingerprint.dart`): SHA-256 of a stable device id plus the server's endpoint identity; the raw id never leaves the device, and its vault fallback reuses the shared vault queue. Failures omit the field and never block sign-in. Tests asserting auth bodies or READY requests should override `deviceFingerprintProvider`.
 - Don't reintroduce Discord endpoints, Discord branding, or Firebase push without explicit instruction.
 
 ## Admin onboarding
