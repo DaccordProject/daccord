@@ -18,7 +18,15 @@ const _statusOptions = <({String value, String label, IconData icon})>[
 /// status over the gateway and optimistically updates the local presence cache
 /// so the dot reflects the choice immediately.
 class SelfStatusButton extends ConsumerWidget {
-  const SelfStatusButton({super.key});
+  const SelfStatusButton({super.key, this.child, this.extras = const []});
+
+  /// Optional trigger widget replacing the bare status dot (e.g. avatar and
+  /// name in the user panel).
+  final Widget? child;
+
+  /// Extra menu entries shown below the status actions (e.g. switch account,
+  /// log out).
+  final List<SelfStatusExtra> extras;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -39,6 +47,10 @@ class SelfStatusButton extends ConsumerWidget {
     return PopupMenuButton<String>(
       tooltip: customStatus ?? 'Set status',
       onSelected: (value) {
+        if (value.startsWith(_extraPrefix)) {
+          extras[int.parse(value.substring(_extraPrefix.length))].onSelected();
+          return;
+        }
         switch (value) {
           case _customValue:
             _showCustomStatusDialog(context, ref, userId, status, customStatus);
@@ -60,7 +72,12 @@ class SelfStatusButton extends ConsumerWidget {
                   color: accordPresenceColor(option.value) ?? colors.gray,
                 ),
                 const SizedBox(width: 10),
-                Text(option.label),
+                Expanded(
+                  child: Text(
+                    option.label,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ],
             ),
           ),
@@ -71,7 +88,12 @@ class SelfStatusButton extends ConsumerWidget {
             children: [
               Icon(Icons.edit_note, size: 16, color: colors.gray),
               const SizedBox(width: 10),
-              Text(customStatus == null ? 'Set custom status' : 'Edit status'),
+              Expanded(
+                child: Text(
+                  customStatus == null ? 'Set custom status' : 'Edit status',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ],
           ),
         ),
@@ -82,15 +104,48 @@ class SelfStatusButton extends ConsumerWidget {
               children: [
                 Icon(Icons.clear, size: 16, color: colors.gray),
                 const SizedBox(width: 10),
-                const Text('Clear custom status'),
+                const Expanded(
+                  child: Text(
+                    'Clear custom status',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (extras.isNotEmpty) const PopupMenuDivider(),
+        for (var i = 0; i < extras.length; i++)
+          PopupMenuItem(
+            value: '$_extraPrefix$i',
+            child: Row(
+              children: [
+                Icon(
+                  extras[i].icon,
+                  size: 16,
+                  color: extras[i].destructive ? colors.red : colors.gray,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    extras[i].label,
+                    overflow: TextOverflow.ellipsis,
+                    style: extras[i].destructive
+                        ? TextStyle(color: colors.red)
+                        : null,
+                  ),
+                ),
               ],
             ),
           ),
       ],
-      icon: Icon(Icons.circle, size: 16, color: dotColor),
+      icon: child == null
+          ? Icon(Icons.circle, size: 16, color: dotColor)
+          : null,
+      child: child,
     );
   }
 
+  static const String _extraPrefix = '__extra__';
   static const String _customValue = '__custom__';
   static const String _clearCustomValue = '__clear_custom__';
 
@@ -263,4 +318,19 @@ class _CustomStatusDialogState extends State<_CustomStatusDialog> {
       ],
     );
   }
+}
+
+/// An extra entry shown at the bottom of the [SelfStatusButton] menu.
+class SelfStatusExtra {
+  const SelfStatusExtra({
+    required this.label,
+    required this.icon,
+    required this.onSelected,
+    this.destructive = false,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback onSelected;
+  final bool destructive;
 }

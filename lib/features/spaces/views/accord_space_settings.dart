@@ -22,6 +22,7 @@ import 'package:bonfire/features/spaces/views/accord_reports.dart';
 import 'package:bonfire/features/spaces/views/accord_role_management.dart';
 import 'package:bonfire/features/spaces/views/accord_soundboard.dart';
 import 'package:bonfire/features/spaces/views/accord_transfer_ownership.dart';
+import 'package:bonfire/shared/components/escape_to_close.dart';
 import 'package:bonfire/shared/components/image_crop_dialog.dart';
 import 'package:bonfire/theme/theme.dart';
 import 'package:collection/collection.dart';
@@ -41,7 +42,9 @@ Future<void> showAccordSpaceSettings(
   required String spaceId,
 }) {
   return Navigator.of(context).push<void>(
-    MaterialPageRoute(builder: (_) => _SpaceSettings(spaceId: spaceId)),
+    MaterialPageRoute(
+      builder: (_) => EscapeToClose(child: _SpaceSettings(spaceId: spaceId)),
+    ),
   );
 }
 

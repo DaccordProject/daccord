@@ -58,6 +58,35 @@ const double kHomeSidebarBreakpoint =
 const double kHomeMemberListBreakpoint =
     kHomeSidebarBreakpoint + kMemberListWidth;
 
+/// Minimum width of the desktop thread side panel (which replaces the member
+/// list slot beside the message column).
+const double kMinThreadPanelWidth = 340;
+
+/// Maximum width of the desktop thread side panel on spacious viewports.
+const double kMaxThreadPanelWidth = 420;
+
+/// Narrowest viewport where the rail, minimum channel list, minimum message
+/// column, and minimum thread side panel can all fit side by side.
+const double kHomeThreadPanelBreakpoint =
+    kHomeSidebarBreakpoint + kMinThreadPanelWidth;
+
+/// Returns the width for the inline thread side panel at [width] alongside a
+/// channel column of [channelListWidth], or `null` when opening a side panel
+/// would squeeze the message column below [kMinMessagePaneWidth].
+double? resolveThreadPanelWidth({
+  required double width,
+  required double channelListWidth,
+}) {
+  final available =
+      width -
+      kSpaceRailWidth -
+      channelListWidth -
+      kChannelListHandleWidth -
+      kMinMessagePaneWidth;
+  if (available < kMinThreadPanelWidth) return null;
+  return available.clamp(kMinThreadPanelWidth, kMaxThreadPanelWidth);
+}
+
 /// The resolved home layout for a given available width.
 @immutable
 class HomeLayout {

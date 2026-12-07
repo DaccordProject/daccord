@@ -527,6 +527,10 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
                       left: BorderSide(color: colors.primary, width: 3),
                     ),
                   )
+                : _hovered && shouldUseDesktopLayout(context)
+                ? BoxDecoration(
+                    color: Color.lerp(colors.background, colors.darkGray, 0.18),
+                  )
                 : null,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -877,7 +881,9 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
             )
             .ensure,
       );
-      final content = accordMessageText(referenced, authorName: name);
+      final content = plainMessagePreview(
+        accordMessageText(referenced, authorName: name),
+      );
       preview = content.isEmpty ? '(attachment)' : content;
     }
     return Padding(

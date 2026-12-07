@@ -1,4 +1,5 @@
 import 'package:accordkit/accordkit.dart';
+import 'package:bonfire/features/channels/controllers/accord_channels.dart';
 import 'package:bonfire/features/spaces/controllers/spaces.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart';
@@ -25,6 +26,13 @@ class _FakeSpacesController extends SpacesController {
   List<AccordSpace> build() => _spaces;
 }
 
+class _FakeChannelsController extends AccordChannelsController {
+  _FakeChannelsController(this._channels);
+  final List<AccordChannel> _channels;
+  @override
+  List<AccordChannel>? build(String serverKey, String spaceId) => _channels;
+}
+
 /// Builds a space whose `@everyone` role (position 0) carries [permissions], so
 /// every member's effective permissions include them — enough to drive the
 /// soundboard gate without wiring up auth/members.
@@ -34,20 +42,28 @@ AccordSpace _spaceWithEveryonePerms(List<String> permissions) => AccordSpace(
   roles: [AccordRole(id: 'everyone', position: 0, permissions: permissions)],
 );
 
-Widget _host(VoiceConnection state, {List<AccordSpace>? spaces}) =>
-    ProviderScope(
-      overrides: [
-        voiceControllerProvider.overrideWith(() => _FakeVoiceController(state)),
-        if (spaces != null)
-          spacesControllerProvider.overrideWith(
-            () => _FakeSpacesController(spaces),
-          ),
-      ],
-      child: MaterialApp(
-        theme: buildAppTheme(AppThemePreset.dark),
-        home: const Scaffold(body: VoiceBar()),
+Widget _host(
+  VoiceConnection state, {
+  List<AccordSpace>? spaces,
+  List<AccordChannel>? channels,
+  bool showAudioControls = false,
+}) => ProviderScope(
+  overrides: [
+    voiceControllerProvider.overrideWith(() => _FakeVoiceController(state)),
+    if (spaces != null)
+      spacesControllerProvider.overrideWith(
+        () => _FakeSpacesController(spaces),
       ),
-    );
+    if (channels != null && state.spaceId != null)
+      accordChannelsControllerProvider('', state.spaceId!).overrideWith(
+        () => _FakeChannelsController(channels),
+      ),
+  ],
+  child: MaterialApp(
+    theme: buildAppTheme(AppThemePreset.dark),
+    home: Scaffold(body: VoiceBar(showAudioControls: showAudioControls)),
+  ),
+);
 
 void main() {
   for (final failed in [false, true]) {
@@ -133,4 +149,47 @@ void main() {
 
     expect(find.byIcon(Icons.graphic_eq), findsNothing);
   });
+
+  testWidgets(
+    'shows Voice Connected card with channel/space subtitle and defers mute/deafen to UserPanel by default',
+    (tester) async {
+      await tester.pumpWidget(
+        _host(
+          const VoiceConnection(
+            channelId: 'c1',
+            spaceId: 's1',
+            selfMute: true,
+            sessionState: VoiceSessionState.connected,
+          ),
+          spaces: [_spaceWithEveryonePerms([])],
+          channels: [AccordChannel(id: 'c1', name: 'Lounge', type: 'voice')],
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Voice Connected'), findsOneWidget);
+      expect(find.text('Lounge / Space'), findsOneWidget);
+      expect(find.byKey(const Key('voice-bar-camera')), findsOneWidget);
+      expect(find.byKey(const Key('voice-bar-disconnect')), findsOneWidget);
+      expect(find.byIcon(Icons.mic_off), findsNothing);
+      expect(find.byIcon(Icons.headset), findsNothing);
+
+      await tester.pumpWidget(
+        _host(
+          const VoiceConnection(
+            channelId: 'c1',
+            spaceId: 's1',
+            selfMute: true,
+            sessionState: VoiceSessionState.connected,
+          ),
+          spaces: [_spaceWithEveryonePerms([])],
+          channels: [AccordChannel(id: 'c1', name: 'Lounge', type: 'voice')],
+          showAudioControls: true,
+        ),
+      );
+      await tester.pump();
+      expect(find.byIcon(Icons.mic_off), findsOneWidget);
+      expect(find.byIcon(Icons.headset), findsOneWidget);
+    },
+  );
 }

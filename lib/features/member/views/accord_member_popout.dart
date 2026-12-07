@@ -1,5 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:accordkit/accordkit.dart';
+import 'package:bonfire/features/spaces/models/home_layout.dart';
 import 'package:bonfire/shared/components/async_state_views.dart';
+import 'package:bonfire/shared/utils/platform.dart';
 import 'package:bonfire/shared/utils/rest_result_ext.dart';
 import 'package:bonfire/shared/utils/server_timestamp.dart';
 import 'package:bonfire/shared/utils/ban_dialog.dart';
@@ -19,19 +23,116 @@ import 'package:bonfire/features/user/views/accord_direct_messages.dart';
 import 'package:bonfire/features/spaces/views/accord_reports.dart';
 import 'package:bonfire/theme/theme.dart';
 import 'package:collection/collection.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Opens the member profile popout for [userId] within [spaceId] as a modal.
+/// Where the pointer last went down, so the profile card can open beside what
+/// was clicked (a name, an avatar, a member row) on desktop pointer input.
+Offset? _lastPointerDown;
+DateTime? _lastPointerDownAt;
+PointerDeviceKind? _lastPointerKind;
+bool _trackingPointer = false;
+
+/// Starts recording pointer-down positions for [showAccordMemberPopout].
+/// Idempotent; the home screen calls it on mount.
+void trackMemberPopoutAnchor() {
+  if (_trackingPointer) return;
+  _trackingPointer = true;
+  GestureBinding.instance.pointerRouter.addGlobalRoute((event) {
+    if (event is PointerDownEvent) {
+      _lastPointerDown = event.position;
+      _lastPointerDownAt = DateTime.now();
+      _lastPointerKind = event.kind;
+    }
+  });
+}
+
+/// Clears the recorded pointer anchor so tests can verify centered fallback
+/// behavior independently.
+@visibleForTesting
+void resetMemberPopoutAnchor() {
+  _lastPointerDown = null;
+  _lastPointerDownAt = null;
+  _lastPointerKind = null;
+}
+
+/// Opens the member profile card for [userId] within [spaceId]. On desktop
+/// pointer layouts with room beside the click, it pops out anchored near
+/// [anchor] (or the latest non-touch pointer click); on touch, mobile, or
+/// narrow layouts (or with no recent pointer click) it opens as a centered
+/// modal dialog.
 Future<void> showAccordMemberPopout(
   BuildContext context, {
   required String spaceId,
   required String userId,
+  Offset? anchor,
 }) {
-  return showDialog<void>(
+  final canAnchor =
+      shouldUseDesktopLayout(context) &&
+      MediaQuery.sizeOf(context).width >= kHomeSidebarBreakpoint;
+  final at = _lastPointerDownAt;
+  final recentPointerAnchor =
+      at != null &&
+          _lastPointerKind != PointerDeviceKind.touch &&
+          DateTime.now().difference(at) < const Duration(seconds: 2)
+      ? _lastPointerDown
+      : null;
+  final resolvedAnchor = canAnchor ? (anchor ?? recentPointerAnchor) : null;
+  if (resolvedAnchor == null) {
+    return showDialog<void>(
+      context: context,
+      builder: (_) => _MemberPopout(spaceId: spaceId, userId: userId),
+    );
+  }
+  return showGeneralDialog<void>(
     context: context,
-    builder: (_) => _MemberPopout(spaceId: spaceId, userId: userId),
+    barrierDismissible: true,
+    barrierLabel: 'Close profile',
+    barrierColor: Colors.transparent,
+    transitionDuration: const Duration(milliseconds: 120),
+    pageBuilder: (_, _, _) => CustomSingleChildLayout(
+      delegate: _PopoverLayout(resolvedAnchor),
+      child: _MemberPopout(spaceId: spaceId, userId: userId, anchored: true),
+    ),
+    transitionBuilder: (_, animation, _, child) =>
+        FadeTransition(opacity: animation, child: child),
   );
+}
+
+/// Places the card to the right of [anchor] (or to its left when there is no
+/// room, e.g. clicks in the member list), its top near the click, clamped
+/// inside the viewport with margin.
+class _PopoverLayout extends SingleChildLayoutDelegate {
+  const _PopoverLayout(this.anchor);
+
+  final Offset anchor;
+  static const double _margin = 12;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints.loose(
+        Size(
+          math.min(360.0, math.max(0.0, constraints.maxWidth - 2 * _margin)),
+          (constraints.maxHeight - 2 * _margin).clamp(0.0, 900.0).toDouble(),
+        ),
+      );
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    var x = anchor.dx + 16;
+    if (x + childSize.width > size.width - _margin) {
+      x = anchor.dx - 16 - childSize.width;
+    }
+    final maxX = math.max(_margin, size.width - childSize.width - _margin);
+    final maxY = math.max(_margin, size.height - childSize.height - _margin);
+    final y = (anchor.dy - 40).clamp(_margin, maxY);
+    return Offset(x.clamp(_margin, maxX).toDouble(), y.toDouble());
+  }
+
+  @override
+  bool shouldRelayout(_PopoverLayout oldDelegate) =>
+      anchor != oldDelegate.anchor;
 }
 
 /// Available timeout durations (label → seconds), mirroring the reference
@@ -46,10 +147,17 @@ const _timeoutDurations = <(String, int)>[
 ];
 
 class _MemberPopout extends ConsumerStatefulWidget {
-  const _MemberPopout({required this.spaceId, required this.userId});
+  const _MemberPopout({
+    required this.spaceId,
+    required this.userId,
+    this.anchored = false,
+  });
 
   final String spaceId;
   final String userId;
+
+  /// Shown beside a click (a raised card) rather than as a centered dialog.
+  final bool anchored;
 
   @override
   ConsumerState<_MemberPopout> createState() => _MemberPopoutState();
@@ -380,9 +488,9 @@ class _MemberPopoutState extends ConsumerState<_MemberPopout> {
         .sortedBy<num>((r) => -r.position);
     final memberRoleIds = member?.roles ?? const <String>[];
 
-    return Dialog(
-      backgroundColor: colors.foreground,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    return _PopoutFrame(
+      anchored: widget.anchored,
+      color: colors.foreground,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 360),
         child: SingleChildScrollView(
@@ -885,6 +993,43 @@ class _ActionRow extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// A centered modal dialog, or a raised card when the profile pops out beside a
+/// desktop click.
+class _PopoutFrame extends StatelessWidget {
+  const _PopoutFrame({
+    required this.anchored,
+    required this.color,
+    required this.child,
+  });
+
+  final bool anchored;
+  final Color color;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
+    );
+    if (!anchored) {
+      return Dialog(
+        key: const Key('member-popout-dialog'),
+        backgroundColor: color,
+        shape: shape,
+        child: child,
+      );
+    }
+    return Material(
+      key: const Key('member-popout-anchored'),
+      color: color,
+      shape: shape,
+      elevation: 12,
+      clipBehavior: Clip.antiAlias,
+      child: child,
     );
   }
 }
