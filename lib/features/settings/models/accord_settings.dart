@@ -1,7 +1,10 @@
 import 'dart:math' as math;
 
+import 'package:bonfire/features/settings/models/custom_keybind.dart';
 import 'package:bonfire/features/spaces/models/space_folder.dart';
+import 'package:bonfire/features/voice/models/global_hotkey.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
+import 'package:bonfire/features/voice/utils/hotkey_keycode_map.dart';
 import 'package:bonfire/shared/models/server_entity_key.dart';
 import 'package:bonfire/theme/app_theme.dart';
 
@@ -10,6 +13,19 @@ import 'package:bonfire/theme/app_theme.dart';
 class AccordSettings {
   /// Default master-server directory URL (matches the reference client).
   static const String defaultMasterServerUrl = 'https://master.daccord.gg';
+
+  /// Per-participant (and per-stream) volume when the user hasn't set one
+  /// (unity).
+  static const int defaultUserVolume = 100;
+
+  /// Highest per-participant (and per-stream) volume the slider offers on
+  /// native platforms (200 % = 2× gain).
+  static const int maxUserVolume = 200;
+
+  /// Default push-to-talk key: the one left of "1" (` on QWERTY, ² on
+  /// AZERTY), as a USB HID usage (`PhysicalKeyboardKey.backquote`).
+  static const int defaultPushToTalkKey = 0x00070035;
+  static const String defaultPushToTalkKeyLabel = '`';
 
   /// Per-channel notification levels — `channel_id → 'all' | 'mentions' |
   /// 'nothing'`. Missing entries fall back to the global default ("mentions").
@@ -26,11 +42,13 @@ class AccordSettings {
   static const List<int> videoFpsOptions = [15, 30, 60];
 
   /// Screen-share capture resolution labels, indexed by [screenShareResolution].
-  /// Separate from the camera ladder: 480p makes shared UI text unreadable.
+  /// 480p is available for weak uplinks; shared text is harder to read at it.
   static const List<String> screenShareResolutionLabels = [
+    '480p',
     '720p',
     '1080p',
     '1440p',
+    '2160p (4K)',
   ];
 
   /// Selectable screen-share frame rates.
@@ -38,7 +56,7 @@ class AccordSettings {
 
   /// Default screen-share resolution index (720p): roughly half the pixel rate
   /// of 1080p60, so most machines and links can sustain it at 60 fps.
-  static const int defaultScreenShareResolution = 0;
+  static const int defaultScreenShareResolution = 1;
 
   /// Default screen-share frame rate; see [screenShareFps].
   static const int defaultScreenShareFps = 60;
@@ -84,9 +102,21 @@ class AccordSettings {
     this.voiceAfkTimeoutMinutes = defaultAfkTimeoutMinutes,
     this.voiceAfkAutoMove = true,
     this.voiceRelayOnly = false,
+    this.pushToTalk = false,
+    this.pushToTalkKey = defaultPushToTalkKey,
+    this.pushToTalkKeyLabel = defaultPushToTalkKeyLabel,
+    this.muteHotkey,
+    this.deafenHotkey,
+    this.screenShareAudio = true,
+    this.voiceNoiseSuppression = true,
+    this.voiceEchoCancellation = true,
+    this.voiceAutoGainControl = true,
+    this.voiceHighQualityAudio = false,
     this.recentEmoji = const [],
     this.masterServerUrl = defaultMasterServerUrl,
     this.channelNotifications = const <String, String>{},
+    this.userVolumes = const <String, int>{},
+    this.locallyMutedUsers = const <String>[],
     this.acceptedRuleSpaces = const <String>[],
     this.seenWelcomeScreens = const <String>[],
     this.acknowledgedNsfwChannels = const <String>[],
@@ -104,11 +134,16 @@ class AccordSettings {
     this.lastChannelId = '',
     this.compactMode = false,
     this.showEmbeds = true,
+    this.closeToTray = true,
     this.convertEmoticons = true,
     this.reducedMotion = false,
+    this.uiSaturation = 1.0,
+    this.disabledSounds = const <String>[],
     this.uiScale = 1.0,
     this.spaceOrder = const <String>[],
     this.spaceFolders = const <SpaceFolder>[],
+    this.keybinds = const <CustomKeybind>[],
+    this.disabledDefaultKeybinds = const <String>[],
     this.mutedSpaces = const <String>[],
     this.hiddenSpaces = const <String>[],
     this.channelListWidth = defaultChannelListWidth,
@@ -154,7 +189,8 @@ class AccordSettings {
   final int videoFps;
 
   /// Screen-share capture resolution index into [screenShareResolutionLabels]
-  /// (0 = 720p, 1 = 1080p, 2 = 1440p), independent of [videoResolution].
+  /// (0 = 480p, 1 = 720p, 2 = 1080p, 3 = 1440p, 4 = 2160p), independent of
+  /// [videoResolution].
   final int screenShareResolution;
 
   /// Screen-share capture frame rate (one of [screenShareFpsOptions]).
@@ -206,6 +242,44 @@ class AccordSettings {
   /// Require TURN relay candidates for all voice/video media connections.
   final bool voiceRelayOnly;
 
+  /// Push-to-talk: the mic transmits only while [pushToTalkKey] is held (or
+  /// the hold-to-talk button is pressed).
+  final bool pushToTalk;
+
+  /// The push-to-talk key as a physical-key USB HID usage, so the binding
+  /// follows the key's position whatever the keyboard layout.
+  final int pushToTalkKey;
+
+  /// How [pushToTalkKey] is shown (its label on the layout used to bind it).
+  final String pushToTalkKeyLabel;
+
+  /// Custom Toggle Mute hotkey chord. `null` uses the platform default
+  /// (`Ctrl+Shift+M` on Windows/Linux, `⌘⇧M` on macOS); [GlobalHotkeyChord.unbound]
+  /// explicitly disables the hotkey.
+  final GlobalHotkeyChord? muteHotkey;
+
+  /// Custom Toggle Deafen hotkey chord. `null` uses the platform default
+  /// (`Ctrl+Shift+D` on Windows/Linux, `⌘⇧D` on macOS); [GlobalHotkeyChord.unbound]
+  /// explicitly disables the hotkey.
+  final GlobalHotkeyChord? deafenHotkey;
+
+  /// Share the shared browser tab or screen's audio alongside the video where
+  /// the platform supports capturing it (desktop browsers).
+  final bool screenShareAudio;
+
+  /// Ask the platform to filter background noise from the microphone.
+  final bool voiceNoiseSuppression;
+
+  /// Ask the platform to cancel speaker echo picked up by the microphone.
+  final bool voiceEchoCancellation;
+
+  /// Ask the platform to level the microphone volume automatically.
+  final bool voiceAutoGainControl;
+
+  /// Publish the microphone at 128 kbps mono Opus instead of 96 kbps
+  /// (music, instruments).
+  final bool voiceHighQualityAudio;
+
   /// Most-recently-used emoji tokens (unicode chars or `name:id` custom refs),
   /// most-recent first.
   final List<String> recentEmoji;
@@ -216,6 +290,17 @@ class AccordSettings {
   /// Per-channel notification overrides keyed by channel ID. A missing entry
   /// means "use the global default" (mention-only).
   final Map<String, String> channelNotifications;
+
+  /// Per-participant voice (and per-stream) volume (0–200 %), keyed by
+  /// server-qualified user ID (or `streamVolumeId(userId)` for screen-share
+  /// audio). Local only: scales how loud that source sounds to us. A missing
+  /// entry means 100 %.
+  final Map<String, int> userVolumes;
+
+  /// Server-qualified user or stream IDs muted for us only ("Mute for me" /
+  /// "Mute stream"). Kept apart from [userVolumes] so unmuting restores the
+  /// chosen volume.
+  final List<String> locallyMutedUsers;
 
   /// Space IDs whose rules interstitial the user has accepted. Persisted so the
   /// dialog isn't reshown on every join/restart. Mirrors the reference client's
@@ -282,6 +367,10 @@ class AccordSettings {
   /// Local display preference, independent of message suppression flags.
   final bool showEmbeds;
 
+  /// Desktop (Windows, macOS, Linux): closing the window hides Daccord to the
+  /// system tray / menu bar instead of quitting. Ignored on mobile and web.
+  final bool closeToTray;
+
   /// Whether text emoticons (`:)`, `<3`, `xD`, …) are replaced with the
   /// matching emoji when a message is sent or edited. On by default, matching
   /// Discord; see `applyEmoticons` in the messaging feature.
@@ -290,6 +379,13 @@ class AccordSettings {
   /// Reduces/disables UI animations (route transitions etc.). Mirrors
   /// `accessibility.reduced_motion`.
   final bool reducedMotion;
+
+  /// Colour saturation of the whole UI, 0.0 (greyscale) – 1.0 (normal).
+  final double uiSaturation;
+
+  /// Sound names (see `SoundManager.userSounds`) the user switched off one by
+  /// one, while sounds as a whole stay on.
+  final List<String> disabledSounds;
 
   /// App-wide text scale factor, clamped to [minUiScale]–[maxUiScale]. Mirrors
   /// `accessibility.ui_scale`.
@@ -302,6 +398,14 @@ class AccordSettings {
 
   /// User-defined rail folders. Mirrors the reference's `folders`.
   final List<SpaceFolder> spaceFolders;
+
+  /// Keybinds recorded on the Keybinds settings page. They win over the
+  /// built-in chords of `homeShortcutBindings` when the two clash.
+  final List<CustomKeybind> keybinds;
+
+  /// `HomeShortcut.name`s whose built-in chord the user removed or replaced
+  /// on the Keybinds page.
+  final List<String> disabledDefaultKeybinds;
 
   /// Space IDs the user has muted (per-space notification suppression). Stored
   /// client-side: accordkit exposes no server-synced notification settings.
@@ -339,9 +443,23 @@ class AccordSettings {
     int? voiceAfkTimeoutMinutes,
     bool? voiceAfkAutoMove,
     bool? voiceRelayOnly,
+    bool? pushToTalk,
+    int? pushToTalkKey,
+    String? pushToTalkKeyLabel,
+    GlobalHotkeyChord? muteHotkey,
+    bool clearMuteHotkey = false,
+    GlobalHotkeyChord? deafenHotkey,
+    bool clearDeafenHotkey = false,
+    bool? screenShareAudio,
+    bool? voiceNoiseSuppression,
+    bool? voiceEchoCancellation,
+    bool? voiceAutoGainControl,
+    bool? voiceHighQualityAudio,
     List<String>? recentEmoji,
     String? masterServerUrl,
     Map<String, String>? channelNotifications,
+    Map<String, int>? userVolumes,
+    List<String>? locallyMutedUsers,
     List<String>? acceptedRuleSpaces,
     List<String>? seenWelcomeScreens,
     List<String>? acknowledgedNsfwChannels,
@@ -359,11 +477,16 @@ class AccordSettings {
     String? lastChannelId,
     bool? compactMode,
     bool? showEmbeds,
+    bool? closeToTray,
     bool? convertEmoticons,
     bool? reducedMotion,
+    double? uiSaturation,
+    List<String>? disabledSounds,
     double? uiScale,
     List<String>? spaceOrder,
     List<SpaceFolder>? spaceFolders,
+    List<CustomKeybind>? keybinds,
+    List<String>? disabledDefaultKeybinds,
     List<String>? mutedSpaces,
     List<String>? hiddenSpaces,
     double? channelListWidth,
@@ -393,9 +516,26 @@ class AccordSettings {
           voiceAfkTimeoutMinutes ?? this.voiceAfkTimeoutMinutes,
       voiceAfkAutoMove: voiceAfkAutoMove ?? this.voiceAfkAutoMove,
       voiceRelayOnly: voiceRelayOnly ?? this.voiceRelayOnly,
+      pushToTalk: pushToTalk ?? this.pushToTalk,
+      pushToTalkKey: pushToTalkKey ?? this.pushToTalkKey,
+      pushToTalkKeyLabel: pushToTalkKeyLabel ?? this.pushToTalkKeyLabel,
+      muteHotkey: clearMuteHotkey ? null : (muteHotkey ?? this.muteHotkey),
+      deafenHotkey: clearDeafenHotkey
+          ? null
+          : (deafenHotkey ?? this.deafenHotkey),
+      screenShareAudio: screenShareAudio ?? this.screenShareAudio,
+      voiceNoiseSuppression:
+          voiceNoiseSuppression ?? this.voiceNoiseSuppression,
+      voiceEchoCancellation:
+          voiceEchoCancellation ?? this.voiceEchoCancellation,
+      voiceAutoGainControl: voiceAutoGainControl ?? this.voiceAutoGainControl,
+      voiceHighQualityAudio:
+          voiceHighQualityAudio ?? this.voiceHighQualityAudio,
       recentEmoji: recentEmoji ?? this.recentEmoji,
       masterServerUrl: masterServerUrl ?? this.masterServerUrl,
       channelNotifications: channelNotifications ?? this.channelNotifications,
+      userVolumes: userVolumes ?? this.userVolumes,
+      locallyMutedUsers: locallyMutedUsers ?? this.locallyMutedUsers,
       acceptedRuleSpaces: acceptedRuleSpaces ?? this.acceptedRuleSpaces,
       seenWelcomeScreens: seenWelcomeScreens ?? this.seenWelcomeScreens,
       acknowledgedNsfwChannels:
@@ -414,16 +554,42 @@ class AccordSettings {
       lastChannelId: lastChannelId ?? this.lastChannelId,
       compactMode: compactMode ?? this.compactMode,
       showEmbeds: showEmbeds ?? this.showEmbeds,
+      closeToTray: closeToTray ?? this.closeToTray,
       convertEmoticons: convertEmoticons ?? this.convertEmoticons,
       reducedMotion: reducedMotion ?? this.reducedMotion,
+      uiSaturation: uiSaturation ?? this.uiSaturation,
+      disabledSounds: disabledSounds ?? this.disabledSounds,
       uiScale: uiScale ?? this.uiScale,
       spaceOrder: spaceOrder ?? this.spaceOrder,
       spaceFolders: spaceFolders ?? this.spaceFolders,
+      keybinds: keybinds ?? this.keybinds,
+      disabledDefaultKeybinds:
+          disabledDefaultKeybinds ?? this.disabledDefaultKeybinds,
       mutedSpaces: mutedSpaces ?? this.mutedSpaces,
       hiddenSpaces: hiddenSpaces ?? this.hiddenSpaces,
       channelListWidth: channelListWidth ?? this.channelListWidth,
     );
   }
+
+  /// Resolves the active Toggle Mute hotkey for the current platform, or null
+  /// when explicitly unbound.
+  GlobalHotkeyChord? effectiveMuteHotkey({bool macOS = false}) {
+    final custom = muteHotkey;
+    if (custom == null) return defaultMuteHotkey(macOS: macOS);
+    return custom.isUnbound ? null : custom;
+  }
+
+  /// Resolves the active Toggle Deafen hotkey for the current platform, or null
+  /// when explicitly unbound.
+  GlobalHotkeyChord? effectiveDeafenHotkey({bool macOS = false}) {
+    final custom = deafenHotkey;
+    if (custom == null) return defaultDeafenHotkey(macOS: macOS);
+    return custom.isUnbound ? null : custom;
+  }
+
+  /// Whether the named sound (see `SoundManager.userSounds`) is enabled
+  /// individually (independent of the master [soundsEnabled] toggle).
+  bool isSoundEnabled(String name) => !disabledSounds.contains(name);
 
   /// Whether [spaceId]'s notifications are muted.
   bool isSpaceMuted(String serverKey, String spaceId) =>
@@ -457,6 +623,29 @@ class AccordSettings {
   String draftFor(String serverKey, String channelId) =>
       drafts[ServerEntityKey(serverKey, channelId).encoded] ?? '';
 
+  /// Our local volume for [userId] on [serverKey], 0–200 % (default 100).
+  int userVolume(String serverKey, String userId) =>
+      userVolumes[ServerEntityKey(serverKey, userId).encoded] ??
+      defaultUserVolume;
+
+  /// Whether [userId] on [serverKey] is muted for us only.
+  bool isUserLocallyMuted(String serverKey, String userId) =>
+      locallyMutedUsers.contains(ServerEntityKey(serverKey, userId).encoded);
+
+  /// Per-user and per-stream volume overrides for one server, keyed by local
+  /// entity ID. Muted entries map to 0; entries without an override are absent
+  /// (100 %).
+  Map<String, int> userVolumesFor(String serverKey) => {
+    for (final entry in userVolumes.entries)
+      if (ServerEntityKey.tryDecode(entry.key) case final key?
+          when key.serverKey == serverKey)
+        key.entityId: entry.value,
+    for (final encoded in locallyMutedUsers)
+      if (ServerEntityKey.tryDecode(encoded) case final key?
+          when key.serverKey == serverKey)
+        key.entityId: 0,
+  };
+
   /// Camera capture dimensions (width, height) for the selected
   /// [videoResolution].
   (int, int) get videoDimensions {
@@ -474,10 +663,14 @@ class AccordSettings {
   /// [screenShareResolution].
   (int, int) get screenShareDimensions {
     switch (screenShareResolution) {
-      case 1:
-        return (1920, 1080);
+      case 0:
+        return (854, 480);
       case 2:
+        return (1920, 1080);
+      case 3:
         return (2560, 1440);
+      case 4:
+        return (3840, 2160);
       default:
         return (1280, 720);
     }
@@ -512,8 +705,10 @@ class AccordSettings {
   /// rates scale sub-linearly: less-correlated frames each cost more.
   int get screenShareBitrate {
     final base = switch (screenShareResolution) {
-      1 => 6000000, // 1080p60
-      2 => 9000000, // 1440p60
+      0 => 1500000, // 480p60
+      2 => 6000000, // 1080p60
+      3 => 9000000, // 1440p60
+      4 => 16000000, // 2160p60
       _ => 3000000, // 720p60
     };
     final scale = screenShareFps <= 15
@@ -557,7 +752,7 @@ class AccordSettings {
     'sfxVolume': sfxVolume,
     'videoResolution': videoResolution,
     'videoFps': videoFps,
-    'screenShareResolution': screenShareResolution,
+    'screenShareQuality': screenShareResolution,
     'screenShareFps': screenShareFps,
     'screenShareMotionPriority': screenShareMotionPriority,
     'audioInputDeviceId': audioInputDeviceId,
@@ -569,9 +764,21 @@ class AccordSettings {
     'voiceAfkTimeoutMinutes': voiceAfkTimeoutMinutes,
     'voiceAfkAutoMove': voiceAfkAutoMove,
     'voiceRelayOnly': voiceRelayOnly,
+    'pushToTalk': pushToTalk,
+    'pushToTalkKey': pushToTalkKey,
+    'pushToTalkKeyLabel': pushToTalkKeyLabel,
+    'muteHotkey': muteHotkey?.toJson(),
+    'deafenHotkey': deafenHotkey?.toJson(),
+    'screenShareAudio': screenShareAudio,
+    'voiceNoiseSuppression': voiceNoiseSuppression,
+    'voiceEchoCancellation': voiceEchoCancellation,
+    'voiceAutoGainControl': voiceAutoGainControl,
+    'voiceHighQualityAudio': voiceHighQualityAudio,
     'recentEmoji': recentEmoji,
     'masterServerUrl': masterServerUrl,
     'channelNotifications': channelNotifications,
+    'userVolumes': userVolumes,
+    'locallyMutedUsers': locallyMutedUsers,
     'acceptedRuleSpaces': acceptedRuleSpaces,
     'seenWelcomeScreens': seenWelcomeScreens,
     'acknowledgedNsfwChannels': acknowledgedNsfwChannels,
@@ -589,11 +796,16 @@ class AccordSettings {
     'lastChannelId': lastChannelId,
     'compactMode': compactMode,
     'showEmbeds': showEmbeds,
+    'closeToTray': closeToTray,
     'convertEmoticons': convertEmoticons,
     'reducedMotion': reducedMotion,
+    'uiSaturation': uiSaturation,
+    'disabledSounds': disabledSounds,
     'uiScale': uiScale,
     'spaceOrder': spaceOrder,
     'spaceFolders': [for (final f in spaceFolders) f.toJson()],
+    'keybinds': [for (final k in keybinds) k.toJson()],
+    'disabledDefaultKeybinds': disabledDefaultKeybinds,
     'mutedSpaces': mutedSpaces,
     'hiddenSpaces': hiddenSpaces,
     'channelListWidth': channelListWidth,
@@ -601,6 +813,7 @@ class AccordSettings {
 
   factory AccordSettings.fromJson(Map<dynamic, dynamic> json) {
     final master = (json['masterServerUrl'] as String?)?.trim();
+    final pttLabel = (json['pushToTalkKeyLabel'] as String?)?.trim();
     return AccordSettings(
       themePreset: AppThemePreset.fromName(json['themePreset'] as String?),
       accentColor: (json['accentColor'] as num?)?.toInt(),
@@ -613,12 +826,7 @@ class AccordSettings {
       videoFps: (json['videoFps'] as num?)?.toInt() ?? 30,
       // Missing screen-share keys use the motion-friendly defaults, not the
       // camera values.
-      screenShareResolution:
-          (json['screenShareResolution'] as num?)?.toInt().clamp(
-            0,
-            screenShareResolutionLabels.length - 1,
-          ) ??
-          defaultScreenShareResolution,
+      screenShareResolution: _screenShareQualityFrom(json),
       screenShareFps:
           screenShareFpsOptions.contains(
             (json['screenShareFps'] as num?)?.toInt(),
@@ -638,6 +846,19 @@ class AccordSettings {
           defaultAfkTimeoutMinutes,
       voiceAfkAutoMove: json['voiceAfkAutoMove'] as bool? ?? true,
       voiceRelayOnly: json['voiceRelayOnly'] as bool? ?? false,
+      pushToTalk: json['pushToTalk'] as bool? ?? false,
+      pushToTalkKey:
+          (json['pushToTalkKey'] as num?)?.toInt() ?? defaultPushToTalkKey,
+      pushToTalkKeyLabel: (pttLabel == null || pttLabel.isEmpty)
+          ? defaultPushToTalkKeyLabel
+          : pttLabel,
+      muteHotkey: GlobalHotkeyChord.fromJson(json['muteHotkey']),
+      deafenHotkey: GlobalHotkeyChord.fromJson(json['deafenHotkey']),
+      screenShareAudio: json['screenShareAudio'] as bool? ?? true,
+      voiceNoiseSuppression: json['voiceNoiseSuppression'] as bool? ?? true,
+      voiceEchoCancellation: json['voiceEchoCancellation'] as bool? ?? true,
+      voiceAutoGainControl: json['voiceAutoGainControl'] as bool? ?? true,
+      voiceHighQualityAudio: json['voiceHighQualityAudio'] as bool? ?? false,
       recentEmoji: [
         for (final e in (json['recentEmoji'] as List? ?? const []))
           e.toString(),
@@ -650,6 +871,18 @@ class AccordSettings {
             in (json['channelNotifications'] as Map? ?? const {}).entries)
           entry.key.toString(): entry.value.toString(),
       },
+      userVolumes: {
+        for (final entry in (json['userVolumes'] as Map? ?? const {}).entries)
+          if (entry.value is num)
+            entry.key.toString(): (entry.value as num).toInt().clamp(
+              0,
+              maxUserVolume,
+            ),
+      },
+      locallyMutedUsers: [
+        for (final e in (json['locallyMutedUsers'] as List? ?? const []))
+          e.toString(),
+      ],
       acceptedRuleSpaces: [
         for (final e in (json['acceptedRuleSpaces'] as List? ?? const []))
           e.toString(),
@@ -690,8 +923,15 @@ class AccordSettings {
       lastChannelId: (json['lastChannelId'] as String?) ?? '',
       compactMode: json['compactMode'] as bool? ?? false,
       showEmbeds: json['showEmbeds'] as bool? ?? true,
+      closeToTray: json['closeToTray'] as bool? ?? true,
       convertEmoticons: json['convertEmoticons'] as bool? ?? true,
       reducedMotion: json['reducedMotion'] as bool? ?? false,
+      uiSaturation:
+          (json['uiSaturation'] as num?)?.toDouble().clamp(0.0, 1.0) ?? 1.0,
+      disabledSounds: [
+        for (final v in json['disabledSounds'] as List? ?? const [])
+          if (v is String) v,
+      ],
       uiScale:
           (json['uiScale'] as num?)?.toDouble().clamp(minUiScale, maxUiScale) ??
           1.0,
@@ -701,6 +941,14 @@ class AccordSettings {
       spaceFolders: [
         for (final f in (json['spaceFolders'] as List? ?? const []))
           if (f is Map) SpaceFolder.fromJson(f),
+      ],
+      keybinds: [
+        for (final k in (json['keybinds'] as List? ?? const []))
+          if (k is Map) CustomKeybind.fromJson(k),
+      ],
+      disabledDefaultKeybinds: [
+        for (final s in (json['disabledDefaultKeybinds'] as List? ?? const []))
+          s.toString(),
       ],
       mutedSpaces: [
         for (final s in (json['mutedSpaces'] as List? ?? const []))
@@ -718,4 +966,16 @@ class AccordSettings {
           defaultChannelListWidth,
     );
   }
+}
+
+/// Decodes the saved screen-share quality. `screenShareQuality` indexes the
+/// ladder with 480p at 0; the older `screenShareResolution` started at 720p,
+/// one step up. Out-of-range values are clamped; nothing saved uses the
+/// default.
+int _screenShareQualityFrom(Map<dynamic, dynamic> json) {
+  final current = (json['screenShareQuality'] as num?)?.toInt();
+  final legacy = (json['screenShareResolution'] as num?)?.toInt();
+  final index = current ?? (legacy == null ? null : legacy + 1);
+  if (index == null) return AccordSettings.defaultScreenShareResolution;
+  return index.clamp(0, AccordSettings.screenShareResolutionLabels.length - 1);
 }

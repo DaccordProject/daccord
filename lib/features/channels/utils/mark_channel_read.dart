@@ -23,6 +23,7 @@ void markChannelRead(
   String channelId, {
   String? serverKey,
   String? fallbackMessageId,
+  bool releaseHold = false,
 }) {
   final key = serverKey ?? ref.readActiveServerKey();
   if (key == null) return;
@@ -37,6 +38,7 @@ void markChannelRead(
     if (tracker.latestMessageId(channelId) case final id?) id,
   ]..removeWhere((id) => id.isEmpty);
   if (candidates.isEmpty) {
+    if (releaseHold) tracker.releaseHold(channelId);
     tracker.markRead(channelId);
     return;
   }
@@ -45,5 +47,6 @@ void markChannelRead(
     ref.read(accordAuthProvider.notifier).clientForKey(key),
     channelId,
     candidates.lastOrNull,
+    releaseHold: releaseHold,
   );
 }

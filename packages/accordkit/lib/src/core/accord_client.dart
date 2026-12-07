@@ -15,6 +15,7 @@ import '../models/message.dart';
 import '../models/presence.dart';
 import '../models/sound.dart';
 import '../models/space.dart';
+import '../models/sticker.dart';
 import '../models/user.dart';
 import '../models/voice_server_update.dart';
 import '../models/voice_state.dart';
@@ -27,18 +28,23 @@ import '../rest/endpoints/bans_api.dart';
 import '../rest/endpoints/channels_api.dart';
 import '../rest/endpoints/directory_api.dart';
 import '../rest/endpoints/emojis_api.dart';
+import '../rest/endpoints/events_api.dart';
 import '../rest/endpoints/federation_api.dart';
+import '../rest/endpoints/interactions_api.dart';
 import '../rest/endpoints/invites_api.dart';
 import '../rest/endpoints/members_api.dart';
 import '../rest/endpoints/messages_api.dart';
 import '../rest/endpoints/experiences_api.dart';
+import '../rest/endpoints/polls_api.dart';
 import '../rest/endpoints/reactions_api.dart';
 import '../rest/endpoints/reports_api.dart';
 import '../rest/endpoints/roles_api.dart';
 import '../rest/endpoints/soundboard_api.dart';
 import '../rest/endpoints/spaces_api.dart';
+import '../rest/endpoints/stickers_api.dart';
 import '../rest/endpoints/users_api.dart';
 import '../rest/endpoints/voice_api.dart';
+import '../rest/endpoints/webhooks_api.dart';
 import '../rest/endpoints/welcome_screen_api.dart';
 import 'accord_config.dart';
 
@@ -72,6 +78,7 @@ class AccordClient {
   late final EmojisApi emojis;
   late final SoundboardApi soundboard;
   late final ReactionsApi reactions;
+  late final PollsApi polls;
   late final ExperiencesApi experiences;
   late final AuthApi auth;
   late final VoiceApi voice;
@@ -80,6 +87,10 @@ class AccordClient {
   late final DirectoryApi directory;
   late final FederationApi federation;
   late final AutomodApi automod;
+  late final StickersApi stickers;
+  late final InteractionsApi interactions;
+  late final EventsApi events;
+  late final WebhooksApi webhooks;
   late final WelcomeScreenApi welcomeScreen;
 
   AccordClient({
@@ -133,6 +144,7 @@ class AccordClient {
     emojis = EmojisApi(rest);
     soundboard = SoundboardApi(rest);
     reactions = ReactionsApi(rest);
+    polls = PollsApi(rest);
     experiences = ExperiencesApi(rest);
     auth = AuthApi(rest);
     voice = VoiceApi(rest);
@@ -141,6 +153,10 @@ class AccordClient {
     directory = DirectoryApi(rest);
     federation = FederationApi(rest);
     automod = AutomodApi(rest);
+    stickers = StickersApi(rest);
+    interactions = InteractionsApi(rest);
+    events = EventsApi(rest);
+    webhooks = WebhooksApi(rest);
     welcomeScreen = WelcomeScreenApi(rest);
 
     gateway = GatewaySocket(
@@ -283,6 +299,10 @@ class AccordClient {
   Stream<Map<String, dynamic>> get onEmojiCreate => gateway.onEmojiCreate;
   Stream<Map<String, dynamic>> get onEmojiUpdate => gateway.onEmojiUpdate;
   Stream<Map<String, dynamic>> get onEmojiDelete => gateway.onEmojiDelete;
+
+  Stream<AccordSticker> get onStickerCreate => gateway.onStickerCreate;
+  Stream<AccordSticker> get onStickerUpdate => gateway.onStickerUpdate;
+  Stream<Map<String, dynamic>> get onStickerDelete => gateway.onStickerDelete;
 
   Stream<AccordSound> get onSoundboardCreate => gateway.onSoundboardCreate;
   Stream<AccordSound> get onSoundboardUpdate => gateway.onSoundboardUpdate;
