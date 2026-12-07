@@ -45,6 +45,8 @@ import 'package:bonfire/features/spaces/views/accord_gates.dart';
 import 'package:bonfire/features/spaces/views/accord_channel_reorder.dart';
 import 'package:bonfire/features/spaces/views/accord_invites.dart';
 import 'package:bonfire/features/spaces/views/accord_search.dart';
+import 'package:bonfire/features/spaces/views/welcome_screen.dart'
+    show WelcomeScreenGate;
 import 'package:bonfire/features/spaces/views/rail_draggable.dart';
 import 'package:bonfire/features/user/views/self_status_button.dart';
 import 'package:bonfire/features/user/views/accord_direct_messages.dart';
@@ -859,6 +861,12 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
 
     return Column(
       children: [
+        if (effectiveSpaceId != null)
+          WelcomeScreenGate(
+            spaceId: effectiveSpaceId,
+            onOpenChannel: (channelId) =>
+                _openChannel(channelId, spaceId: effectiveSpaceId!),
+          ),
         const UpdateBanner(),
         const WebUpdatePrompt(),
         const RolePreviewBanner(),
