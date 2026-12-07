@@ -45,6 +45,7 @@ import '../rest/endpoints/stickers_api.dart';
 import '../rest/endpoints/users_api.dart';
 import '../rest/endpoints/voice_api.dart';
 import '../rest/endpoints/webhooks_api.dart';
+import '../rest/endpoints/welcome_screen_api.dart';
 import 'accord_config.dart';
 
 /// The top-level AccordKit entry point. Bundles the REST client, the gateway
@@ -90,6 +91,7 @@ class AccordClient {
   late final InteractionsApi interactions;
   late final EventsApi events;
   late final WebhooksApi webhooks;
+  late final WelcomeScreenApi welcomeScreen;
 
   AccordClient({
     EncryptionKeyStore? encryptionStore,
@@ -155,6 +157,7 @@ class AccordClient {
     interactions = InteractionsApi(rest);
     events = EventsApi(rest);
     webhooks = WebhooksApi(rest);
+    welcomeScreen = WelcomeScreenApi(rest);
 
     gateway = GatewaySocket(
       connectionFactory: connectionFactory,
