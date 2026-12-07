@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:accordkit/accordkit.dart';
 import 'package:bonfire/features/authentication/repositories/accord_auth.dart';
+import 'package:bonfire/features/channels/controllers/accord_channels.dart';
 import 'package:bonfire/features/events/controllers/presence.dart';
 import 'package:bonfire/features/notifications/services/sound.dart';
 import 'package:bonfire/features/server/controllers/connections.dart';
@@ -9,6 +10,7 @@ import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/features/voice/services/afk_monitor.dart';
+import 'package:bonfire/features/voice/services/mobile_call_bridge.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
 import 'package:bonfire/features/voice/utils/audio_output_support.dart';
@@ -156,6 +158,43 @@ class VoiceController extends _$VoiceController {
   @visibleForTesting
   set debugSession(VoiceSession? session) => _session = session;
 
+  /// Native Android/iOS background call & screen-capture bridge. Created lazily
+  /// so tests that never connect do not touch platform channels.
+  MobileCallBridge? _mobileBridge;
+
+  /// Installs a stand-in [MobileCallBridge] so tests can exercise background
+  /// call actions (mute/unmute/disconnect) and lifecycle cleanup without
+  /// native platform channels.
+  @visibleForTesting
+  set debugMobileCallBridge(MobileCallBridge? bridge) {
+    _mobileBridge?.detach();
+    _mobileBridge = bridge;
+    if (bridge != null) {
+      _wireMobileBridge(bridge);
+      bridge.attach();
+    }
+  }
+
+  MobileCallBridge _ensureMobileBridge() {
+    final existing = _mobileBridge;
+    if (existing != null) return existing;
+    final bridge = MobileCallBridge();
+    _wireMobileBridge(bridge);
+    return _mobileBridge = bridge;
+  }
+
+  void _wireMobileBridge(MobileCallBridge bridge) {
+    bridge
+      ..onToggleMute = toggleMute
+      ..onSetMute = setMute
+      ..onDisconnect = _onMobileDisconnect;
+  }
+
+  void _onMobileDisconnect() {
+    if (!state.isConnected) return;
+    unawaited(leave());
+  }
+
   /// The local microphone level (0–1), for the mic-activity meter.
   double get localAudioLevel => _session?.localAudioLevel ?? 0;
 
@@ -251,6 +290,13 @@ class VoiceController extends _$VoiceController {
       _releasePushToTalk = null;
       _afkMonitor?.dispose();
       _afkMonitor = null;
+      final bridge = _mobileBridge;
+      _mobileBridge = null;
+      if (bridge != null) {
+        unawaited(bridge.stopCall());
+        unawaited(bridge.releaseScreenCapture());
+        bridge.detach();
+      }
       _session?.dispose();
       _session = null;
       soundManager.voiceSessionActive = false;
@@ -381,8 +427,33 @@ class VoiceController extends _$VoiceController {
     );
     _applyConnectOutcome();
     if (state.sessionState == VoiceSessionState.failed) return;
+    final bridge = _ensureMobileBridge();
+    unawaited(
+      bridge.startCall(
+        channelName: _resolveCallLabel(channelId, spaceId, serverKey),
+        muted: state.selfMute,
+      ),
+    );
     soundManager.play('voice_join');
     await _refreshVoiceStates(channelId);
+  }
+
+  String _resolveCallLabel(
+    String channelId,
+    String? spaceId,
+    String? serverKey,
+  ) {
+    if (spaceId != null && serverKey != null) {
+      final provider = accordChannelsControllerProvider(serverKey, spaceId);
+      final channels = ref.exists(provider) ? ref.read(provider) : null;
+      final name = channels
+          ?.firstWhereOrNull((c) => c.id == channelId)
+          ?.name
+          ?.trim();
+      if (name != null && name.isNotEmpty) return name;
+      return 'Voice channel';
+    }
+    return 'Voice call';
   }
 
   /// After a (re)connect: report a failed media connection. If only microphone
@@ -393,6 +464,7 @@ class VoiceController extends _$VoiceController {
     final connectionError = _session?.lastError;
     if (connectionError != null && state.isConnected) {
       soundManager.voiceSessionActive = false;
+      unawaited(_mobileBridge?.stopCall());
       state = state.copyWith(
         sessionState: VoiceSessionState.failed,
         error: connectionError,
@@ -402,6 +474,7 @@ class VoiceController extends _$VoiceController {
     final micError = _session?.micError;
     if (micError == null || !state.isConnected || state.selfMute) return;
     state = state.copyWith(selfMute: true, error: micError);
+    unawaited(_mobileBridge?.updateCall(muted: true));
     _sendVoiceStateUpdate();
   }
 
@@ -419,6 +492,7 @@ class VoiceController extends _$VoiceController {
     _reconnectAttempted = false;
     _resetPushToTalk(notifySession: false);
     await _session?.disconnect();
+    unawaited(_mobileBridge?.stopCall());
     soundManager.voiceSessionActive = false;
     await _client?.voice.leave(channelId);
     soundManager.play('voice_leave');
@@ -433,6 +507,7 @@ class VoiceController extends _$VoiceController {
     if (muted) _resetPushToTalk(notifySession: true);
     state = state.copyWith(selfMute: muted);
     soundManager.play(muted ? 'mute' : 'unmute');
+    unawaited(_mobileBridge?.updateCall(muted: muted));
     _sendVoiceStateUpdate();
     // Our own unmute still counts, but the mic stays off until the server
     // lets us speak again (see [applyServerFlags]).
@@ -489,6 +564,7 @@ class VoiceController extends _$VoiceController {
       return;
     }
     state = state.copyWith(selfMute: true, error: error);
+    unawaited(_mobileBridge?.updateCall(muted: true));
     _sendVoiceStateUpdate();
   }
 
@@ -676,18 +752,28 @@ class VoiceController extends _$VoiceController {
     _reconnectAttempted = false;
     _resetPushToTalk(notifySession: false);
     await _session?.disconnect();
+    unawaited(_mobileBridge?.stopCall());
     soundManager.voiceSessionActive = false;
     state = const VoiceConnection();
     _syncAfk();
   }
 
-  VoiceSession _buildSession() => VoiceSession()
+  VoiceSession _buildSession() => VoiceSession(
+    mobileBridge: _ensureMobileBridge(),
+  )
     ..onChanged = _onSessionChanged
     ..onTracksChanged = _onSessionTracksChanged
     ..onRemoteStreamChanged = _onRemoteStreamChanged
     ..onStateChanged = _onSessionStateChanged
     ..onDisconnected = _onSessionDisconnected
+    ..onScreenShareChanged = _onSessionScreenShareChanged
     ..setPushToTalk(ref.read(settingsControllerProvider).pushToTalk);
+
+  void _onSessionScreenShareChanged(bool active) {
+    if (!state.isConnected || state.selfStream == active) return;
+    state = state.copyWith(selfStream: active);
+    _sendVoiceStateUpdate();
+  }
 
   /// Pending close of the push-to-talk mic after release.
   Timer? _releasePushToTalk;

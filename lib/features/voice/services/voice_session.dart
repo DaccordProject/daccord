@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:bonfire/features/voice/services/mobile_call_bridge.dart';
 import 'package:bonfire/features/voice/utils/voice_logic.dart';
 import 'package:bonfire/features/voice/utils/voice_stats.dart';
 import 'package:flutter/foundation.dart';
@@ -22,6 +24,10 @@ enum VoiceSessionState {
 /// Participant identity equals the Accord user ID (the server sets it), so the
 /// UI can match LiveKit participants to voice states directly.
 class VoiceSession {
+  VoiceSession({MobileCallBridge? mobileBridge})
+    : _mobileBridge = mobileBridge ?? MobileCallBridge();
+
+  final MobileCallBridge _mobileBridge;
   Room? _room;
   EventsListener<RoomEvent>? _listener;
   VoiceSessionState _state = VoiceSessionState.disconnected;
@@ -102,6 +108,11 @@ class VoiceSession {
   /// the server kicked the participant from the room (e.g. a moderator move or
   /// disconnect).
   void Function({required bool intentional, bool removed})? onDisconnected;
+
+  /// Fires when screen-sharing starts or stops asynchronously from outside
+  /// [setScreenShareEnabled] (e.g. iOS ReplayKit Broadcast Extension starting
+  /// after the picker closes, or the user stopping capture from the OS bar).
+  void Function(bool active)? onScreenShareChanged;
 
   Room? get room => _room;
   VoiceSessionState get state => _state;
@@ -441,6 +452,9 @@ class VoiceSession {
     if (room != null) return room;
     room = Room(
       roomOptions: RoomOptions(
+        defaultScreenShareCaptureOptions: ScreenShareCaptureOptions(
+          useiOSBroadcastExtension: _mobileBridge.isIOS,
+        ),
         defaultAudioCaptureOptions: voiceAudioCaptureOptions(),
       ),
     );
@@ -462,6 +476,7 @@ class VoiceSession {
       'stop screen share',
       () => participant.setScreenShareEnabled(false),
     );
+    await _mobileBridge.releaseScreenCapture();
     await _guardMedia('stop camera', () => participant.setCameraEnabled(false));
     await _guardMedia(
       'stop mic',
@@ -635,8 +650,10 @@ class VoiceSession {
           await participant.removePublishedTrack(screenAudio.sid);
         }
       });
+      await _mobileBridge.releaseScreenCapture();
       return true;
     }
+    if (!await _mobileBridge.prepareScreenCapture()) return false;
 
     final config = buildScreenShareCaptureConfig(
       sourceId: sourceId,
@@ -645,9 +662,10 @@ class VoiceSession {
       fps: fps,
       bitrate: bitrate,
       withAudio: withAudio,
+      useiOSBroadcastExtension: _mobileBridge.isIOS,
     );
 
-    return _guardMedia(
+    final started = await _guardMedia(
       'screen share',
       () => _publishScreenShare(
         participant,
@@ -657,6 +675,18 @@ class VoiceSession {
         withAudio: withAudio,
       ),
     );
+    if (!started) {
+      await _mobileBridge.releaseScreenCapture();
+      return false;
+    }
+    if (_mobileBridge.isIOS &&
+        participant.getTrackPublicationBySource(TrackSource.screenShareVideo) ==
+            null) {
+      // iOS opens the ReplayKit broadcast picker asynchronously; wait for
+      // LocalTrackPublishedEvent to flip UI state once broadcasting begins.
+      return false;
+    }
+    return true;
   }
 
   /// Publishes the screen-share track with an explicit encoding.
@@ -687,7 +717,7 @@ class VoiceSession {
     final existing = participant.getTrackPublicationBySource(
       TrackSource.screenShareVideo,
     );
-    final isIOS = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+    final isIOS = _mobileBridge.isIOS;
 
     if (existing != null || isIOS) {
       await participant.setScreenShareEnabled(
@@ -724,6 +754,7 @@ class VoiceSession {
       }
       rethrow;
     }
+    await _fitAndroidCapture(track, options.params.dimensions);
     for (final audio in audioTracks) {
       try {
         await participant.publishAudioTrack(
@@ -735,6 +766,29 @@ class VoiceSession {
         await _releaseTrack(audio);
       }
     }
+  }
+
+  /// Android ignores the requested capture size and hands over the whole
+  /// display panel; scale the encoder down to [target] instead so high-DPI
+  /// phones do not freeze under a full-resolution encode.
+  Future<void> _fitAndroidCapture(
+    LocalVideoTrack track,
+    VideoDimensions target,
+  ) async {
+    final source = _mobileBridge.androidCaptureLongSide;
+    final sender = track.sender;
+    if (source == null || sender == null) return;
+    final params = sender.parameters;
+    final encodings = params.encodings;
+    if (encodings == null || encodings.isEmpty) return;
+    final scale = captureDownscale(
+      sourceLongSide: source,
+      targetLongSide: math.max(target.width, target.height),
+    );
+    for (final encoding in encodings) {
+      encoding.scaleResolutionDownBy = scale;
+    }
+    await _guardMedia('screen share scale', () => sender.setParameters(params));
   }
 
   /// Applies [preference] to the published screen-share sender, for the paths
@@ -1131,8 +1185,19 @@ class VoiceSession {
         handleTrackUnpublished(e.participant.identity, e.publication.source);
       })
       ..on<TrackStreamStateUpdatedEvent>((_) => onTracksChanged?.call())
-      ..on<LocalTrackPublishedEvent>((_) => onTracksChanged?.call())
-      ..on<LocalTrackUnpublishedEvent>((_) => onTracksChanged?.call())
+      ..on<LocalTrackPublishedEvent>((e) {
+        if (e.publication.source == TrackSource.screenShareVideo) {
+          onScreenShareChanged?.call(true);
+        }
+        onTracksChanged?.call();
+      })
+      ..on<LocalTrackUnpublishedEvent>((e) {
+        if (e.publication.source == TrackSource.screenShareVideo) {
+          unawaited(_mobileBridge.releaseScreenCapture());
+          onScreenShareChanged?.call(false);
+        }
+        onTracksChanged?.call();
+      })
       ..on<ParticipantConnectedEvent>((_) => onTracksChanged?.call())
       ..on<ParticipantDisconnectedEvent>((e) {
         _watchedStreams.remove(e.participant.identity);
@@ -1199,6 +1264,7 @@ buildScreenShareCaptureConfig({
   int? fps,
   int? bitrate,
   bool withAudio = false,
+  bool useiOSBroadcastExtension = false,
 }) {
   final resolvedFps = fps ?? defaultScreenShareFps;
   final resolvedBitrate = bitrate ?? defaultScreenShareBitrate;
@@ -1210,6 +1276,7 @@ buildScreenShareCaptureConfig({
     maxFramerate: resolvedFps,
   );
   final options = ScreenShareCaptureOptions(
+    useiOSBroadcastExtension: useiOSBroadcastExtension,
     sourceId: (sourceId != null && sourceId.isNotEmpty) ? sourceId : null,
     maxFrameRate: resolvedFps.toDouble(),
     captureScreenAudio: withAudio,

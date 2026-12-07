@@ -22,6 +22,8 @@ import 'package:bonfire/features/updates/controllers/update_controller.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart';
+import 'package:bonfire/features/voice/utils/voice_logic.dart'
+    show debugScreenShareCapturesApp;
 import 'package:bonfire/features/voice/views/voice_pip_overlay.dart';
 import 'package:bonfire/features/voice/views/voice_view.dart';
 import 'package:bonfire/theme/app_theme.dart';
@@ -352,6 +354,10 @@ void main() {
         ),
         same(localCam),
       );
+      // Desktop PiP previews our own screen share; mobile suppresses it to
+      // avoid a mirror feedback loop (covered by mobile_screen_share_card_test).
+      debugScreenShareCapturesApp = false;
+      addTearDown(() => debugScreenShareCapturesApp = null);
       expect(
         selectPipVideoTrack(
           session: _FakeVoiceSession(

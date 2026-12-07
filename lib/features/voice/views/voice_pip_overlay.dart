@@ -7,6 +7,8 @@ import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart'
     show VoiceSession;
+import 'package:bonfire/features/voice/utils/voice_logic.dart'
+    show screenShareCapturesApp;
 import 'package:bonfire/features/voice/views/voice_view.dart'
     show showFullScreenVoice, voiceFullScreenOpen;
 import 'package:bonfire/theme/theme.dart';
@@ -238,7 +240,7 @@ VideoTrack? selectPipVideoTrack({
 }) {
   if (session == null) return null;
   final localScreen = session.localScreenTrack;
-  if (localScreen != null) return localScreen;
+  if (localScreen != null && !screenShareCapturesApp) return localScreen;
   final localCamera = session.localCameraTrack;
   if (localCamera != null) return localCamera;
 

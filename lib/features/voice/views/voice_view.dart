@@ -15,7 +15,7 @@ import 'package:bonfire/features/voice/services/voice_session.dart'
 import 'package:bonfire/features/voice/utils/audio_output_support.dart';
 import 'package:bonfire/features/voice/utils/participant_display.dart';
 import 'package:bonfire/features/voice/utils/voice_logic.dart'
-    show SpotlightKey;
+    show SpotlightKey, screenShareCapturesApp;
 import 'package:bonfire/features/voice/views/push_to_talk_button.dart';
 import 'package:bonfire/features/voice/views/screen_share_picker.dart';
 import 'package:bonfire/features/voice/views/user_volume_menu.dart';
@@ -457,6 +457,7 @@ class _Tile {
     required this.track,
     required this.isScreen,
     required this.muted,
+    this.previewHidden = false,
     this.watching = true,
   });
 
@@ -467,6 +468,11 @@ class _Tile {
   final VideoTrack? track;
   final bool isScreen;
   final bool muted;
+
+  /// True for our own screen share on Android/iOS, where rendering the local
+  /// capture track would film itself in an endless mirror loop. A card stands
+  /// in instead of [lk.VideoTrackRenderer].
+  final bool previewHidden;
 
   /// False for a peer's screen share we haven't chosen to watch: the tile
   /// offers a "Watch stream" button instead of the video.
@@ -685,7 +691,8 @@ class _ConnectedBody extends ConsumerWidget {
           muted: vs.selfMute || vs.selfDeaf || vs.mute || vs.deaf || vs.suppress,
         ),
       );
-      final VideoTrack? screen = session == null
+      final hidePreview = isMe && screenShareCapturesApp;
+      final VideoTrack? screen = hidePreview || session == null
           ? null
           : isMe
           ? session.localScreenTrack
@@ -694,9 +701,8 @@ class _ConnectedBody extends ConsumerWidget {
       // follows the publication (and the voice-state flag), not the track.
       final streaming =
           screen != null ||
-          (session != null &&
-              (vs.selfStream ||
-                  (!isMe && session.remoteIsStreaming(vs.userId))));
+          (vs.selfStream && (session != null || hidePreview)) ||
+          (session != null && !isMe && session.remoteIsStreaming(vs.userId));
       if (streaming) {
         tiles.add(
           _Tile(
@@ -707,6 +713,7 @@ class _ConnectedBody extends ConsumerWidget {
             track: screen,
             isScreen: true,
             muted: false,
+            previewHidden: hidePreview,
             watching: isMe || (session?.isWatchingStream(vs.userId) ?? false),
           ),
         );
@@ -937,7 +944,9 @@ class _VideoTile extends StatelessWidget {
                     ? null
                     : (d) => openMenu(d.globalPosition),
                 onLongPress: openMenu == null ? null : () => openMenu(null),
-                child: tile.isScreen && !tile.watching
+                child: tile.previewHidden
+                    ? const _SharingCard()
+                    : tile.isScreen && !tile.watching
                     ? _LiveCard(tile: tile, onWatch: onToggleWatch)
                     : tile.track != null
                     ? ValueListenableBuilder<int>(
@@ -1167,6 +1176,41 @@ class _TileButton extends StatelessWidget {
       ),
       icon: Icon(icon, size: 16),
       label: Text(label),
+    );
+  }
+}
+
+/// Stands in for our own screen share on Android/iOS, where previewing the
+/// capture would film itself in a feedback loop (see [_Tile.previewHidden]).
+class _SharingCard extends StatelessWidget {
+  const _SharingCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = BonfireThemeExtension.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(8),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.screen_share, size: 32, color: colors.green),
+              const SizedBox(height: 8),
+              Text(
+                "You're sharing your screen",
+                key: const Key('own-share-card'),
+                textAlign: TextAlign.center,
+                style: Theme.of(
+                  context,
+                ).textTheme.titleSmall?.copyWith(color: colors.dirtyWhite),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
