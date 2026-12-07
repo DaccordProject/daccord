@@ -38,6 +38,12 @@ class VoiceSession {
   /// audio track via the WebRTC track volume.
   double _outputGain = 1;
 
+  /// Our local per-participant and per-stream volumes (0–200 %, 0 = muted for
+  /// us), keyed by participant identity (= Accord user ID) or
+  /// `streamVolumeId(userId)` for screen-share audio. Absent entries play at
+  /// 100 %.
+  Map<String, int> _userVolumes = const {};
+
   /// Input (microphone) gain as a 0–2 multiplier; best-effort — not every
   /// platform honours setting volume on a capture track.
   double _inputGain = 1;
@@ -148,10 +154,12 @@ class VoiceSession {
     String? audioOutputDeviceId,
     int outputVolume = 100,
     int inputVolume = 100,
+    Map<String, int>? userVolumes,
   }) async {
     _deafened = selfDeaf;
     _outputGain = voiceGain(outputVolume);
     _inputGain = voiceGain(inputVolume);
+    if (userVolumes != null) _userVolumes = userVolumes;
 
     final captureDeviceId = normalizeDeviceId(audioInputDeviceId);
     final room = _ensureRoom();
@@ -533,6 +541,14 @@ class VoiceSession {
     await _applyOutputGain();
   }
 
+  /// Replaces our per-participant and per-stream volumes ([userVolumes]:
+  /// identity or `streamVolumeId(identity)` → 0–200 %, 0 = muted for us) and
+  /// re-applies every remote audio track's gain.
+  Future<void> setUserVolumes(Map<String, int> userVolumes) async {
+    _userVolumes = userVolumes;
+    await _applyOutputGain();
+  }
+
   /// Sets the microphone input volume from a 0–200 percentage (best-effort).
   Future<void> setInputVolume(int percent) async {
     _inputGain = voiceGain(percent);
@@ -554,9 +570,31 @@ class VoiceSession {
       for (final pub in participant.audioTrackPublications) {
         final track = pub.track;
         if (track != null) {
-          await _setTrackVolume(track.mediaStreamTrack, _outputGain);
+          await _setRemoteVolume(
+            track,
+            _gainFor(participant.identity, source: pub.source),
+          );
         }
       }
+    }
+  }
+
+  /// The gain for [userId]'s audio: global output × their own volume, or ×
+  /// their stream volume for screen-share audio ([source]).
+  double _gainFor(String userId, {TrackSource? source}) => participantGain(
+    outputGain: _outputGain,
+    userVolumePercent:
+        _userVolumes[source == TrackSource.screenShareAudio
+            ? streamVolumeId(userId)
+            : userId],
+    maxGain: kIsWeb ? maxWebTrackGain : maxNativeTrackGain,
+  );
+
+  Future<void> _setRemoteVolume(Track track, double gain) async {
+    if (track is RemoteAudioTrack) {
+      await _guardMedia('volume', () => track.setVolume(gain));
+    } else {
+      await _setTrackVolume(track.mediaStreamTrack, gain);
     }
   }
 
@@ -641,6 +679,7 @@ class VoiceSession {
         }
       }
     }
+    if (!deafened) await _applyOutputGain();
   }
 
   void _wireListener(EventsListener<RoomEvent> listener) {
@@ -653,7 +692,10 @@ class VoiceSession {
           } else {
             final track = e.track;
             if (track is AudioTrack) {
-              await _setTrackVolume(track.mediaStreamTrack, _outputGain);
+              await _setRemoteVolume(
+                track,
+                _gainFor(e.participant.identity, source: e.publication.source),
+              );
             }
           }
         }
@@ -675,6 +717,7 @@ class VoiceSession {
         _setState(VoiceSessionState.reconnecting);
       })
       ..on<RoomReconnectedEvent>((_) {
+        if (!_deafened) unawaited(_applyOutputGain());
         _setState(VoiceSessionState.connected);
       });
   }

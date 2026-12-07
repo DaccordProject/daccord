@@ -5,6 +5,7 @@ import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
 import 'package:bonfire/features/voice/utils/audio_output_support.dart';
+import 'package:bonfire/features/voice/utils/voice_logic.dart';
 import 'package:bonfire/features/voice/views/mic_level_meter.dart';
 import 'package:bonfire/theme/theme.dart';
 import 'package:flutter/material.dart';
@@ -136,8 +137,13 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
             ),
           ],
           _PercentSlider(
+            key: const Key('output-volume-slider'),
             label: 'Output volume',
-            value: settings.outputVolume,
+            value: settings.outputVolume.clamp(
+              0,
+              effectiveMaxRemoteVolumePercent,
+            ),
+            max: effectiveMaxRemoteVolumePercent,
             onChanged: controller.setOutputVolume,
           ),
           const Divider(height: 24),
@@ -361,6 +367,7 @@ class _DeviceDropdown extends StatelessWidget {
 /// A labelled 0–[max]% slider showing the current percentage.
 class _PercentSlider extends StatelessWidget {
   const _PercentSlider({
+    super.key,
     required this.label,
     required this.value,
     required this.onChanged,

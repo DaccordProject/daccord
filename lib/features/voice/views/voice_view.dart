@@ -13,9 +13,11 @@ import 'package:bonfire/features/voice/services/voice_session.dart'
     show VoiceSession;
 import 'package:bonfire/features/voice/utils/participant_display.dart';
 import 'package:bonfire/features/voice/views/screen_share_picker.dart';
+import 'package:bonfire/features/voice/views/user_volume_menu.dart';
 import 'package:bonfire/features/voice/views/voice_settings_screen.dart';
 import 'package:bonfire/features/voice/views/voice_text_panel.dart';
 import 'package:bonfire/shared/components/horizontal_wheel_scroll.dart';
+import 'package:bonfire/shared/utils/platform.dart';
 import 'package:bonfire/theme/theme.dart';
 import 'package:bonfire/features/member/views/accord_member_avatar.dart';
 import 'package:bonfire/features/voice/views/voice_lobby.dart';
@@ -348,7 +350,12 @@ class _ConnectedBody extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // Rebuild on any room change (track added/removed, speaker changes).
     ref.watch(voiceControllerProvider.select((v) => v.tick));
-    final serverKey = ref.watchActiveServerKey() ?? '';
+    final activeServerKey = ref.watchActiveServerKey();
+    final serverKey = activeServerKey ?? '';
+    final voiceServerKey = ref.watch(
+      voiceControllerProvider.select((v) => v.serverKey),
+    );
+    final volumeServerKey = voiceServerKey ?? activeServerKey;
     final states =
         ref
             .watch(
@@ -391,6 +398,16 @@ class _ConnectedBody extends ConsumerWidget {
       speaking: speaking.contains(t.userId),
       spotlighted: spotlightUserId == t.userId,
       onDoubleTap: () => onToggleSpotlight(t.userId),
+      onOpenVolume: volumeServerKey == null || t.userId == myId
+          ? null
+          : (position) => showUserVolumeMenu(
+              context,
+              serverKey: volumeServerKey,
+              userId: t.userId,
+              name: t.name,
+              globalPosition: position,
+              stream: t.isScreen,
+            ),
     );
 
     // Spotlight a chosen tile (or any active screen-share) above a strip.
@@ -556,6 +573,7 @@ class _VideoTile extends StatelessWidget {
     required this.speaking,
     required this.spotlighted,
     required this.onDoubleTap,
+    this.onOpenVolume,
   });
 
   final _Tile tile;
@@ -563,46 +581,79 @@ class _VideoTile extends StatelessWidget {
   final bool spotlighted;
   final VoidCallback onDoubleTap;
 
+  /// Opens the local volume menu (right-click/button position, null on
+  /// long-press). Null for our own tiles.
+  final void Function(Offset? position)? onOpenVolume;
+
   @override
   Widget build(BuildContext context) {
     final colors = BonfireThemeExtension.of(context);
     final initial = accordInitial(tile.name);
-    return GestureDetector(
-      onDoubleTap: onDoubleTap,
-      child: Container(
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: colors.foreground,
-          borderRadius: BorderRadius.circular(8),
-          border: speaking
-              ? Border.all(color: colors.green, width: 2)
-              : spotlighted
-              ? Border.all(color: colors.primary, width: 2)
-              : null,
-        ),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (tile.track != null)
-              lk.VideoTrackRenderer(
-                tile.track!,
-                fit: tile.isScreen
-                    ? lk.VideoViewFit.contain
-                    : lk.VideoViewFit.cover,
-              )
-            else
-              Center(
-                child: AccordMemberAvatar(
-                  avatarUrl: tile.avatarUrl,
-                  initial: initial,
-                  radius: 28,
-                  backgroundColor: tile.bg,
-                  initialStyle: const TextStyle(fontSize: 20),
+    final openVolume = onOpenVolume;
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: colors.foreground,
+        borderRadius: BorderRadius.circular(8),
+        border: speaking
+            ? Border.all(color: colors.green, width: 2)
+            : spotlighted
+            ? Border.all(color: colors.primary, width: 2)
+            : null,
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Keep tile gestures below overlay buttons in the Stack so
+          // `onDoubleTap` doesn't delay or intercept taps on `_TileButton`.
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onDoubleTap: onDoubleTap,
+            onSecondaryTapUp: openVolume == null
+                ? null
+                : (d) => openVolume(d.globalPosition),
+            onLongPress: openVolume == null ? null : () => openVolume(null),
+            child: tile.track != null
+                ? lk.VideoTrackRenderer(
+                    tile.track!,
+                    fit: tile.isScreen
+                        ? lk.VideoViewFit.contain
+                        : lk.VideoViewFit.cover,
+                  )
+                : Center(
+                    child: AccordMemberAvatar(
+                      avatarUrl: tile.avatarUrl,
+                      initial: initial,
+                      radius: 28,
+                      backgroundColor: tile.bg,
+                      initialStyle: const TextStyle(fontSize: 20),
+                    ),
+                  ),
+          ),
+          if (tile.isScreen && openVolume != null)
+            Positioned(
+              right: 6,
+              top: 6,
+              child: Builder(
+                builder: (buttonContext) => _TileButton(
+                  key: Key('stream-volume-${tile.userId}'),
+                  label: 'Volume',
+                  icon: Icons.volume_up,
+                  onPressed: () {
+                    final box =
+                        buttonContext.findRenderObject() as RenderBox?;
+                    final anchor = box?.localToGlobal(
+                      box.size.bottomLeft(Offset.zero),
+                    );
+                    openVolume(anchor);
+                  },
                 ),
               ),
-            Positioned(
-              left: 6,
-              bottom: 6,
+            ),
+          Positioned(
+            left: 6,
+            bottom: 6,
+            child: IgnorePointer(
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
@@ -632,9 +683,46 @@ class _VideoTile extends StatelessWidget {
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
+    );
+  }
+}
+
+/// A compact pill button drawn over a video tile.
+class _TileButton extends StatelessWidget {
+  const _TileButton({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.onPressed,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDesktop = shouldUseDesktopLayout(context);
+    return FilledButton.icon(
+      onPressed: onPressed,
+      style: FilledButton.styleFrom(
+        backgroundColor: Colors.black54,
+        foregroundColor: Colors.white,
+        padding: EdgeInsets.symmetric(
+          horizontal: isDesktop ? 10 : 12,
+          vertical: isDesktop ? 6 : 8,
+        ),
+        minimumSize: isDesktop ? Size.zero : const Size(44, 40),
+        tapTargetSize: isDesktop
+            ? MaterialTapTargetSize.shrinkWrap
+            : MaterialTapTargetSize.padded,
+        textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+      ),
+      icon: Icon(icon, size: 16),
+      label: Text(label),
     );
   }
 }

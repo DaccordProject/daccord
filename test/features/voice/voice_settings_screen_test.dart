@@ -2,6 +2,7 @@ import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/utils/audio_output_support.dart';
+import 'package:bonfire/features/voice/utils/voice_logic.dart';
 import 'package:bonfire/features/voice/views/voice_settings_screen.dart';
 import 'package:bonfire/theme/app_theme.dart';
 import 'package:flutter/material.dart';
@@ -39,11 +40,14 @@ Widget _host(AccordSettings settings) => ProviderScope(
 
 /// Lays the whole (lazy) list out at once so a `findsNothing` means the control
 /// is absent rather than merely unbuilt.
-Future<void> _pumpTall(WidgetTester tester) async {
+Future<void> _pumpTall(
+  WidgetTester tester, {
+  AccordSettings settings = const AccordSettings(),
+}) async {
   tester.view.physicalSize = const Size(600, 6000);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
-  await tester.pumpWidget(_host(const AccordSettings()));
+  await tester.pumpWidget(_host(settings));
   await tester.pump();
 }
 
@@ -103,5 +107,41 @@ void main() {
         .widgetList<DropdownButton<int>>(find.byType(DropdownButton<int>))
         .toList();
     expect(dropdowns.map((d) => d.value), containsAll(<int>[30, 60]));
+  });
+
+  group('output volume web vs native clamping', () {
+    tearDown(() => debugMaxRemoteVolumePercent = null);
+
+    testWidgets('native output volume slider allows up to 200%', (
+      tester,
+    ) async {
+      debugMaxRemoteVolumePercent = 200;
+      await _pumpTall(tester, settings: const AccordSettings(outputVolume: 150));
+
+      final sliderFinder = find.descendant(
+        of: find.byKey(const Key('output-volume-slider')),
+        matching: find.byType(Slider),
+      );
+      final slider = tester.widget<Slider>(sliderFinder);
+      expect(slider.max, 200.0);
+      expect(slider.value, 150.0);
+      expect(find.text('150%'), findsOneWidget);
+    });
+
+    testWidgets('web output volume slider clamps cleanly to 100%', (
+      tester,
+    ) async {
+      debugMaxRemoteVolumePercent = 100;
+      await _pumpTall(tester, settings: const AccordSettings(outputVolume: 150));
+
+      final sliderFinder = find.descendant(
+        of: find.byKey(const Key('output-volume-slider')),
+        matching: find.byType(Slider),
+      );
+      final slider = tester.widget<Slider>(sliderFinder);
+      expect(slider.max, 100.0);
+      expect(slider.value, 100.0);
+      expect(find.text('150%'), findsNothing);
+    });
   });
 }
