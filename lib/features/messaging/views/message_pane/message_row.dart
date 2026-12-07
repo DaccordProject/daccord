@@ -23,11 +23,23 @@ class _MessageRow extends ConsumerStatefulWidget {
     this.onUserTap,
     this.onUserContextMenu,
     this.editRequest,
+    this.rowRegistry,
+    this.highlighted = false,
+    this.onJumpToMessage,
   });
 
   final AccordMessage message;
   final String channelId;
 
+  /// Where the pane finds a built row's context by message id, to scroll a
+  /// "jump to message" target into view. See `_MessagePaneState._jumpTo`.
+  final Map<String, BuildContext>? rowRegistry;
+
+  /// Tinted briefly after a jump-to-message lands on this row.
+  final bool highlighted;
+
+  /// Scrolls the pane to a referenced message id (for replies and pin notices).
+  final ValueChanged<String>? onJumpToMessage;
   /// The pane asks a row to open its inline editor by setting this to the
   /// row's message id (↑ in the empty composer edits your last message).
   final ValueListenable<String?>? editRequest;
@@ -101,7 +113,11 @@ class _MessageRow extends ConsumerStatefulWidget {
 }
 
 class _MessageRowState extends ConsumerState<_MessageRow> {
-  bool _hovered = false;
+  /// Hover drives only the action bar and the gutter clock. It is a notifier,
+  /// not state: rebuilding the whole row on every hover change rebuilt the
+  /// selectable text, which drops its selection and closes the Copy menu the
+  /// moment the pointer moves from the text onto that menu.
+  final _hover = ValueNotifier<bool>(false);
 
   /// Whether the row's "⋯" actions menu is open. Only meaningful when [narrow],
   /// where the action bar is mounted on hover alone — see [_menuStateChanged].
@@ -118,6 +134,7 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
   void initState() {
     super.initState();
     widget.editRequest?.addListener(_onEditRequest);
+    widget.rowRegistry?[widget.message.id] = context;
   }
 
   @override
@@ -127,12 +144,29 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
       oldWidget.editRequest?.removeListener(_onEditRequest);
       widget.editRequest?.addListener(_onEditRequest);
     }
+    if (oldWidget.message.id != widget.message.id ||
+        oldWidget.rowRegistry != widget.rowRegistry) {
+      _unregister(oldWidget);
+      widget.rowRegistry?[widget.message.id] = context;
+    }
+  }
+
+  void _unregister(_MessageRow of) {
+    final registry = of.rowRegistry;
+    if (registry != null && identical(registry[of.message.id], context)) {
+      registry.remove(of.message.id);
+    }
   }
 
   void _onEditRequest() {
     final message = _message;
     if (widget.editRequest?.value != message.id) return;
-    if (_editing || !widget.isOwn || widget.selecting) return;
+    if (_editing ||
+        !widget.isOwn ||
+        widget.selecting ||
+        isSystemMessage(message)) {
+      return;
+    }
     _startEdit(message);
   }
 
@@ -153,7 +187,9 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
 
   @override
   void dispose() {
+    _hover.dispose();
     widget.editRequest?.removeListener(_onEditRequest);
+    _unregister(widget);
     _editController?.dispose();
     _editFocus?.dispose();
     super.dispose();
@@ -365,17 +401,27 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
     setState(() => _menuOpen = open);
   }
 
-  Future<void> _delete(String messageId) async {
+  Future<void> _delete(
+    AccordMessage message, {
+    required String authorName,
+  }) async {
     final client = _client;
     if (client == null || _busy) return;
-    final confirmed = await showConfirmDialog(
-      context,
-      title: 'Delete message',
-      message: 'This message will be permanently deleted.',
-      confirmLabel: 'Delete',
-      danger: true,
-    );
-    if (confirmed != true || !mounted) return;
+    // Holding Shift while choosing Delete skips confirmation on desktop
+    // pointer platforms; touch devices always confirm.
+    final skipConfirm =
+        isDesktopDeletePlatform(Theme.of(context).platform) &&
+        HardwareKeyboard.instance.isShiftPressed;
+    final confirmed =
+        skipConfirm ||
+        await showDeleteMessageDialog(
+              context,
+              message: message,
+              authorName: authorName,
+              timestamp: messageTimestampFromIso(message.timestamp),
+            ) ==
+            true;
+    if (!confirmed || !mounted) return;
     setState(() => _busy = true);
     final ok = await ref
         .read(
@@ -384,7 +430,7 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
             widget.channelId,
           ).notifier,
         )
-        .delete(client, messageId);
+        .delete(client, message.id);
     if (!mounted) return;
     // Row disappears on success; if it failed we re-enable and say so, rather
     // than leaving the message sitting there as if nothing had been asked.
@@ -457,197 +503,265 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
         widget.onUserContextMenu != null &&
         (widget.author?.user != null || widget.authorUser != null);
     void openPopout() => _openPopout(message.authorId);
+    final isGuest = ref.watchIsGuest();
+    final canForward = isMessageForwardable(message, isGuest: isGuest);
+    final linkSpaceId = message.id.isNotEmpty ? widget.spaceId : null;
     // Hover actions are mouse-driven and have no affordance on touch, where
     // `Opacity` would still reserve their width and squeeze the message content
     // into a narrow column. Omit them on mobile so the content uses the full
     // row width. On desktop they render inline at the end of the row, or —
     // when [narrow] — floated over it (see [_FloatingActionsOverlay]).
-    final hoverActions =
-        _editing || widget.selecting || !shouldUseDesktopLayout(context)
-        ? null
-        : _HoverActions(
-            // Floated (see below), the bar is only built while hovered, so it
-            // doesn't need to fade itself out.
-            visible: widget.narrow || _hovered,
-            onReact: () => _openReactionPicker(message.id),
-            onReply: widget.onReply,
-            onThread: () => _openThread(message),
-            canEdit: widget.isOwn,
-            canDelete: widget.isOwn || widget.canManageMessages,
-            canPin: widget.canManageMessages,
-            canReport: !widget.isOwn,
-            pinned: message.pinned,
-            onEdit: () => _startEdit(message),
-            onDelete: () => _delete(message.id),
-            onBlock:
-                (widget.canManageMessages || ref.readIsAdmin()) &&
-                    message.attachments.isNotEmpty &&
-                    (message.spaceId != null || ref.readIsAdmin())
-                ? () => _blockFiles(message)
-                : null,
-            onTogglePin: () => _togglePin(message.id, pinned: message.pinned),
-            onReport: () => _report(message),
-            onMenuStateChanged: _menuStateChanged,
-          );
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: _FloatingActionsOverlay(
-        // In the voice chat panel an inline action bar would leave the message
-        // a few dozen pixels of width, so the bar floats over the row's
-        // top-right corner instead — and only while hovered, so it never covers
-        // the text or swallows a click. `_menuOpen` extends that past the
-        // hover: the actions menu's barrier ends the hover, and unmounting the
-        // button mid-menu loses the selection (see [_menuStateChanged]).
-        actions: widget.narrow && (_hovered || _menuOpen) ? hoverActions : null,
-        child: GestureDetector(
-          // Opaque so the whole row is hit-testable: on mobile a plain-text
-          // message renders as a bare RichText with no recognisers, and the
-          // surrounding Container is transparent, so with the default
-          // `deferToChild` a long-press over the text hits nothing and never
-          // fires. Only the avatar (which paints a background) responded before.
-          behavior: HitTestBehavior.opaque,
-          onLongPressStart: widget.selecting
-              ? null
-              : (d) => _showActionsMenu(message, d.globalPosition),
-          onSecondaryTapUp: widget.selecting
-              ? null
-              : (d) => _showActionsMenu(message, d.globalPosition),
-          onTap: widget.selecting ? widget.onToggleSelected : null,
-          child: Container(
-            padding: widget.mentionsMe
-                ? EdgeInsets.fromLTRB(13, topGap, 6, bottomGap)
-                : EdgeInsets.only(top: topGap, bottom: bottomGap),
-            decoration: widget.selected
-                ? BoxDecoration(color: colors.primary.withValues(alpha: 0.14))
-                : widget.mentionsMe
-                ? BoxDecoration(
-                    color: colors.primary.withValues(alpha: 0.08),
-                    border: Border(
-                      left: BorderSide(color: colors.primary, width: 3),
-                    ),
-                  )
-                : null,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (widget.selecting) ...[
-                  Checkbox(
-                    value: widget.selected,
-                    onChanged: (_) => widget.onToggleSelected(),
+    final authorName = _authorName;
+    final showHoverActions =
+        !(_editing || widget.selecting || !shouldUseDesktopLayout(context));
+    Widget hoverActionsFor(bool hovered) => _HoverActions(
+      // Floated (see below), the bar is only built while hovered, so it
+      // doesn't need to fade itself out.
+      visible: widget.narrow || hovered,
+      onReact: () => _openReactionPicker(message.id),
+      onReply: widget.onReply,
+      onThread: () => _openThread(message),
+      onForward: canForward ? () => _forward(message) : null,
+      onCopyLink: linkSpaceId != null
+          ? () => _copyMessageLink(linkSpaceId, message)
+          : null,
+      canEdit: widget.isOwn && !isSystemMessage(message),
+      canDelete: widget.isOwn || widget.canManageMessages,
+      canPin: widget.canManageMessages,
+      canReport: !widget.isOwn,
+      pinned: message.pinned,
+      onEdit: () => _startEdit(message),
+      onDelete: () => _delete(message, authorName: authorName),
+      onBlock:
+          (widget.canManageMessages || ref.readIsAdmin()) &&
+              message.attachments.isNotEmpty &&
+              (message.spaceId != null || ref.readIsAdmin())
+          ? () => _blockFiles(message)
+          : null,
+      onTogglePin: () => _togglePin(message.id, pinned: message.pinned),
+      onMarkUnread: () => _markUnread(message),
+      onReport: () => _report(message),
+      onMenuStateChanged: _menuStateChanged,
+    );
+    final rowContent = MessageTextMenuScope(
+      onContextMenu: _onTextContextMenu,
+      child: GestureDetector(
+        // Opaque so the whole row is hit-testable: on mobile a plain-text
+        // message renders as a bare RichText with no recognisers, and the
+        // surrounding Container is transparent, so with the default
+        // `deferToChild` a long-press over the text hits nothing and never
+        // fires. Only the avatar (which paints a background) responded before.
+        behavior: HitTestBehavior.opaque,
+        onLongPressStart: widget.selecting
+            ? null
+            : (d) => _showActionsMenu(message, d.globalPosition),
+        onSecondaryTapUp: widget.selecting
+            ? null
+            : (d) => _showActionsMenu(message, d.globalPosition),
+        onTap: widget.selecting ? widget.onToggleSelected : null,
+        child: Container(
+          padding: widget.mentionsMe
+              ? EdgeInsets.fromLTRB(13, topGap, 6, bottomGap)
+              : EdgeInsets.only(top: topGap, bottom: bottomGap),
+          decoration: widget.selected
+              ? BoxDecoration(color: colors.primary.withValues(alpha: 0.14))
+              : widget.highlighted
+              ? BoxDecoration(
+                  color: colors.primary.withValues(alpha: 0.22),
+                  border: widget.mentionsMe
+                      ? Border(
+                          left: BorderSide(color: colors.primary, width: 3),
+                        )
+                      : null,
+                )
+              : widget.mentionsMe
+              ? BoxDecoration(
+                  color: colors.primary.withValues(alpha: 0.08),
+                  border: Border(
+                    left: BorderSide(color: colors.primary, width: 3),
                   ),
-                  const SizedBox(width: 4),
-                ],
-                if (widget.grouped)
-                  _GutterTimestamp(
+                )
+              : null,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (widget.selecting) ...[
+                Checkbox(
+                  value: widget.selected,
+                  onChanged: (_) => widget.onToggleSelected(),
+                ),
+                const SizedBox(width: 4),
+              ],
+              if (widget.grouped)
+                ValueListenableBuilder<bool>(
+                  valueListenable: _hover,
+                  builder: (_, hovered, _) => _GutterTimestamp(
                     width: avatarRadius * 2,
-                    visible: _hovered,
+                    visible: hovered,
                     clock: _clock,
                     fullTime: _fullTime,
-                  )
-                else
-                  _MaybeTappable(
-                    enabled: tappable,
-                    onTap: openPopout,
-                    onLongPressStart: userMenuEnabled
-                        ? (d) => _openUserMenu(d.globalPosition)
-                        : null,
-                    onSecondaryTapUp: userMenuEnabled
-                        ? (d) => _openUserMenu(d.globalPosition)
-                        : null,
-                    child: AccordMemberAvatar(
-                      avatarUrl: avatarUrl,
-                      initial: _initial,
-                      radius: avatarRadius,
-                      backgroundColor: avatarBg,
-                      initialStyle: theme.textTheme.titleSmall,
-                    ),
                   ),
-                SizedBox(width: gutter),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (widget.spaceId == null && message.type == 'default')
-                        Text(
-                          message.isEncrypted
-                              ? (message.encryptionError == null
-                                    ? 'End-to-end encrypted'
-                                    : 'Encryption could not be verified')
-                              : 'Unencrypted history',
-                          style: theme.textTheme.labelSmall,
-                        ),
-                      if (message.replyTo != null)
-                        _buildReplyPreview(message, colors),
-                      if (!widget.grouped)
-                        MessageAuthorHeader(
-                          name: _authorName,
-                          nameColor: widget.nameColor,
-                          // A long name must ellipsize rather than push the
-                          // timestamp out of a narrow row.
-                          ellipsizeName: true,
-                          onNameTap: tappable ? openPopout : null,
-                          onNameLongPressStart: userMenuEnabled
-                              ? (d) => _openUserMenu(d.globalPosition)
-                              : null,
-                          onNameSecondaryTapUp: userMenuEnabled
-                              ? (d) => _openUserMenu(d.globalPosition)
-                              : null,
-                          pinned: message.pinned,
-                          origin: _authorOrigin,
-                          time: _time,
-                          timeTooltip: _fullTime,
-                          edited: message.editedAt != null,
-                          appBadge: accordMessageHasAppBadge(
-                            message,
-                            member: widget.author,
-                            user: widget.authorUser,
-                          ),
-                        ),
-                      if (_editing)
-                        _buildEditor(theme, colors)
-                      else if (message.type == 'member_join' ||
-                          message.content.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: MessageBody(
-                            message: message,
-                            authorName: _authorName,
-                            spaceId: widget.spaceId,
-                          ),
-                        ),
-                      for (final attachment in message.attachments)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: _buildAttachment(attachment, cdnUrl, theme),
-                        ),
-                      for (final upload in pendingUploads)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: _PendingAttachmentTile(upload: upload),
-                        ),
-                      if (ref.watch(
-                            settingsControllerProvider.select(
-                              (s) => s.showEmbeds,
-                            ),
-                          ) &&
-                          (message.flags & (1 << 2)) == 0)
-                        for (final embed in message.embeds)
-                          AccordEmbedBox(embed: embed, cdnUrl: cdnUrl),
-                      if ((message.reactions ?? const []).isNotEmpty)
-                        _buildReactions(message, theme, colors, cdnUrl),
-                      if (message.replyCount > 0)
-                        _buildThreadChip(message, theme, colors),
-                    ],
+                )
+              else
+                _MaybeTappable(
+                  enabled: tappable,
+                  onTap: openPopout,
+                  onLongPressStart: userMenuEnabled
+                      ? (d) => _openUserMenu(d.globalPosition)
+                      : null,
+                  onSecondaryTapUp: userMenuEnabled
+                      ? (d) => _openUserMenu(d.globalPosition)
+                      : null,
+                  child: AccordMemberAvatar(
+                    avatarUrl: avatarUrl,
+                    initial: _initial,
+                    radius: avatarRadius,
+                    backgroundColor: avatarBg,
+                    initialStyle: theme.textTheme.titleSmall,
                   ),
                 ),
-                if (hoverActions != null && !widget.narrow) hoverActions,
-              ],
-            ),
+              SizedBox(width: gutter),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (widget.spaceId == null && message.type == 'default')
+                      Text(
+                        message.isEncrypted
+                            ? (message.encryptionError == null
+                                  ? 'End-to-end encrypted'
+                                  : 'Encryption could not be verified')
+                            : 'Unencrypted history',
+                        style: theme.textTheme.labelSmall,
+                      ),
+                    if (message.replyTo != null)
+                      _buildReplyPreview(message, colors),
+                    if (!widget.grouped)
+                      MessageAuthorHeader(
+                        name: _authorName,
+                        nameColor: widget.nameColor,
+                        // A long name must ellipsize rather than push the
+                        // timestamp out of a narrow row.
+                        ellipsizeName: true,
+                        onNameTap: tappable ? openPopout : null,
+                        onNameLongPressStart: userMenuEnabled
+                            ? (d) => _openUserMenu(d.globalPosition)
+                            : null,
+                        onNameSecondaryTapUp: userMenuEnabled
+                            ? (d) => _openUserMenu(d.globalPosition)
+                            : null,
+                        pinned: message.pinned,
+                        origin: _authorOrigin,
+                        time: _time,
+                        timeTooltip: _fullTime,
+                        edited: message.editedAt != null,
+                        appBadge: accordMessageHasAppBadge(
+                          message,
+                          member: widget.author,
+                          user: widget.authorUser,
+                        ),
+                      ),
+                    if (_editing)
+                      _buildEditor(theme, colors)
+                    else if (isSystemMessage(message) ||
+                        message.content.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child:
+                            isPinMessage(message) &&
+                                message.replyTo != null &&
+                                widget.onJumpToMessage != null
+                            ? Wrap(
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: 6,
+                                children: [
+                                  MessageBody(
+                                    message: message,
+                                    authorName: _authorName,
+                                    spaceId: widget.spaceId,
+                                  ),
+                                  MouseRegion(
+                                    cursor: SystemMouseCursors.click,
+                                    child: GestureDetector(
+                                      onTap: () => widget.onJumpToMessage!(
+                                        message.replyTo!,
+                                      ),
+                                      child: Text(
+                                        'Jump',
+                                        style: theme.textTheme.labelMedium!
+                                            .copyWith(color: colors.primary),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : MessageBody(
+                                message: message,
+                                authorName: _authorName,
+                                spaceId: widget.spaceId,
+                              ),
+                      ),
+                    for (final attachment in message.attachments)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: _buildAttachment(attachment, cdnUrl, theme),
+                      ),
+                    for (final upload in pendingUploads)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: _PendingAttachmentTile(upload: upload),
+                      ),
+                    if (ref.watch(
+                          settingsControllerProvider.select(
+                            (s) => s.showEmbeds,
+                          ),
+                        ) &&
+                        (message.flags & (1 << 2)) == 0)
+                      for (final embed in message.embeds)
+                        AccordEmbedBox(embed: embed, cdnUrl: cdnUrl),
+                    if ((message.reactions ?? const []).isNotEmpty)
+                      _buildReactions(message, theme, colors, cdnUrl),
+                    if (message.replyCount > 0)
+                      _buildThreadChip(message, theme, colors),
+                  ],
+                ),
+              ),
+              if (showHoverActions && !widget.narrow)
+                ValueListenableBuilder<bool>(
+                  valueListenable: _hover,
+                  builder: (_, hovered, _) => hoverActionsFor(hovered),
+                ),
+            ],
           ),
         ),
       ),
     );
+    return MouseRegion(
+      onEnter: (_) => _hover.value = true,
+      onExit: (_) => _hover.value = false,
+      child: widget.narrow && showHoverActions
+          ? ValueListenableBuilder<bool>(
+              valueListenable: _hover,
+              builder: (_, hovered, content) => _FloatingActionsOverlay(
+                // In the voice chat panel an inline action bar would leave the
+                // message a few dozen pixels of width, so the bar floats over
+                // the row's top-right corner instead — and only while hovered,
+                // so it never covers the text or swallows a click. `_menuOpen`
+                // extends that past the hover: the actions menu's barrier ends
+                // the hover, and unmounting the button mid-menu loses the
+                // selection (see [_menuStateChanged]).
+                actions: hovered || _menuOpen ? hoverActionsFor(hovered) : null,
+                child: content!,
+              ),
+              child: rowContent,
+            )
+          : rowContent,
+    );
+  }
+
+  void _onTextContextMenu(Offset position, VoidCallback? copySelection) {
+    if (!mounted || widget.selecting || _editing) return;
+    _showActionsMenu(_message, position, copySelection);
   }
 
   void _openThread(AccordMessage message) => showAccordThread(
@@ -659,6 +773,67 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
     onUserTap: widget.onUserTap,
     onUserContextMenu: widget.onUserContextMenu,
   );
+
+  /// Marks [message] and everything after it unread locally, on the server
+  /// (`manual: true`), and across the user's other devices.
+  void _markUnread(AccordMessage message) {
+    final serverKey = ref.readActiveServerKey();
+    if (serverKey == null) return;
+    final loaded =
+        ref.read(
+          accordMessagesControllerProvider(serverKey, widget.channelId),
+        ) ??
+        const <AccordMessage>[];
+    final position = readPositionBefore(loaded.map((m) => m.id), message.id);
+    unawaited(
+      ref
+          .read(readStateControllerProvider(serverKey).notifier)
+          .markUnreadFrom(
+            ref.read(accordAuthProvider.notifier).clientForKey(serverKey),
+            widget.channelId,
+            position,
+            spaceId: widget.spaceId,
+            latestMessageId: loaded.isEmpty ? message.id : loaded.last.id,
+          ),
+    );
+  }
+
+  /// Copies a `daccord://navigate/…` link for [message] in [spaceId].
+  void _copyMessageLink(String spaceId, AccordMessage message) {
+    Clipboard.setData(
+      ClipboardData(
+        text: messageLink(
+          spaceId: spaceId,
+          channelId: widget.channelId,
+          messageId: message.id,
+        ),
+      ),
+    );
+    showInfoSnack(context, 'Message link copied');
+  }
+
+  /// Forwards [message] to another permitted channel or direct message.
+  void _forward(AccordMessage message) {
+    final spaceId = widget.spaceId;
+    final serverKey = ref.readActiveServerKey() ?? '';
+    final channelName = spaceId == null
+        ? null
+        : ref
+              .read(accordChannelsControllerProvider(serverKey, spaceId))
+              ?.firstWhereOrNull((c) => c.id == widget.channelId)
+              ?.name;
+    showForwardMessageDialog(
+      context,
+      message: message,
+      authorName: _authorName,
+      sourceLabel: channelName != null && channelName.isNotEmpty
+          ? '#$channelName'
+          : spaceId == null
+          ? 'a direct message'
+          : 'a channel',
+      spaceId: spaceId,
+    );
+  }
 
   /// Reports [message]. Available in DMs too, where [_MessageRow.spaceId] is
   /// null: the dialog then files an account-level report and offers to block
@@ -682,11 +857,26 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
   /// [message] is captured when the menu opens: the entries' callbacks only run
   /// once the menu has closed (an await), by which point the row may already be
   /// bound to a different message.
-  void _showActionsMenu(AccordMessage message, [Offset? position]) {
+  void _showActionsMenu(
+    AccordMessage message, [
+    Offset? position,
+    VoidCallback? copySelection,
+  ]) {
     if (_editing) return;
+    final authorName = _authorName;
     final canDelete = widget.isOwn || widget.canManageMessages;
     final canReport = !widget.isOwn;
+    final canForward = isMessageForwardable(
+      message,
+      isGuest: ref.readIsGuest(),
+    );
     final entries = <AccordMenuEntry>[
+      if (copySelection != null)
+        AccordMenuEntry(
+          label: 'Copy selection',
+          icon: Icons.content_copy,
+          onSelected: copySelection,
+        ),
       AccordMenuEntry(
         label: 'Add reaction',
         icon: Icons.add_reaction_outlined,
@@ -702,12 +892,24 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
         icon: Icons.forum_outlined,
         onSelected: () => _openThread(message),
       ),
+      if (canForward)
+        AccordMenuEntry(
+          label: 'Forward',
+          icon: Icons.shortcut,
+          onSelected: () => _forward(message),
+        ),
+      if (widget.spaceId case final spaceId? when message.id.isNotEmpty)
+        AccordMenuEntry(
+          label: 'Copy message link',
+          icon: Icons.link,
+          onSelected: () => _copyMessageLink(spaceId, message),
+        ),
       ...buildMessageActionEntries(
-        content: accordMessageText(message, authorName: _authorName),
-        canEdit: widget.isOwn,
+        content: accordMessageText(message, authorName: authorName),
+        canEdit: widget.isOwn && !isSystemMessage(message),
         canDelete: canDelete,
         onEdit: () => _startEdit(message),
-        onDelete: () => _delete(message.id),
+        onDelete: () => _delete(message, authorName: authorName),
         // Pin sits between Edit and Delete in this menu; it's site-specific
         // (the thread view has no pinning) so it slots in via [beforeDelete].
         beforeDelete: [
@@ -726,6 +928,11 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
               onSelected: () => _togglePin(message.id, pinned: message.pinned),
             ),
         ],
+      ),
+      AccordMenuEntry(
+        label: 'Mark unread',
+        icon: Icons.mark_chat_unread_outlined,
+        onSelected: () => _markUnread(message),
       ),
       if (canReport)
         AccordMenuEntry(
@@ -885,7 +1092,7 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
       final content = accordMessageText(referenced, authorName: name);
       preview = content.isEmpty ? '(attachment)' : content;
     }
-    return Padding(
+    final previewRow = Padding(
       padding: const EdgeInsets.only(bottom: 2, left: 2),
       child: Row(
         children: [
@@ -902,6 +1109,17 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
         ],
       ),
     );
+    if (widget.onJumpToMessage != null && message.replyTo != null) {
+      return MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => widget.onJumpToMessage!(message.replyTo!),
+          child: previewRow,
+        ),
+      );
+    }
+    return previewRow;
   }
 
   /// Renders one attachment inline: tappable image (→ lightbox), video player,
@@ -999,4 +1217,127 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
       ),
     );
   }
+}
+
+/// Whether [platform] is a desktop pointer platform where Shift+Click skips
+/// the delete confirmation dialog and the Shift shortcut tip is relevant.
+bool isDesktopDeletePlatform(TargetPlatform platform) =>
+    platform == TargetPlatform.macOS ||
+    platform == TargetPlatform.linux ||
+    platform == TargetPlatform.windows;
+
+/// Shows a delete confirmation dialog with a preview of [message].
+///
+/// Desktop pointer platforms display a Shift+Click skip hint; mobile touch
+/// platforms show an unambiguous permanent-deletion notice without desktop
+/// keyboard jargon, inside a scrollable body so compact screens never overflow.
+Future<bool?> showDeleteMessageDialog(
+  BuildContext context, {
+  required AccordMessage message,
+  required String authorName,
+  required String timestamp,
+}) {
+  final colors = BonfireThemeExtension.of(context);
+  final preview = plainMessagePreview(
+    accordMessageText(message, authorName: authorName),
+  );
+  final fallbackPreview = message.attachments.isNotEmpty
+      ? (message.attachments.length == 1
+            ? '(attachment)'
+            : '(${message.attachments.length} attachments)')
+      : '(no text)';
+  final desktop = isDesktopDeletePlatform(Theme.of(context).platform);
+
+  return showDialog<bool>(
+    context: context,
+    builder: (ctx) {
+      final textTheme = Theme.of(ctx).textTheme;
+      return AlertDialog(
+        title: const Text('Delete Message'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('Are you sure you want to delete this message?'),
+                const SizedBox(height: 12),
+                Container(
+                  key: const Key('delete-message-preview'),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: colors.background,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: colors.gray.withValues(alpha: 0.24),
+                    ),
+                    boxShadow: const [
+                      BoxShadow(color: Colors.black26, blurRadius: 6),
+                    ],
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              authorName,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.titleSmall,
+                            ),
+                          ),
+                          if (timestamp.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                timestamp,
+                                overflow: TextOverflow.ellipsis,
+                                style: textTheme.labelSmall!.copyWith(
+                                  color: colors.gray,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        preview.isEmpty ? fallbackPreview : preview,
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  desktop
+                      ? 'Tip: hold Shift while clicking Delete to skip this '
+                            'confirmation.'
+                      : 'This message will be permanently deleted.',
+                  style: textTheme.labelSmall!.copyWith(color: colors.gray),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: colors.red,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Delete'),
+          ),
+        ],
+      );
+    },
+  );
 }

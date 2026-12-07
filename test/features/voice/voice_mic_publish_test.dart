@@ -25,7 +25,13 @@ class _FakeSession extends VoiceSession {
   int connects = 0;
   bool? connectedMuted;
   bool? connectedRelayOnly;
+  String? connectedInputDeviceId;
+  String? connectedOutputDeviceId;
+  int? connectedInputVolume;
+  int? connectedOutputVolume;
+  VoiceAudioOptions? connectedAudio;
   final micToggles = <bool>[];
+  final audioOptionUpdates = <VoiceAudioOptions>[];
 
   @override
   String? get micError => micErrorOnConnect;
@@ -44,10 +50,21 @@ class _FakeSession extends VoiceSession {
     int outputVolume = 100,
     int inputVolume = 100,
     bool relayOnly = false,
+    VoiceAudioOptions? audio,
   }) async {
     connects++;
     connectedMuted = selfMute;
     connectedRelayOnly = relayOnly;
+    connectedInputDeviceId = audioInputDeviceId;
+    connectedOutputDeviceId = audioOutputDeviceId;
+    connectedInputVolume = inputVolume;
+    connectedOutputVolume = outputVolume;
+    connectedAudio = audio;
+  }
+
+  @override
+  Future<void> setAudioOptions(VoiceAudioOptions audio) async {
+    audioOptionUpdates.add(audio);
   }
 
   @override
@@ -81,10 +98,28 @@ class _ActiveConnections extends ConnectionsController {
 }
 
 class _FixedSettingsController extends SettingsController {
-  _FixedSettingsController({this.relayOnly = false});
-  final bool relayOnly;
+  _FixedSettingsController({AccordSettings? initial, bool relayOnly = false})
+    : _initial = initial ?? AccordSettings(voiceRelayOnly: relayOnly);
+  final AccordSettings _initial;
+
   @override
-  AccordSettings build() => AccordSettings(voiceRelayOnly: relayOnly);
+  AccordSettings build() => _initial;
+
+  @override
+  void setVoiceNoiseSuppression(bool enabled) =>
+      state = state.copyWith(voiceNoiseSuppression: enabled);
+
+  @override
+  void setVoiceEchoCancellation(bool enabled) =>
+      state = state.copyWith(voiceEchoCancellation: enabled);
+
+  @override
+  void setVoiceAutoGainControl(bool enabled) =>
+      state = state.copyWith(voiceAutoGainControl: enabled);
+
+  @override
+  void setVoiceHighQualityAudio(bool enabled) =>
+      state = state.copyWith(voiceHighQualityAudio: enabled);
 }
 
 /// A [VoiceController] already sitting muted in a channel, for the unmute
@@ -135,6 +170,7 @@ AccordClient _client() {
 
 ({ProviderContainer container, _FakeSession session}) _harness({
   VoiceController Function()? voice,
+  AccordSettings? settings,
   bool relayOnly = false,
 }) {
   final client = _client();
@@ -144,7 +180,7 @@ AccordClient _client() {
       accordAuthProvider.overrideWith(() => _FakeAccordAuth(client)),
       connectionsControllerProvider.overrideWith(_ActiveConnections.new),
       settingsControllerProvider.overrideWith(
-        () => _FixedSettingsController(relayOnly: relayOnly),
+        () => _FixedSettingsController(initial: settings, relayOnly: relayOnly),
       ),
       if (voice != null) voiceControllerProvider.overrideWith(voice),
     ],
@@ -294,6 +330,86 @@ void main() {
       await voice.leave();
       expect(soundManager.voiceSessionActive, isFalse);
       expect(h.container.read(voiceControllerProvider).isConnected, isFalse);
+    });
+  });
+
+  group('audio processing & quality options (#480)', () {
+    test(
+      'audio options, devices, and volumes reach initial join and SFU-move reconnect',
+      () async {
+        const customSettings = AccordSettings(
+          audioInputDeviceId: 'mic-usb',
+          audioOutputDeviceId: 'headphones-1',
+          inputVolume: 130,
+          outputVolume: 85,
+          voiceNoiseSuppression: false,
+          voiceEchoCancellation: true,
+          voiceAutoGainControl: false,
+          voiceHighQualityAudio: true,
+        );
+        final h = _harness(settings: customSettings);
+        final voice = h.container.read(voiceControllerProvider.notifier);
+
+        await voice.join('c1', 's1');
+        expect(h.session.connectedAudio, voiceAudioOptionsOf(customSettings));
+        expect(h.session.connectedInputDeviceId, 'mic-usb');
+        expect(h.session.connectedOutputDeviceId, 'headphones-1');
+        expect(h.session.connectedInputVolume, 130);
+        expect(h.session.connectedOutputVolume, 85);
+
+        voice.handleServerUpdate(
+          AccordVoiceServerUpdate.fromJson({
+            'channel_id': 'c1',
+            'livekit_url': 'wss://livekit.example',
+            'token': 'moved-sfu',
+          }),
+        );
+        await pump();
+        expect(h.session.connects, 2);
+        expect(h.session.connectedAudio, voiceAudioOptionsOf(customSettings));
+        expect(h.session.connectedInputDeviceId, 'mic-usb');
+        expect(h.session.connectedOutputDeviceId, 'headphones-1');
+        expect(h.session.connectedInputVolume, 130);
+        expect(h.session.connectedOutputVolume, 85);
+      },
+    );
+
+    test('mid-call setting toggles forward live audio options to the session', () async {
+      final h = _harness();
+      final voice = h.container.read(voiceControllerProvider.notifier);
+      final settings = h.container.read(settingsControllerProvider.notifier);
+
+      // Toggles before joining do not push to the session.
+      settings.setVoiceNoiseSuppression(false);
+      expect(h.session.audioOptionUpdates, isEmpty);
+
+      await voice.join('c1', 's1');
+      expect(
+        h.session.connectedAudio,
+        const VoiceAudioOptions(noiseSuppression: false),
+      );
+
+      settings.setVoiceEchoCancellation(false);
+      settings.setVoiceAutoGainControl(false);
+      settings.setVoiceHighQualityAudio(true);
+
+      expect(h.session.audioOptionUpdates, [
+        const VoiceAudioOptions(
+          noiseSuppression: false,
+          echoCancellation: false,
+        ),
+        const VoiceAudioOptions(
+          noiseSuppression: false,
+          echoCancellation: false,
+          autoGainControl: false,
+        ),
+        const VoiceAudioOptions(
+          noiseSuppression: false,
+          echoCancellation: false,
+          autoGainControl: false,
+          highQuality: true,
+        ),
+      ]);
     });
   });
 }

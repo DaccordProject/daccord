@@ -1,13 +1,29 @@
 import 'package:accordkit/accordkit.dart';
 import 'package:bonfire/features/member/utils/member_display.dart';
+import 'package:bonfire/features/messaging/utils/emoji_catalog.dart';
 import 'package:bonfire/shared/utils/external_url.dart';
 
-/// Join messages may contain an outdated name (including a legacy email
-/// username). Resolve their text from the same current name as the header,
-/// including the safe "Unknown" fallback while the author is loading.
+/// Whether [message] is a pin system notification (`type == 'pin'` from
+/// `accordserver#122`, or legacy `'channel_pinned_message'`).
+bool isPinMessage(AccordMessage message) =>
+    message.type == 'pin' || message.type == 'channel_pinned_message';
+
+/// Whether [message] is one the server wrote about an action (a member
+/// joining, a pin) rather than something a person typed. Rendered as plain
+/// text with the author's current name, never as Markdown.
+bool isSystemMessage(AccordMessage message) =>
+    message.type == 'member_join' || isPinMessage(message);
+
+/// System messages may contain an outdated name (including a legacy email
+/// username) or an empty body. Resolve their text from the same current name
+/// as the header, including the safe "Unknown" fallback while the author is
+/// loading.
 String accordMessageText(AccordMessage message, {required String authorName}) {
   if (message.type == 'member_join') {
     return '$authorName joined the server.';
+  }
+  if (isPinMessage(message)) {
+    return '$authorName pinned a message to this channel.';
   }
   return message.content;
 }
@@ -65,3 +81,34 @@ bool accordMessageHasAppBadge(
     (message.webhookId != null && message.webhookId!.isNotEmpty) ||
     (member?.user?.bot ?? user?.bot ?? false);
 
+/// Flattens [content] to a single plain-text line suitable for previews (such
+/// as the delete confirmation dialog): drops Markdown syntax, replaces
+/// `:shortcode:` tokens with Unicode glyphs, masks spoilers, and collapses
+/// whitespace.
+String plainMessagePreview(String content) {
+  var text = content
+      // Fenced code: keep the code, drop the fences and language tag.
+      .replaceAllMapped(
+        RegExp(r'```[a-zA-Z0-9_+-]*\n?([\s\S]*?)```'),
+        (m) => m[1]!,
+      )
+      // Masked links [label](url) → label.
+      .replaceAllMapped(
+        RegExp(r'\[([^\]]+)\]\((https?://[^)]+)\)'),
+        (m) => m[1]!,
+      )
+      // Line prefixes: headings, subtext, quotes.
+      .replaceAll(RegExp(r'^(#{1,3}|-#|>{1,3})\s+', multiLine: true), '')
+      // Spoilers stay hidden in previews too.
+      .replaceAll(RegExp(r'\|\|[\s\S]+?\|\|'), '(spoiler)')
+      // Inline markers.
+      .replaceAllMapped(
+        RegExp(r'(\*\*\*|\*\*|__|~~|\*|_|`)(.+?)\1'),
+        (m) => m[2]!,
+      );
+  text = text.replaceAllMapped(RegExp(r':([a-z0-9_+-]+):'), (m) {
+    final glyph = resolveEmojiGlyph(m[0]!);
+    return glyph == m[0] || glyph.isEmpty ? m[0]! : glyph;
+  });
+  return text.replaceAll(RegExp(r'\s+'), ' ').trim();
+}

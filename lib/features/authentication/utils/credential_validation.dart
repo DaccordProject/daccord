@@ -42,3 +42,12 @@ String? validatePasswordChangeCredentials({
   if (newPassword != confirmation) return 'Passwords do not match.';
   return null;
 }
+
+/// Returns true when a server registration failure indicates an invite code is
+/// required or was rejected, so the UI can reveal and focus the invite field.
+bool isInviteRegistrationError(String? message) {
+  if (message == null || message.isEmpty) return false;
+  final lower = message.toLowerCase();
+  return lower.contains('requires an invitation') ||
+      lower.contains('invalid or expired invitation');
+}

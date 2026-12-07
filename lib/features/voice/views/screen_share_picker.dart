@@ -1,7 +1,11 @@
 import 'dart:async';
 
+import 'package:bonfire/features/settings/controllers/settings.dart';
+import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
+import 'package:bonfire/features/voice/utils/audio_output_support.dart';
 import 'package:bonfire/shared/components/dialog_title_bar.dart';
+import 'package:bonfire/shared/utils/platform.dart';
 import 'package:bonfire/theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,11 +28,37 @@ Future<rtc.DesktopCapturerSource?> showScreenShareSourcePicker(
   );
 }
 
+/// Prompts for screen-share resolution (480p–4K), frame rate (15/30/60), and
+/// (where supported, e.g. desktop browsers) shared tab/screen audio before
+/// invoking the platform's native capture prompt. Returns true if the user
+/// confirmed sharing.
+Future<bool> showScreenShareQualityPicker(BuildContext context) async {
+  if (shouldUseDesktopLayout(context)) {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (_) => const _ScreenShareQualityDialog(),
+    );
+    return confirmed ?? false;
+  }
+  final confirmed = await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: BonfireThemeExtension.of(context).foreground,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+    ),
+    builder: (_) => const _ScreenShareQualitySheet(),
+  );
+  return confirmed ?? false;
+}
+
 /// Starts or stops screen sharing for the current voice session.
 ///
-/// On desktop, starting first prompts the user to pick a screen or window;
-/// cancelling the picker aborts without sharing. On web/mobile the platform
-/// shows its own native capture prompt, so we toggle directly.
+/// On desktop, starting first prompts the user to pick a screen or window
+/// alongside stream quality; cancelling the picker aborts without sharing. On
+/// web/mobile, prompts for stream quality (and browser audio where supported)
+/// before handing off to the platform's own capture prompt.
 Future<void> toggleScreenShareWithPicker(
   BuildContext context,
   WidgetRef ref,
@@ -46,6 +76,8 @@ Future<void> toggleScreenShareWithPicker(
     if (source == null) return; // cancelled
     await notifier.toggleScreenShare(sourceId: source.id);
   } else {
+    final confirmed = await showScreenShareQualityPicker(context);
+    if (!confirmed) return; // cancelled
     await notifier.toggleScreenShare();
   }
 }
@@ -184,9 +216,9 @@ class _ScreenShareSourceDialogState extends State<_ScreenShareSourceDialog>
                     )
                   : GridView.count(
                       padding: const EdgeInsets.all(16),
-                      crossAxisCount: _sourceType == rtc.SourceType.Screen
+                      crossAxisCount: !shouldUseDesktopLayout(context)
                           ? 2
-                          : 3,
+                          : (_sourceType == rtc.SourceType.Screen ? 2 : 3),
                       crossAxisSpacing: 12,
                       mainAxisSpacing: 12,
                       childAspectRatio: 1.4,
@@ -201,6 +233,10 @@ class _ScreenShareSourceDialogState extends State<_ScreenShareSourceDialog>
                           ),
                       ],
                     ),
+            ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 4, 20, 0),
+              child: ShareQualityRow(),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
@@ -285,6 +321,208 @@ class _SourceTile extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _ScreenShareQualityDialog extends StatelessWidget {
+  const _ScreenShareQualityDialog();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = BonfireThemeExtension.of(context);
+    return Dialog(
+      backgroundColor: colors.foreground,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const DialogTitleBar(
+                'Screen share quality',
+                icon: Icons.screen_share_outlined,
+              ),
+              const SizedBox(height: 12),
+              const ShareQualityRow(),
+              const SizedBox(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(false),
+                    child: const Text('Cancel'),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: () => Navigator.of(context).pop(true),
+                    child: const Text('Share'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ScreenShareQualitySheet extends StatelessWidget {
+  const _ScreenShareQualitySheet();
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const DialogTitleBar(
+              'Screen share quality',
+              icon: Icons.screen_share_outlined,
+            ),
+            const SizedBox(height: 12),
+            const ShareQualityRow(),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(false),
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: () => Navigator.of(context).pop(true),
+                  child: const Text('Share'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Stream quality picked right before sharing: resolution (480p–4K), frame
+/// rate (15/30/60), and — where supported (desktop browsers) — shared tab or
+/// screen audio. Updates [SettingsController] directly so it stays in sync
+/// with Voice & Video settings.
+class ShareQualityRow extends ConsumerWidget {
+  const ShareQualityRow({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(settingsControllerProvider);
+    final controller = ref.read(settingsControllerProvider.notifier);
+    final colors = BonfireThemeExtension.of(context);
+    final labelStyle = Theme.of(
+      context,
+    ).textTheme.labelSmall?.copyWith(color: colors.gray);
+    final desktop = shouldUseDesktopLayout(context);
+
+    final qualityButton = SegmentedButton<int>(
+      key: const Key('share-quality'),
+      showSelectedIcon: false,
+      segments: [
+        for (
+          var i = 0;
+          i < AccordSettings.screenShareResolutionLabels.length;
+          i++
+        )
+          ButtonSegment(
+            value: i,
+            label: Text(
+              AccordSettings.screenShareResolutionLabels[i].split(' ').first,
+            ),
+          ),
+      ],
+      selected: {settings.screenShareResolution},
+      onSelectionChanged: (v) => controller.setScreenShareResolution(v.first),
+    );
+
+    final fpsButton = SegmentedButton<int>(
+      key: const Key('share-fps'),
+      showSelectedIcon: false,
+      segments: [
+        for (final fps in AccordSettings.screenShareFpsOptions)
+          ButtonSegment(value: fps, label: Text('$fps')),
+      ],
+      selected: {settings.screenShareFps},
+      onSelectionChanged: (v) => controller.setScreenShareFps(v.first),
+    );
+
+    final audioToggle = canShareScreenAudio
+        ? SwitchListTile(
+            key: const Key('share-audio-switch'),
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: const Text('Share audio'),
+            subtitle: Text(
+              'Include sound from the shared browser tab or screen when '
+              'offered by the browser.',
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: colors.gray),
+            ),
+            value: settings.screenShareAudio,
+            onChanged: controller.setScreenShareAudio,
+          )
+        : null;
+
+    if (!desktop) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('QUALITY', style: labelStyle),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: qualityButton,
+          ),
+          const SizedBox(height: 12),
+          Text('FRAME RATE', style: labelStyle),
+          const SizedBox(height: 6),
+          Align(alignment: Alignment.centerLeft, child: fpsButton),
+          if (audioToggle != null) ...[
+            const SizedBox(height: 8),
+            audioToggle,
+          ],
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Wrap(
+          spacing: 16,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text('QUALITY', style: labelStyle),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: qualityButton,
+            ),
+            Text('FRAME RATE', style: labelStyle),
+            fpsButton,
+          ],
+        ),
+        if (audioToggle != null) ...[
+          const SizedBox(height: 8),
+          audioToggle,
+        ],
+      ],
     );
   }
 }

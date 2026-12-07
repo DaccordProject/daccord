@@ -16,6 +16,26 @@ class _MemorySettingsController extends SettingsController {
 
   @override
   AccordSettings build() => _initial;
+
+  @override
+  void setScreenShareAudio(bool enabled) =>
+      state = state.copyWith(screenShareAudio: enabled);
+
+  @override
+  void setVoiceNoiseSuppression(bool enabled) =>
+      state = state.copyWith(voiceNoiseSuppression: enabled);
+
+  @override
+  void setVoiceEchoCancellation(bool enabled) =>
+      state = state.copyWith(voiceEchoCancellation: enabled);
+
+  @override
+  void setVoiceAutoGainControl(bool enabled) =>
+      state = state.copyWith(voiceAutoGainControl: enabled);
+
+  @override
+  void setVoiceHighQualityAudio(bool enabled) =>
+      state = state.copyWith(voiceHighQualityAudio: enabled);
 }
 
 /// Never joined, so the page renders its disconnected mic-test copy.
@@ -103,5 +123,85 @@ void main() {
         .widgetList<DropdownButton<int>>(find.byType(DropdownButton<int>))
         .toList();
     expect(dropdowns.map((d) => d.value), containsAll(<int>[30, 60]));
+  });
+
+  group('screen-share audio toggle visibility', () {
+    tearDown(() => debugCanShareScreenAudio = null);
+
+    testWidgets('is shown and toggles where browser tab audio is supported', (
+      tester,
+    ) async {
+      debugCanShareScreenAudio = true;
+      await _pumpTall(tester);
+
+      final toggle = find.byKey(const Key('screen-share-audio-switch'));
+      expect(toggle, findsOneWidget);
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+
+      await tester.tap(toggle);
+      await tester.pump();
+      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+    });
+
+    testWidgets('is hidden where screen-share audio is unsupported', (
+      tester,
+    ) async {
+      debugCanShareScreenAudio = false;
+      await _pumpTall(tester);
+
+      expect(find.byKey(const Key('screen-share-audio-switch')), findsNothing);
+      // Other screen-share controls remain available.
+      expect(find.text('SCREEN SHARE'), findsOneWidget);
+      expect(
+        find.byKey(const Key('screen-share-motion-switch')),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('voice processing & high quality toggles (#480)', () {
+    const nsSwitch = Key('noise-suppression-switch');
+    const aecSwitch = Key('echo-cancellation-switch');
+    const agcSwitch = Key('auto-gain-switch');
+    const hqSwitch = Key('high-quality-audio-switch');
+
+    testWidgets('shows defaults and toggles each setting', (tester) async {
+      await _pumpTall(tester);
+
+      expect(find.text('VOICE PROCESSING'), findsOneWidget);
+      expect(tester.widget<SwitchListTile>(find.byKey(nsSwitch)).value, isTrue);
+      expect(
+        tester.widget<SwitchListTile>(find.byKey(aecSwitch)).value,
+        isTrue,
+      );
+      expect(
+        tester.widget<SwitchListTile>(find.byKey(agcSwitch)).value,
+        isTrue,
+      );
+      expect(
+        tester.widget<SwitchListTile>(find.byKey(hqSwitch)).value,
+        isFalse,
+      );
+
+      await tester.tap(find.byKey(nsSwitch));
+      await tester.tap(find.byKey(aecSwitch));
+      await tester.tap(find.byKey(agcSwitch));
+      await tester.tap(find.byKey(hqSwitch));
+      await tester.pump();
+
+      expect(
+        tester.widget<SwitchListTile>(find.byKey(nsSwitch)).value,
+        isFalse,
+      );
+      expect(
+        tester.widget<SwitchListTile>(find.byKey(aecSwitch)).value,
+        isFalse,
+      );
+      expect(
+        tester.widget<SwitchListTile>(find.byKey(agcSwitch)).value,
+        isFalse,
+      );
+      expect(tester.widget<SwitchListTile>(find.byKey(hqSwitch)).value, isTrue);
+    });
   });
 }
