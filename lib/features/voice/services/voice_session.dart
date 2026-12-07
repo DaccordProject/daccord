@@ -58,6 +58,14 @@ class VoiceSession {
   /// grid rebuilds on structural changes rather than on every speaker report.
   VoidCallback? onTracksChanged;
 
+  /// Fires when a peer starts ([started]) or stops sharing their screen.
+  void Function(String userId, {required bool started})? onRemoteStreamChanged;
+
+  /// Peers whose screen share we chose to watch. Every other share stays
+  /// unsubscribed — a tile says they are live, nothing downloads — until the
+  /// user chooses to watch.
+  final Set<String> _watchedStreams = {};
+
   /// Fires when the session transitions to a new lifecycle [state].
   void Function(VoiceSessionState state)? onStateChanged;
 
@@ -87,9 +95,130 @@ class VoiceSession {
       _videoTrackOf(_remoteByIdentity(userId), TrackSource.camera);
 
   /// A remote participant's screen-share track, or null when they aren't
-  /// sharing (or it hasn't been subscribed yet).
+  /// sharing (or we aren't watching it, see [setWatchingStream]).
   VideoTrack? remoteScreenTrack(String userId) =>
-      _videoTrackOf(_remoteByIdentity(userId), TrackSource.screenShareVideo);
+      _watchedStreams.contains(userId)
+      ? _videoTrackOf(_remoteByIdentity(userId), TrackSource.screenShareVideo)
+      : null;
+
+  /// Whether [userId] has a screen share published, watched or not.
+  bool remoteIsStreaming(String userId) =>
+      _remoteByIdentity(userId)?.videoTrackPublications.any(
+        (pub) => pub.source == TrackSource.screenShareVideo,
+      ) ??
+      false;
+
+  /// Whether we have opted in to receiving [userId]'s screen share.
+  bool isWatchingStream(String userId) => _watchedStreams.contains(userId);
+
+  /// Starts or stops receiving [userId]'s screen share (video and its audio).
+  Future<void> setWatchingStream(String userId, bool watch) async {
+    if (watch) {
+      _watchedStreams.add(userId);
+    } else {
+      _watchedStreams.remove(userId);
+    }
+    final participant = _remoteByIdentity(userId);
+    if (participant is RemoteParticipant) {
+      await syncScreenSharePublications(
+        userId,
+        participant.trackPublications.values,
+      );
+    }
+    onTracksChanged?.call();
+  }
+
+  /// Applies the current watch state for [userId] to that peer's screen-share
+  /// publications (video and audio), leaving non-screen-share tracks alone.
+  @visibleForTesting
+  Future<void> syncScreenSharePublications(
+    String userId,
+    Iterable<RemoteTrackPublication> publications,
+  ) async {
+    final watching = _watchedStreams.contains(userId);
+    for (final pub in publications) {
+      if (!isScreenShareSource(pub.source)) continue;
+      await reconcilePublicationSubscription(pub, watchingStream: watching);
+    }
+  }
+
+  /// Reconciles subscription state for all of [userId]'s [publications]:
+  /// subscribes to non-screen-share tracks and watched screen shares, and
+  /// unsubscribes from unwatched screen shares.
+  @visibleForTesting
+  Future<void> syncRemotePublications(
+    String userId,
+    Iterable<RemoteTrackPublication> publications,
+  ) async {
+    final watching = _watchedStreams.contains(userId);
+    for (final pub in publications) {
+      await reconcilePublicationSubscription(pub, watchingStream: watching);
+    }
+  }
+
+  /// Ensures [pub] matches our selective-subscription policy: subscribed iff
+  /// [shouldSubscribeToTrack] is true. Uses LiveKit's pure-signaling
+  /// `subscribe()` / `unsubscribe()`, so behavior is identical on native and
+  /// web.
+  @visibleForTesting
+  Future<void> reconcilePublicationSubscription(
+    RemoteTrackPublication pub, {
+    required bool watchingStream,
+  }) async {
+    final want = shouldSubscribeToTrack(
+      source: pub.source,
+      watchingStream: watchingStream,
+    );
+    if (want) {
+      if (!pub.subscribed) {
+        await _guardMedia('subscribe track', pub.subscribe);
+      }
+    } else {
+      if (pub.subscribed) {
+        await _guardMedia('unsubscribe stream', pub.unsubscribe);
+      }
+    }
+  }
+
+  /// Handles a peer's newly published track: subscribes immediately to non-
+  /// screen-share tracks (and already-watched screen shares), leaves unwatched
+  /// screen shares unsubscribed, and announces stream starts.
+  @visibleForTesting
+  Future<void> handleTrackPublished(
+    String userId,
+    RemoteTrackPublication pub,
+  ) async {
+    await reconcilePublicationSubscription(
+      pub,
+      watchingStream: _watchedStreams.contains(userId),
+    );
+    if (pub.source == TrackSource.screenShareVideo) {
+      onRemoteStreamChanged?.call(userId, started: true);
+    }
+    onTracksChanged?.call();
+  }
+
+  /// Handles a peer's unpublished track: drops any watch state for a finished
+  /// screen share so their next stream waits for an explicit click again.
+  @visibleForTesting
+  void handleTrackUnpublished(String userId, TrackSource source) {
+    if (source == TrackSource.screenShareVideo) {
+      _watchedStreams.remove(userId);
+      onRemoteStreamChanged?.call(userId, started: false);
+    }
+    onTracksChanged?.call();
+  }
+
+  Future<void> _syncAllSubscriptions() async {
+    final room = _room;
+    if (room == null) return;
+    for (final participant in room.remoteParticipants.values) {
+      await syncRemotePublications(
+        participant.identity,
+        participant.trackPublications.values,
+      );
+    }
+  }
 
   Participant? _remoteByIdentity(String userId) {
     final room = _room;
@@ -145,6 +274,7 @@ class VoiceSession {
     _deafened = selfDeaf;
     _outputGain = voiceGain(outputVolume);
     _inputGain = voiceGain(inputVolume);
+    _watchedStreams.clear();
 
     final captureDeviceId = normalizeDeviceId(audioInputDeviceId);
     final room = _ensureRoom();
@@ -297,6 +427,7 @@ class VoiceSession {
   /// Leaves the channel (local intent — no auto-reconnect) but keeps the
   /// [Room] alive for reuse.
   Future<void> disconnect() async {
+    _watchedStreams.clear();
     final room = _room;
     if (room == null) return;
     _intentionalDisconnect = true;
@@ -688,6 +819,7 @@ class VoiceSession {
     if (room == null) return;
     for (final participant in room.remoteParticipants.values) {
       for (final pub in participant.audioTrackPublications) {
+        if (!pub.subscribed) continue;
         if (deafened) {
           await pub.disable();
         } else {
@@ -699,7 +831,18 @@ class VoiceSession {
 
   void _wireListener(EventsListener<RoomEvent> listener) {
     listener
+      ..on<RoomConnectedEvent>((_) {
+        unawaited(_syncAllSubscriptions());
+        onTracksChanged?.call();
+      })
       ..on<TrackSubscribedEvent>((e) async {
+        if (!shouldSubscribeToTrack(
+          source: e.publication.source,
+          watchingStream: _watchedStreams.contains(e.participant.identity),
+        )) {
+          await _guardMedia('unsubscribe stream', e.publication.unsubscribe);
+          return;
+        }
         if (e.publication.kind == TrackType.AUDIO) {
           // Keep new remote audio muted while deafened, else apply our gain.
           if (_deafened) {
@@ -719,13 +862,20 @@ class VoiceSession {
       // changed.
       ..on<TrackMutedEvent>((_) => onTracksChanged?.call())
       ..on<TrackUnmutedEvent>((_) => onTracksChanged?.call())
-      ..on<TrackPublishedEvent>((_) => onTracksChanged?.call())
-      ..on<TrackUnpublishedEvent>((_) => onTracksChanged?.call())
+      ..on<TrackPublishedEvent>((e) {
+        unawaited(handleTrackPublished(e.participant.identity, e.publication));
+      })
+      ..on<TrackUnpublishedEvent>((e) {
+        handleTrackUnpublished(e.participant.identity, e.publication.source);
+      })
       ..on<TrackStreamStateUpdatedEvent>((_) => onTracksChanged?.call())
       ..on<LocalTrackPublishedEvent>((_) => onTracksChanged?.call())
       ..on<LocalTrackUnpublishedEvent>((_) => onTracksChanged?.call())
       ..on<ParticipantConnectedEvent>((_) => onTracksChanged?.call())
-      ..on<ParticipantDisconnectedEvent>((_) => onTracksChanged?.call())
+      ..on<ParticipantDisconnectedEvent>((e) {
+        _watchedStreams.remove(e.participant.identity);
+        onTracksChanged?.call();
+      })
       ..on<RoomDisconnectedEvent>((e) {
         final intentional =
             _intentionalDisconnect ||
@@ -737,6 +887,7 @@ class VoiceSession {
         _setState(VoiceSessionState.reconnecting);
       })
       ..on<RoomReconnectedEvent>((_) {
+        unawaited(_syncAllSubscriptions());
         _setState(VoiceSessionState.connected);
       });
   }
@@ -751,6 +902,7 @@ class VoiceSession {
 
   /// Releases the room and listeners for good.
   Future<void> dispose() async {
+    _watchedStreams.clear();
     final room = _room;
     if (room == null) return;
     _intentionalDisconnect = true;
@@ -769,6 +921,20 @@ class VoiceSession {
   }
 }
 
+/// Whether [source] belongs to a screen share (video or its accompanying audio).
+bool isScreenShareSource(TrackSource source) =>
+    source == TrackSource.screenShareVideo ||
+    source == TrackSource.screenShareAudio;
+
+/// Whether a remote publication with [source] should be subscribed.
+///
+/// Microphone and camera tracks subscribe automatically; screen-share video
+/// and audio stay unsubscribed until the user opts in via [watchingStream].
+bool shouldSubscribeToTrack({
+  required TrackSource source,
+  required bool watchingStream,
+}) => !isScreenShareSource(source) || watchingStream;
+
 /// Picks the first live (unmuted) [VideoTrack] for [source] from
 /// [participant]'s video publications. A muted track (camera turned off) has
 /// no frames and returns null so the tile shows the avatar instead.
@@ -784,8 +950,10 @@ VideoTrack? activeVideoTrackOf(Participant? participant, TrackSource source) {
   return null;
 }
 
-/// Keep the policy explicit on every initial connection and reconnect.
+/// Keep both the relay policy and selective-subscription mode explicit on
+/// every initial connection and reconnect.
 ConnectOptions voiceConnectOptions(bool relayOnly) => ConnectOptions(
+  autoSubscribe: false,
   rtcConfiguration: RTCConfiguration(
     iceTransportPolicy: relayOnly
         ? RTCIceTransportPolicy.relay

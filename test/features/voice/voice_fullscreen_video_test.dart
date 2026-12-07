@@ -98,6 +98,9 @@ class _FakeVoiceSession extends VoiceSession {
 
   @override
   VideoTrack? remoteScreenTrack(String userId) => remoteScreens[userId];
+
+  @override
+  bool isWatchingStream(String userId) => remoteScreens.containsKey(userId);
 }
 
 class _StubVoiceController extends VoiceController {

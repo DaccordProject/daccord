@@ -45,9 +45,17 @@ class _ActiveConnections extends ConnectionsController {
 }
 
 class _ConnectedVoice extends VoiceController {
+  _ConnectedVoice({this.watched = const {}});
+
+  final Set<String> watched;
+
   @override
   VoiceConnection build() {
-    debugSession = VoiceSession();
+    final session = VoiceSession();
+    for (final userId in watched) {
+      session.setWatchingStream(userId, true);
+    }
+    debugSession = session;
     return VoiceConnection(
       channelId: 'c1',
       spaceId: 's1',
@@ -86,6 +94,7 @@ class _FakeMembers extends AccordMembersController {
 Future<void> _pumpVoiceView(
   WidgetTester tester, {
   required Map<String, AccordVoiceState> states,
+  Set<String> watched = const {},
 }) async {
   tester.view.physicalSize = const Size(1000, 800);
   tester.view.devicePixelRatio = 1.0;
@@ -106,7 +115,9 @@ Future<void> _pumpVoiceView(
       overrides: [
         accordAuthProvider.overrideWith(() => _FakeAuth(client)),
         connectionsControllerProvider.overrideWith(_ActiveConnections.new),
-        voiceControllerProvider.overrideWith(_ConnectedVoice.new),
+        voiceControllerProvider.overrideWith(
+          () => _ConnectedVoice(watched: watched),
+        ),
         voiceStatesControllerProvider(
           _serverKey,
         ).overrideWith(() => _FakeVoiceStates(states)),
@@ -181,6 +192,7 @@ void main() {
           'u1': AccordVoiceState(userId: 'u1', channelId: 'c1', selfStream: true),
           'u2': AccordVoiceState(userId: 'u2', channelId: 'c1', selfStream: true),
         },
+        watched: const {'u2'},
       );
 
       _expectSpotlighted(
@@ -205,6 +217,7 @@ void main() {
           'u2': AccordVoiceState(userId: 'u2', channelId: 'c1', selfStream: true),
           'u3': AccordVoiceState(userId: 'u3', channelId: 'c1', selfStream: true),
         },
+        watched: const {'u2', 'u3'},
       );
 
       // u2's screen share is spotlighted initially; double-tap u3's screen share.
