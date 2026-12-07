@@ -15,6 +15,7 @@ import 'package:bonfire/features/messaging/controllers/accord_messages.dart';
 import 'package:bonfire/features/messaging/controllers/forum_posts.dart';
 import 'package:bonfire/features/messaging/controllers/pending_uploads.dart';
 import 'package:bonfire/features/messaging/controllers/thread_replies.dart';
+import 'package:bonfire/features/notifications/services/notification.dart';
 import 'package:bonfire/features/notifications/services/sound.dart';
 import 'package:bonfire/features/server/controllers/connections.dart';
 import 'package:bonfire/features/user/controllers/accord_users.dart';
@@ -22,7 +23,10 @@ import 'package:bonfire/features/user/controllers/blocked_users.dart';
 import 'package:bonfire/features/voice/controllers/call.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
+import 'package:bonfire/features/spaces/controllers/space_events.dart';
 import 'package:bonfire/features/spaces/controllers/spaces.dart';
+import 'package:bonfire/features/spaces/utils/event_logic.dart';
+import 'package:bonfire/features/spaces/utils/leave_space.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -46,10 +50,35 @@ VoidCallback handleAccordEvents(
   required bool Function() isActive,
 }) {
   final subs = <StreamSubscription<dynamic>>[];
+  var disposed = false;
+  var lifecycleEpoch = 0;
+  var verifyingEpoch = -1;
 
   void setConnection(ConnectionStatus status) => ref
       .read(connectionsControllerProvider.notifier)
       .setStatus(serverKey, status);
+
+  Future<void> verifySessionAfterRejection() async {
+    if (verifyingEpoch == lifecycleEpoch) return;
+    final epoch = ++lifecycleEpoch;
+    verifyingEpoch = epoch;
+    var unauthorized = false;
+    try {
+      // The gateway rejected IDENTIFY (close 4004): either the token is dead
+      // or the server is struggling. One authenticated REST call tells them
+      // apart — a 401 fires AccordRest's onUnauthorized hook to sign out
+      // cleanly, while network/5xx errors mark the connection disconnected so
+      // the UI surfaces "Server unreachable".
+      final result = await client.users.getMe();
+      unauthorized = result.statusCode == 401;
+    } on Object catch (error) {
+      debugPrint('Failed to verify session after 4004 disconnect: $error');
+    } finally {
+      if (verifyingEpoch == epoch) verifyingEpoch = -1;
+    }
+    if (disposed || unauthorized || lifecycleEpoch != epoch) return;
+    setConnection(ConnectionStatus.disconnected);
+  }
 
   subs.add(
     client.onExperienceSession.listen((data) {
@@ -66,6 +95,7 @@ VoidCallback handleAccordEvents(
   // ── Connection lifecycle ─────────────────────────────────────────────────
   subs.add(
     client.onConnected.listen((_) {
+      lifecycleEpoch++;
       setConnection(ConnectionStatus.connected);
     }),
   );
@@ -86,6 +116,7 @@ VoidCallback handleAccordEvents(
   // ready again; otherwise views waiting for `ready` would spin forever.
   subs.add(
     client.onResumed.listen((_) {
+      lifecycleEpoch++;
       setConnection(ConnectionStatus.ready);
       // Retry any voice participant whose profile fetch failed transiently
       // during the outage before the socket came back.
@@ -94,12 +125,18 @@ VoidCallback handleAccordEvents(
   );
   subs.add(
     client.onReconnecting.listen((_) {
+      lifecycleEpoch++;
       setConnection(ConnectionStatus.reconnecting);
     }),
   );
   subs.add(
     client.onDisconnected.listen((info) {
       debugPrint('Accord gateway disconnected: ${info.code} ${info.reason}');
+      if (info.code == 4004) {
+        unawaited(verifySessionAfterRejection());
+        return;
+      }
+      lifecycleEpoch++;
       setConnection(ConnectionStatus.disconnected);
     }),
   );
@@ -108,6 +145,7 @@ VoidCallback handleAccordEvents(
   var hadReady = false;
   subs.add(
     client.onReady.listen((data) async {
+      lifecycleEpoch++;
       setConnection(ConnectionStatus.ready);
       // READY's unread list is authoritative: it persists badges across a cold
       // start and lights up servers the user hasn't opened, so every connection
@@ -136,6 +174,7 @@ VoidCallback handleAccordEvents(
             .read(pendingUploadsControllerProvider(serverKey).notifier)
             .reconcile(client),
       );
+      registerDeviceOnReady(ref, client, serverKey: serverKey);
       seedUsersFromReady(ref, data, serverKey: serverKey);
       seedVoiceStatesFromReady(ref, data, serverKey: serverKey);
       resolveMissingVoiceUsers();
@@ -314,6 +353,9 @@ VoidCallback handleAccordEvents(
               .read(voiceControllerProvider.notifier)
               .handleForcedDisconnect(previousChannel ?? voice.channelId);
         }
+        if (vs.userId == me && vs.channelId != null) {
+          ref.read(voiceControllerProvider.notifier).applyServerFlags(vs);
+        }
       }
     }),
   );
@@ -328,7 +370,64 @@ VoidCallback handleAccordEvents(
       final isVoiceServer =
           serverKey == ref.read(voiceControllerProvider).serverKey;
       if (!isActive() && !isVoiceServer) return;
-      ref.read(voiceControllerProvider.notifier).handleServerUpdate(info);
+      ref
+          .read(voiceControllerProvider.notifier)
+          .handleServerUpdate(info, serverKey: serverKey);
+    }),
+  );
+
+  // ── Scheduled events ─────────────────────────────────────────────────────
+  // Kept in sync for active/loaded spaces; an interested member is notified
+  // when an event transitions to active.
+  subs.add(
+    client.onRawEvent.listen((event) {
+      if (!event.type.startsWith('scheduled_event.')) return;
+      final data = event.data;
+      final spaceId = asStringOrNull(data['space_id']);
+      if (spaceId == null || spaceId.isEmpty) return;
+      final provider = spaceEventsControllerProvider(serverKey, spaceId);
+      if (!isActive() && !ref.exists(provider)) return;
+      final controller = ref.read(provider.notifier);
+      switch (event.type) {
+        case 'scheduled_event.create' || 'scheduled_event.update':
+          final next = AccordScheduledEvent.fromJson(data);
+          final previous = ref
+              .read(provider)
+              ?.where((e) => e.id == next.id)
+              .firstOrNull;
+          if (next.isActive &&
+              previous != null &&
+              !previous.isActive &&
+              previous.interested == true) {
+            final description = next.description?.trim() ?? '';
+            unawaited(
+              showEventNotification(
+                title: 'Starting now: ${next.name}',
+                body: description.isNotEmpty
+                    ? description
+                    : 'An event you are interested in.',
+              ),
+            );
+          }
+          if (eventIsOpen(next)) {
+            controller.upsert(next);
+          } else {
+            controller.remove(next.id);
+          }
+        case 'scheduled_event.delete':
+          final id = asStringOrNull(data['id']);
+          if (id != null && id.isNotEmpty) controller.remove(id);
+        case 'scheduled_event.user_add' || 'scheduled_event.user_remove':
+          final eventId = asStringOrNull(data['event_id']);
+          final userId = asStringOrNull(data['user_id']);
+          if (eventId != null && eventId.isNotEmpty) {
+            controller.applyInterest(
+              eventId,
+              added: event.type == 'scheduled_event.user_add',
+              mine: userId == currentUserId,
+            );
+          }
+      }
     }),
   );
 
@@ -385,15 +484,7 @@ VoidCallback handleAccordEvents(
     client.onSpaceDelete.listen((data) {
       final id = data['id']?.toString() ?? data['space_id']?.toString();
       if (id == null) return;
-      ref
-          .read(voiceStatesControllerProvider(serverKey).notifier)
-          .removeSpace(id);
-      ref
-          .read(connectionsControllerProvider.notifier)
-          .removeSpace(serverKey, id);
-      if (isActive()) {
-        ref.read(spacesControllerProvider.notifier).removeSpace(id);
-      }
+      forgetSpace(ref.read, serverKey, id);
     }),
   );
 
@@ -513,6 +604,14 @@ VoidCallback handleAccordEvents(
               ? (data['user'] as Map)['id']?.toString()
               : null);
       if (spaceId == null || userId == null) return;
+      // Our own membership ending (kicked, banned, or left on another device)
+      // takes the space away on every connection, exactly like a deletion —
+      // otherwise a banned user could keep browsing the stale space and DM
+      // its members. Federation may qualify our ID, hence [isSameUser].
+      if (isSameUser(userId, currentUserId, localDomain: selfDomain)) {
+        forgetSpace(ref.read, serverKey, spaceId);
+        return;
+      }
       ref
           .read(voiceStatesControllerProvider(serverKey).notifier)
           .removeUserInSpace(spaceId, userId);
@@ -531,6 +630,7 @@ VoidCallback handleAccordEvents(
 
   final turnNotifications = ref.read(experienceTurnsProvider.notifier);
   return () {
+    disposed = true;
     // Riverpod disposal callbacks cannot synchronously mutate another provider.
     scheduleMicrotask(() => turnNotifications.clearServer(serverKey));
     for (final sub in subs) {

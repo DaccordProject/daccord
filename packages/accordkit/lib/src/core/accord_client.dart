@@ -27,6 +27,7 @@ import '../rest/endpoints/bans_api.dart';
 import '../rest/endpoints/channels_api.dart';
 import '../rest/endpoints/directory_api.dart';
 import '../rest/endpoints/emojis_api.dart';
+import '../rest/endpoints/events_api.dart';
 import '../rest/endpoints/federation_api.dart';
 import '../rest/endpoints/invites_api.dart';
 import '../rest/endpoints/members_api.dart';
@@ -39,6 +40,7 @@ import '../rest/endpoints/soundboard_api.dart';
 import '../rest/endpoints/spaces_api.dart';
 import '../rest/endpoints/users_api.dart';
 import '../rest/endpoints/voice_api.dart';
+import '../rest/endpoints/webhooks_api.dart';
 import 'accord_config.dart';
 
 /// The top-level AccordKit entry point. Bundles the REST client, the gateway
@@ -79,6 +81,8 @@ class AccordClient {
   late final DirectoryApi directory;
   late final FederationApi federation;
   late final AutomodApi automod;
+  late final EventsApi events;
+  late final WebhooksApi webhooks;
 
   AccordClient({
     EncryptionKeyStore? encryptionStore,
@@ -139,6 +143,8 @@ class AccordClient {
     directory = DirectoryApi(rest);
     federation = FederationApi(rest);
     automod = AutomodApi(rest);
+    events = EventsApi(rest);
+    webhooks = WebhooksApi(rest);
 
     gateway = GatewaySocket(
       connectionFactory: connectionFactory,

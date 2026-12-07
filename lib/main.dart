@@ -24,6 +24,7 @@ import 'package:bonfire/features/developer/controllers/mcp_server_controller.dar
 import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:bonfire/router/controller.dart';
 import 'package:bonfire/shared/app_info.dart';
+import 'package:bonfire/shared/utils/in_app_links.dart';
 import 'package:bonfire/shared/components/app_lifecycle_ticker_mode.dart';
 import 'package:bonfire/shared/components/app_shell.dart';
 import 'package:bonfire/shared/utils/rest_result_ext.dart';
@@ -205,6 +206,7 @@ class _MainWindowState extends ConsumerState<MainWindow> {
   void initState() {
     super.initState();
     _initDeepLinks();
+    InAppLinks.register(_handleUri);
     // An embedded chat room is someone else's page: no app tour or release
     // notes on top of it.
     if (ref.read(embedModeProvider)) return;
@@ -223,6 +225,7 @@ class _MainWindowState extends ConsumerState<MainWindow> {
 
   @override
   void dispose() {
+    InAppLinks.unregister(_handleUri);
     _linkSub?.cancel();
     super.dispose();
   }
@@ -344,6 +347,7 @@ class _MainWindowState extends ConsumerState<MainWindow> {
                   : PendingDeepLinkDestination(
                       serverBaseUrl: base,
                       spaceId: outcome.spaceId,
+                      channelId: outcome.channelId ?? parsed.channelId,
                       channelName: parsed.channelName,
                     );
               if (destination != null) {
@@ -452,9 +456,11 @@ class _MainWindowState extends ConsumerState<MainWindow> {
         (s) => (
           soundsEnabled: s.soundsEnabled,
           sfxVolume: s.sfxVolume,
+          disabledSounds: s.disabledSounds,
           themePreset: s.themePreset,
           accentColor: s.accentColor,
           uiScale: s.uiScale,
+          uiSaturation: s.uiSaturation,
           reducedMotion: s.reducedMotion,
         ),
       ),
@@ -471,6 +477,7 @@ class _MainWindowState extends ConsumerState<MainWindow> {
     ref.watch(taskbarBadgeControllerProvider);
     soundManager.enabled = settings.soundsEnabled;
     soundManager.volume = settings.sfxVolume;
+    soundManager.disabledSounds = settings.disabledSounds.toSet();
     final theme = buildAppTheme(
       settings.themePreset,
       accent: settings.accentColor == null
@@ -483,14 +490,15 @@ class _MainWindowState extends ConsumerState<MainWindow> {
       theme: theme,
       darkTheme: theme,
       routerConfig: routerController,
-      // Accessibility prefs (UI scale, reduced motion), the device-profile PIN
-      // gate and the incoming-call banner all sit in the builder, above every
-      // route. See [buildAppShell] for why the gate must live *here* rather
-      // than in a wrapping MaterialApp (#324).
+      // Accessibility prefs (UI scale, saturation, reduced motion), the
+      // device-profile PIN gate and the incoming-call banner all sit in the
+      // builder, above every route. See [buildAppShell] for why the gate must
+      // live *here* rather than in a wrapping MaterialApp (#324).
       builder: (context, child) => buildAppShell(
         context,
         child,
         uiScale: settings.uiScale,
+        uiSaturation: settings.uiSaturation,
         reducedMotion: settings.reducedMotion,
       ),
     );

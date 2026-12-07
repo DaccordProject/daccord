@@ -70,11 +70,19 @@ class ChannelsApi extends EndpointBase {
   }
 
   /// Acknowledges (marks read) a channel up to [messageId].
-  Future<RestResult> ack(String channelId, String messageId) {
+  ///
+  /// When [manual] is `true` ("mark unread"), compatible servers set the read
+  /// cursor to [messageId] even if that moves it backwards; older servers
+  /// ignore the flag and keep their forward-only cursor.
+  Future<RestResult> ack(
+    String channelId,
+    String messageId, {
+    bool manual = false,
+  }) {
     return rest.makeRequest(
       'POST',
       '/channels/$channelId/ack',
-      body: {'message_id': messageId},
+      body: {'message_id': messageId, if (manual) 'manual': true},
     );
   }
 }
