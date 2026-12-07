@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:markdown_viewer/markdown_viewer.dart';
 
@@ -53,6 +54,31 @@ void main() {
       await tester.pump();
       expect(find.byType(Image), findsNothing, reason: destination);
     }
+  });
+  testWidgets('forwards contextMenuBuilder and onSelectionChanged to SelectionArea', (
+    tester,
+  ) async {
+    Widget customMenu(BuildContext context, SelectableRegionState state) =>
+        const SizedBox.shrink();
+    void onSelectionChanged(SelectedContent? _) {}
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.ltr,
+          child: MarkdownViewer(
+            'Selectable text',
+            selectable: true,
+            contextMenuBuilder: customMenu,
+            onSelectionChanged: onSelectionChanged,
+          ),
+        ),
+      ),
+    );
+
+    final area = tester.widget<SelectionArea>(find.byType(SelectionArea));
+    expect(area.contextMenuBuilder, same(customMenu));
+    expect(area.onSelectionChanged, same(onSelectionChanged));
   });
 }
 

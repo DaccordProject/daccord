@@ -290,6 +290,64 @@ void main() {
     });
   });
 
+  group('accessibility settings', () {
+    test('reduced motion, UI scale, and saturation persist across rebuild', () {
+      final c1 = makeContainer();
+      controllerOf(c1)
+        ..setReducedMotion(true)
+        ..setUiScale(1.3)
+        ..setUiSaturation(0.5);
+
+      final restored = stateOf(makeContainer());
+      expect(restored.reducedMotion, isTrue);
+      expect(restored.uiScale, 1.3);
+      expect(restored.uiSaturation, 0.5);
+    });
+
+    test('setUiScale and setUiSaturation clamp out-of-range values', () {
+      final c = makeContainer();
+      controllerOf(c)
+        ..setUiScale(9.0)
+        ..setUiSaturation(2.5);
+      expect(stateOf(c).uiScale, AccordSettings.maxUiScale);
+      expect(stateOf(c).uiSaturation, 1.0);
+
+      controllerOf(c)
+        ..setUiScale(0.1)
+        ..setUiSaturation(-1.0);
+      expect(stateOf(c).uiScale, AccordSettings.minUiScale);
+      expect(stateOf(c).uiSaturation, 0.0);
+
+      final restored = stateOf(makeContainer());
+      expect(restored.uiScale, AccordSettings.minUiScale);
+      expect(restored.uiSaturation, 0.0);
+    });
+  });
+
+  group('setSoundEnabled', () {
+    test('disables individual sounds, keeps list sorted, and persists', () {
+      final c1 = makeContainer();
+      controllerOf(c1)
+        ..setSoundEnabled('ringtone', false)
+        ..setSoundEnabled('message_sent', false)
+        ..setSoundEnabled('ringtone', false);
+
+      expect(stateOf(c1).disabledSounds, ['message_sent', 'ringtone']);
+      expect(stateOf(c1).isSoundEnabled('ringtone'), isFalse);
+      expect(stateOf(c1).isSoundEnabled('message_received'), isTrue);
+
+      final c2 = makeContainer();
+      expect(stateOf(c2).disabledSounds, ['message_sent', 'ringtone']);
+
+      controllerOf(c2).setSoundEnabled('ringtone', true);
+      expect(stateOf(c2).disabledSounds, ['message_sent']);
+      expect(stateOf(c2).isSoundEnabled('ringtone'), isTrue);
+
+      final c3 = makeContainer();
+      expect(stateOf(c3).disabledSounds, ['message_sent']);
+    });
+  });
+
   group('voice settings', () {
     test('input/output volume clamps to 0–200', () {
       final c = makeContainer();
@@ -385,14 +443,16 @@ void main() {
     test('the selection survives a controller rebuild', () {
       final c1 = makeContainer();
       controllerOf(c1)
-        ..setScreenShareResolution(1)
+        ..setScreenShareResolution(2)
         ..setScreenShareFps(30)
-        ..setScreenShareMotionPriority(false);
+        ..setScreenShareMotionPriority(false)
+        ..setScreenShareAudio(false);
 
       final s = stateOf(makeContainer());
-      expect(s.screenShareResolution, 1);
+      expect(s.screenShareResolution, 2);
       expect(s.screenShareFps, 30);
       expect(s.screenShareMotionPriority, isFalse);
+      expect(s.screenShareAudio, isFalse);
     });
 
     test('changing screen-share quality leaves the camera alone', () {
@@ -400,7 +460,7 @@ void main() {
       controllerOf(c)
         ..setVideoResolution(2)
         ..setVideoFps(30)
-        ..setScreenShareResolution(0)
+        ..setScreenShareResolution(1)
         ..setScreenShareFps(60);
       final s = stateOf(c);
       expect(s.videoResolution, 2);
@@ -631,6 +691,28 @@ void main() {
       expect(stateOf(c).developerMode, isFalse);
       expect(stateOf(c).mcpEnabled, isFalse);
       expect(stateOf(c).mcpToken, localToken);
+    });
+  });
+
+  group('voice audio options persistence', () {
+    test('NS/AEC/AGC and high quality audio setters persist across rebuilds', () {
+      final c1 = makeContainer();
+      controllerOf(c1)
+        ..setVoiceNoiseSuppression(false)
+        ..setVoiceEchoCancellation(false)
+        ..setVoiceAutoGainControl(false)
+        ..setVoiceHighQualityAudio(true);
+
+      expect(stateOf(c1).voiceNoiseSuppression, isFalse);
+      expect(stateOf(c1).voiceEchoCancellation, isFalse);
+      expect(stateOf(c1).voiceAutoGainControl, isFalse);
+      expect(stateOf(c1).voiceHighQualityAudio, isTrue);
+
+      final c2 = makeContainer();
+      expect(stateOf(c2).voiceNoiseSuppression, isFalse);
+      expect(stateOf(c2).voiceEchoCancellation, isFalse);
+      expect(stateOf(c2).voiceAutoGainControl, isFalse);
+      expect(stateOf(c2).voiceHighQualityAudio, isTrue);
     });
   });
 }

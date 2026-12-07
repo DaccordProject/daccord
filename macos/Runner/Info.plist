@@ -35,7 +35,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Daccord needs camera access for video calls and screen sharing.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Daccord needs microphone access for voice and video calls.</string>
+	<string>Daccord needs microphone access for voice calls and voice messages.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

@@ -10,6 +10,7 @@ import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/features/voice/services/afk_monitor.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
+import 'package:bonfire/features/voice/utils/audio_output_support.dart';
 import 'package:bonfire/features/voice/utils/voice_logic.dart';
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
@@ -167,6 +168,7 @@ class VoiceController extends _$VoiceController {
           inputVolume: s.inputVolume,
           pushToTalk: s.pushToTalk,
           pushToTalkKey: s.pushToTalkKey,
+          audio: voiceAudioOptionsOf(s),
         ),
       ),
       (prev, next) {
@@ -193,6 +195,9 @@ class VoiceController extends _$VoiceController {
         }
         if (prev?.inputVolume != next.inputVolume) {
           session.setInputVolume(next.inputVolume);
+        }
+        if (prev?.audio != next.audio) {
+          session.setAudioOptions(next.audio);
         }
       },
     );
@@ -316,6 +321,7 @@ class VoiceController extends _$VoiceController {
       audioOutputDeviceId: settings.audioOutputDeviceId,
       outputVolume: settings.outputVolume,
       inputVolume: settings.inputVolume,
+      audio: voiceAudioOptionsOf(settings),
     );
     _applyConnectOutcome();
     if (state.sessionState == VoiceSessionState.failed) return;
@@ -448,13 +454,29 @@ class VoiceController extends _$VoiceController {
         fps: settings.screenShareFps,
         bitrate: settings.screenShareBitrate,
         motionPriority: settings.screenShareMotionPriority,
+        withAudio: canShareScreenAudio && settings.screenShareAudio,
       );
       if (started != true) return;
     } else {
       await _session?.setScreenShareEnabled(false);
     }
     state = state.copyWith(selfStream: enable);
+    soundManager.play(enable ? 'stream_start' : 'stream_stop');
     _sendVoiceStateUpdate();
+  }
+
+  /// Whether we are receiving [userId]'s screen share.
+  bool isWatchingStream(String userId) =>
+      _session?.isWatchingStream(userId) ?? false;
+
+  /// Starts or stops receiving [userId]'s screen share.
+  Future<void> setWatchingStream(String userId, bool watch) async {
+    await _session?.setWatchingStream(userId, watch);
+  }
+
+  /// A peer in our channel went live or ended their stream.
+  void _onRemoteStreamChanged(String userId, {required bool started}) {
+    soundManager.play(started ? 'stream_start' : 'stream_stop');
   }
 
   /// Fresh LiveKit credentials arrived over the gateway. Reconnects only when
@@ -471,12 +493,18 @@ class VoiceController extends _$VoiceController {
     if (url == null || url.isEmpty || token == null || token.isEmpty) return;
     final sessionState = _session?.state;
     if (sessionState == null || !needsReconnect(sessionState)) return;
+    final settings = ref.read(settingsControllerProvider);
     await _session?.connect(
       url,
       token,
       selfMute: state.selfMute,
       selfDeaf: state.selfDeaf,
-      relayOnly: ref.read(settingsControllerProvider).voiceRelayOnly,
+      relayOnly: settings.voiceRelayOnly,
+      audioInputDeviceId: settings.audioInputDeviceId,
+      audioOutputDeviceId: settings.audioOutputDeviceId,
+      outputVolume: settings.outputVolume,
+      inputVolume: settings.inputVolume,
+      audio: voiceAudioOptionsOf(settings),
     );
     _applyConnectOutcome();
     if (state.sessionState == VoiceSessionState.failed) return;
@@ -505,6 +533,7 @@ class VoiceController extends _$VoiceController {
   VoiceSession _buildSession() => VoiceSession()
     ..onChanged = _onSessionChanged
     ..onTracksChanged = _onSessionTracksChanged
+    ..onRemoteStreamChanged = _onRemoteStreamChanged
     ..onStateChanged = _onSessionStateChanged
     ..onDisconnected = _onSessionDisconnected
     ..setPushToTalk(ref.read(settingsControllerProvider).pushToTalk);
@@ -730,6 +759,7 @@ class VoiceController extends _$VoiceController {
       audioOutputDeviceId: settings.audioOutputDeviceId,
       outputVolume: settings.outputVolume,
       inputVolume: settings.inputVolume,
+      audio: voiceAudioOptionsOf(settings),
     );
     _applyConnectOutcome();
     if (state.sessionState == VoiceSessionState.failed) return;
