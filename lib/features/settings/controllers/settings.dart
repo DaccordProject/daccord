@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:bonfire/features/profiles/services/profile_store.dart';
 import 'package:bonfire/features/settings/models/accord_settings.dart';
+import 'package:bonfire/features/settings/models/custom_keybind.dart';
 import 'package:bonfire/features/spaces/models/space_folder.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
 import 'package:bonfire/shared/models/server_entity_key.dart';
@@ -327,6 +328,13 @@ class SettingsController extends _$SettingsController {
         AccordSettings.maxChannelListWidth,
       ),
     ),
+  );
+
+  void setKeybinds(List<CustomKeybind> keybinds) =>
+      _update(state.copyWith(keybinds: List.unmodifiable(keybinds)));
+
+  void setDisabledDefaultKeybinds(Iterable<String> actions) => _update(
+    state.copyWith(disabledDefaultKeybinds: List.unmodifiable(actions.toSet())),
   );
 
   // ── Rail ordering & folders ───────────────────────────────────────────────

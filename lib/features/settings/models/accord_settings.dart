@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:bonfire/features/settings/models/custom_keybind.dart';
 import 'package:bonfire/features/spaces/models/space_folder.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
 import 'package:bonfire/shared/models/server_entity_key.dart';
@@ -135,6 +136,8 @@ class AccordSettings {
     this.uiScale = 1.0,
     this.spaceOrder = const <String>[],
     this.spaceFolders = const <SpaceFolder>[],
+    this.keybinds = const <CustomKeybind>[],
+    this.disabledDefaultKeybinds = const <String>[],
     this.mutedSpaces = const <String>[],
     this.hiddenSpaces = const <String>[],
     this.channelListWidth = defaultChannelListWidth,
@@ -373,6 +376,14 @@ class AccordSettings {
   /// User-defined rail folders. Mirrors the reference's `folders`.
   final List<SpaceFolder> spaceFolders;
 
+  /// Keybinds recorded on the Keybinds settings page. They win over the
+  /// built-in chords of `homeShortcutBindings` when the two clash.
+  final List<CustomKeybind> keybinds;
+
+  /// `HomeShortcut.name`s whose built-in chord the user removed or replaced
+  /// on the Keybinds page.
+  final List<String> disabledDefaultKeybinds;
+
   /// Space IDs the user has muted (per-space notification suppression). Stored
   /// client-side: accordkit exposes no server-synced notification settings.
   final List<String> mutedSpaces;
@@ -445,6 +456,8 @@ class AccordSettings {
     double? uiScale,
     List<String>? spaceOrder,
     List<SpaceFolder>? spaceFolders,
+    List<CustomKeybind>? keybinds,
+    List<String>? disabledDefaultKeybinds,
     List<String>? mutedSpaces,
     List<String>? hiddenSpaces,
     double? channelListWidth,
@@ -514,6 +527,9 @@ class AccordSettings {
       uiScale: uiScale ?? this.uiScale,
       spaceOrder: spaceOrder ?? this.spaceOrder,
       spaceFolders: spaceFolders ?? this.spaceFolders,
+      keybinds: keybinds ?? this.keybinds,
+      disabledDefaultKeybinds:
+          disabledDefaultKeybinds ?? this.disabledDefaultKeybinds,
       mutedSpaces: mutedSpaces ?? this.mutedSpaces,
       hiddenSpaces: hiddenSpaces ?? this.hiddenSpaces,
       channelListWidth: channelListWidth ?? this.channelListWidth,
@@ -729,6 +745,8 @@ class AccordSettings {
     'uiScale': uiScale,
     'spaceOrder': spaceOrder,
     'spaceFolders': [for (final f in spaceFolders) f.toJson()],
+    'keybinds': [for (final k in keybinds) k.toJson()],
+    'disabledDefaultKeybinds': disabledDefaultKeybinds,
     'mutedSpaces': mutedSpaces,
     'hiddenSpaces': hiddenSpaces,
     'channelListWidth': channelListWidth,
@@ -857,6 +875,14 @@ class AccordSettings {
       spaceFolders: [
         for (final f in (json['spaceFolders'] as List? ?? const []))
           if (f is Map) SpaceFolder.fromJson(f),
+      ],
+      keybinds: [
+        for (final k in (json['keybinds'] as List? ?? const []))
+          if (k is Map) CustomKeybind.fromJson(k),
+      ],
+      disabledDefaultKeybinds: [
+        for (final s in (json['disabledDefaultKeybinds'] as List? ?? const []))
+          s.toString(),
       ],
       mutedSpaces: [
         for (final s in (json['mutedSpaces'] as List? ?? const []))

@@ -10,6 +10,7 @@ import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:bonfire/features/profiles/views/profiles_page.dart';
 import 'package:bonfire/features/server/controllers/connections.dart';
 import 'package:bonfire/features/settings/views/connections_settings_page.dart';
+import 'package:bonfire/features/settings/views/keybinds_section.dart';
 import 'package:bonfire/features/settings/views/privacy_settings_page.dart';
 import 'package:bonfire/features/settings/views/settings_backup.dart';
 import 'package:bonfire/features/member/utils/member_display.dart';
@@ -34,11 +35,12 @@ import 'package:go_router/go_router.dart';
 ///
 /// Two layouts share the same section widgets:
 ///
-/// * **Narrow** (< [kSettingsWideBreakpoint]) — a single flat `ListView` of
-///   every section.
+/// * **Narrow** (< [kSettingsWideBreakpoint]) — single flat `ListView` of
+///   every section, with Keybinds tucked behind a single sub-page entry so
+///   phone touch layouts stay uncluttered.
 /// * **Wide** — a left sidebar of categories grouped under *User settings*,
-///   *App settings*, and *System*, plus one ordered, width-capped content
-///   column. See [_DesktopSettings].
+///   *App settings* (including Keybinds), and *System*, plus one ordered,
+///   width-capped content column. See [_DesktopSettings].
 class AccordSettingsScreen extends ConsumerWidget {
   const AccordSettingsScreen({super.key});
 
@@ -109,6 +111,8 @@ class AccordSettingsScreen extends ConsumerWidget {
               ],
               const _BackupSection(),
               const Divider(height: 24),
+              const _KeybindsLinkSection(),
+              const Divider(height: 24),
               if (isDeveloperModeAvailable) ...[
                 _DeveloperSection(settings: settings, controller: controller),
                 const Divider(height: 24),
@@ -176,6 +180,7 @@ enum SettingsCategory {
     Icons.notifications_none_outlined,
     SettingsGroup.app,
   ),
+  keybinds('Keybinds', Icons.keyboard_outlined, SettingsGroup.app),
   advanced('Advanced', Icons.code, SettingsGroup.app),
   system('System', Icons.settings_applications_outlined, SettingsGroup.system),
   about('About', Icons.info_outline, SettingsGroup.system);
@@ -388,6 +393,7 @@ class _CategoryPane extends ConsumerWidget {
         const _ServerDirectorySection(),
         const OnboardingHelpSection(),
       ],
+      SettingsCategory.keybinds => <Widget>[const KeybindsSection()],
       SettingsCategory.system => <Widget>[
         // Store builds update through the store and never expose the GitHub
         // self-updater (#292).
@@ -701,6 +707,38 @@ class _SoundsSection extends StatelessWidget {
                 ? (on) => controller.setSoundEnabled(name, on)
                 : null,
           ),
+      ],
+    );
+  }
+}
+
+/// Entry point into the dedicated Keybinds screen on narrow layouts, keeping
+/// the full shortcut editor tucked out of the main phone scroll.
+class _KeybindsLinkSection extends StatelessWidget {
+  const _KeybindsLinkSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = BonfireThemeExtension.of(context);
+    final platform = Theme.of(context).platform;
+    final isTouchPlatform =
+        platform == TargetPlatform.iOS || platform == TargetPlatform.android;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SectionHeader('Keybinds'),
+        ListTile(
+          key: const Key('settings-keybinds-tile'),
+          leading: Icon(Icons.keyboard_outlined, color: colors.dirtyWhite),
+          title: const Text('Keybinds'),
+          subtitle: Text(
+            isTouchPlatform
+                ? 'External keyboard shortcuts and custom bindings'
+                : 'Keyboard shortcuts and custom bindings',
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => showKeybindsSettings(context),
+        ),
       ],
     );
   }

@@ -80,7 +80,16 @@ Finder _contentColumn() =>
 Finder _section(String title) => find.text(title.toUpperCase());
 
 Future<void> _selectCategory(WidgetTester tester, String label) async {
-  await tester.tap(find.descendant(of: _sidebar(), matching: find.text(label)));
+  final target = find.descendant(of: _sidebar(), matching: find.text(label));
+  final scrollable = find.descendant(
+    of: _sidebar(),
+    matching: find.byType(Scrollable),
+  );
+  if (target.evaluate().isEmpty) {
+    await tester.scrollUntilVisible(target, 200, scrollable: scrollable);
+  }
+  await tester.ensureVisible(target);
+  await tester.tap(target);
   await tester.pumpAndSettle();
 }
 
@@ -121,7 +130,22 @@ void main() {
       // The sub-page tiles are still tiles on narrow layouts.
       expect(find.text('Connections'), findsOneWidget);
       expect(find.text('Privacy & Data'), findsOneWidget);
+      expect(find.byKey(const Key('settings-keybinds-tile')), findsOneWidget);
+      // Full keybinds editor stays tucked behind its sub-page on narrow views.
+      expect(find.byKey(const Key('keybinds-add')), findsNothing);
       expect(find.text('Log out'), findsOneWidget);
+    });
+
+    testWidgets('tapping the narrow Keybinds tile opens the dedicated screen', (
+      tester,
+    ) async {
+      await _pumpAt(tester, const Size(600, 8000));
+
+      await tester.tap(find.byKey(const Key('settings-keybinds-tile')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('keybinds-add')), findsOneWidget);
+      expect(_section('Built-in keybinds'), findsOneWidget);
     });
   });
 
@@ -211,6 +235,10 @@ void main() {
           );
         }
       }
+      await _selectCategory(tester, 'Keybinds');
+      expect(_section('Keybinds'), findsOneWidget);
+      expect(_section('Built-in keybinds'), findsOneWidget);
+      expect(find.byKey(const Key('keybinds-add')), findsOneWidget);
     });
 
     testWidgets('keeps one ordered content column at every desktop width', (
@@ -267,6 +295,10 @@ void main() {
 
       await _selectCategory(tester, 'Appearance');
       expect(_section('Appearance'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await _selectCategory(tester, 'Keybinds');
+      expect(_section('Keybinds'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
