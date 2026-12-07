@@ -4,8 +4,10 @@
 # To override one release, add `# Release version: x.y.z` and the user-facing
 # text below it. The script rejects missing or stale version markers before any
 # store upload.
-# Release version: 0.2.29
+# Release version: 0.3.0
 
-• Create your own space from + → Create (or "Create a space" when you have none). You own it: set up channels, roles and emoji, then invite friends.
-• Being made a server administrator now takes effect after restarting Daccord, without signing out.
-• New guide: Becoming an Admin explains space ownership and how to set up your server's administrator account.
+• Rich messaging: polls, custom stickers, super reactions, voice messages, slash commands, message forwarding, search filters with jump-to-message, mark unread, day/unread dividers, and a refreshed emoji picker.
+• Voice, video & stages: Stage channels with raised hands and speaker controls, push-to-talk and global voice hotkeys, per-user volume, screen-share quality and spotlight/fullscreen viewing, plus mobile background call and PiP support.
+• Communities & profiles: scheduled events with RSVP and calendar export, welcome screens, webhooks, profile extras (pronouns, bio, themes, private notes), Streamer Mode, and invite-only registration.
+• Desktop & accessibility: system tray with close-to-tray, keyboard shortcuts, accessibility and sound settings, and responsive layout polish.
+• Moderation & fixes: instance-wide admin reports queue with full message/user context, DM and device bans, improved moderation permissions and role-hierarchy guards, and Linux font/emoji fallback fixes.
