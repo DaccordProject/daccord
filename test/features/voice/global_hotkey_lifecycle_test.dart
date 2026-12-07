@@ -126,6 +126,8 @@ class _FakeSession extends VoiceSession {
     String? audioOutputDeviceId,
     int outputVolume = 100,
     int inputVolume = 100,
+    Map<String, int>? userVolumes,
+    VoiceAudioOptions? audio,
   }) async {}
 
   @override
@@ -416,7 +418,20 @@ void main() {
         await tester.pump();
         expect(container.read(voiceControllerProvider).selfMute, isTrue);
 
+        // Pressing F9 again unmutes so push-to-talk is armed again.
+        await tester.sendKeyDownEvent(
+          LogicalKeyboardKey.f9,
+          physicalKey: PhysicalKeyboardKey.f9,
+        );
+        await tester.sendKeyUpEvent(
+          LogicalKeyboardKey.f9,
+          physicalKey: PhysicalKeyboardKey.f9,
+        );
+        await tester.pump();
+        expect(container.read(voiceControllerProvider).selfMute, isFalse);
+
         // In-app focus-only PTT key works while focused.
+        session.pttPressedCalls.clear();
         await tester.sendKeyDownEvent(
           LogicalKeyboardKey.backquote,
           physicalKey: PhysicalKeyboardKey.backquote,

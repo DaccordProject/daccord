@@ -9,6 +9,7 @@ import 'package:bonfire/features/voice/services/global_hotkey_backend.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
 import 'package:bonfire/features/voice/utils/audio_output_support.dart';
 import 'package:bonfire/features/voice/utils/hotkey_keycode_map.dart';
+import 'package:bonfire/features/voice/utils/voice_logic.dart';
 import 'package:bonfire/features/voice/views/global_hotkey_status_banner.dart';
 import 'package:bonfire/features/voice/views/mic_level_meter.dart';
 import 'package:bonfire/theme/theme.dart';
@@ -160,10 +161,11 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
             subtitle: Text(
               _hotkeyStatus?.isAvailable == true
                   ? 'Your mic only transmits while you hold the key — even '
-                        'while another app has focus — or the talk button in '
-                        'the voice bar.'
-                  : 'Your mic only transmits while you hold the key (with the '
-                        'app focused) or the talk button in the voice bar.',
+                        'while another app has focus — or the hold-to-talk '
+                        'button.'
+                  : 'Your mic only transmits while you hold the push-to-talk '
+                        'key (with the app focused) or the hold-to-talk '
+                        'button.',
               style: theme.textTheme.bodySmall!.copyWith(color: colors.gray),
             ),
             value: settings.pushToTalk,
@@ -176,10 +178,11 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
               title: const Text('Push-to-talk key'),
               subtitle: Text(settings.pushToTalkKeyLabel),
               trailing: TextButton(
+                key: const Key('push-to-talk-key-change'),
                 onPressed: settings.pushToTalk
                     ? () async {
                         final key = await _captureSingleKey(context);
-                        if (key != null) {
+                        if (key != null && mounted) {
                           controller.setPushToTalkKey(key.$1, key.$2);
                         }
                       }
@@ -198,7 +201,7 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
                   title: 'Toggle mute hotkey',
                   macOS: _isMacOS,
                 );
-                if (chord != null) controller.setMuteHotkey(chord);
+                if (chord != null && mounted) controller.setMuteHotkey(chord);
               },
               onClear: () =>
                   controller.setMuteHotkey(const GlobalHotkeyChord.unbound()),
@@ -215,7 +218,9 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
                   title: 'Toggle deafen hotkey',
                   macOS: _isMacOS,
                 );
-                if (chord != null) controller.setDeafenHotkey(chord);
+                if (chord != null && mounted) {
+                  controller.setDeafenHotkey(chord);
+                }
               },
               onClear: () =>
                   controller.setDeafenHotkey(const GlobalHotkeyChord.unbound()),
@@ -252,6 +257,50 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
             onChanged: controller.setInputSensitivity,
           ),
           const Divider(height: 24),
+          SectionHeader('Voice processing'),
+          SwitchListTile(
+            key: const Key('noise-suppression-switch'),
+            title: const Text('Noise suppression'),
+            subtitle: Text(
+              'Filters background noise such as fans, keyboards and traffic.',
+              style: theme.textTheme.bodySmall!.copyWith(color: colors.gray),
+            ),
+            value: settings.voiceNoiseSuppression,
+            onChanged: controller.setVoiceNoiseSuppression,
+          ),
+          SwitchListTile(
+            key: const Key('echo-cancellation-switch'),
+            title: const Text('Echo cancellation'),
+            subtitle: Text(
+              'Stops others hearing themselves through your speakers.',
+              style: theme.textTheme.bodySmall!.copyWith(color: colors.gray),
+            ),
+            value: settings.voiceEchoCancellation,
+            onChanged: controller.setVoiceEchoCancellation,
+          ),
+          SwitchListTile(
+            key: const Key('auto-gain-switch'),
+            title: const Text('Automatic gain control'),
+            subtitle: Text(
+              'Keeps your voice at a steady level.',
+              style: theme.textTheme.bodySmall!.copyWith(color: colors.gray),
+            ),
+            value: settings.voiceAutoGainControl,
+            onChanged: controller.setVoiceAutoGainControl,
+          ),
+          SwitchListTile(
+            key: const Key('high-quality-audio-switch'),
+            title: const Text('High quality audio'),
+            subtitle: Text(
+              'Sends your microphone at 128 kbps instead of 96 — for music or '
+              'instruments (uses more bandwidth). Turn the three filters above '
+              'off for the cleanest result.',
+              style: theme.textTheme.bodySmall!.copyWith(color: colors.gray),
+            ),
+            value: settings.voiceHighQualityAudio,
+            onChanged: controller.setVoiceHighQualityAudio,
+          ),
+          const Divider(height: 24),
           if (canPickAudioOutputDevice) ...[
             SectionHeader('Output device'),
             _DeviceDropdown(
@@ -264,8 +313,13 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
             ),
           ],
           _PercentSlider(
+            key: const Key('output-volume-slider'),
             label: 'Output volume',
-            value: settings.outputVolume,
+            value: settings.outputVolume.clamp(
+              0,
+              effectiveMaxRemoteVolumePercent,
+            ),
+            max: effectiveMaxRemoteVolumePercent,
             onChanged: controller.setOutputVolume,
           ),
           const Divider(height: 24),
@@ -421,6 +475,18 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
               ],
             ),
           ),
+          if (canShareScreenAudio)
+            SwitchListTile(
+              key: const Key('screen-share-audio-switch'),
+              title: const Text('Share audio'),
+              subtitle: Text(
+                'Include sound from the shared browser tab or screen when '
+                'offered by the browser.',
+                style: theme.textTheme.bodySmall!.copyWith(color: colors.gray),
+              ),
+              value: settings.screenShareAudio,
+              onChanged: controller.setScreenShareAudio,
+            ),
           SwitchListTile(
             key: const Key('screen-share-motion-switch'),
             title: const Text('Prioritise smooth motion'),
@@ -486,12 +552,15 @@ class _ChordHotkeyTile extends StatelessWidget {
 /// Waits for a single physical key press (including modifiers) for
 /// Push-to-Talk and returns `(usbHidUsage, label)`, or null if cancelled.
 Future<(int, String)?> _captureSingleKey(BuildContext context) {
+  var popped = false;
   return showDialog<(int, String)>(
     context: context,
     builder: (dialogContext) => Focus(
       autofocus: true,
       onKeyEvent: (_, event) {
+        if (popped) return KeyEventResult.handled;
         if (event is! KeyDownEvent) return KeyEventResult.handled;
+        popped = true;
         if (event.logicalKey == LogicalKeyboardKey.escape) {
           Navigator.of(dialogContext).pop();
           return KeyEventResult.handled;
@@ -507,7 +576,11 @@ Future<(int, String)?> _captureSingleKey(BuildContext context) {
         content: const Text('Press the key to use. Esc cancels.'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
+            onPressed: () {
+              if (popped) return;
+              popped = true;
+              Navigator.of(dialogContext).pop();
+            },
             child: const Text('Cancel'),
           ),
         ],
@@ -523,19 +596,23 @@ Future<GlobalHotkeyChord?> _captureChord(
   required String title,
   required bool macOS,
 }) {
+  var popped = false;
   return showDialog<GlobalHotkeyChord>(
     context: context,
     builder: (dialogContext) => Focus(
       autofocus: true,
       onKeyEvent: (_, event) {
+        if (popped) return KeyEventResult.handled;
         if (event is! KeyDownEvent) return KeyEventResult.handled;
         if (event.logicalKey == LogicalKeyboardKey.escape) {
+          popped = true;
           Navigator.of(dialogContext).pop();
           return KeyEventResult.handled;
         }
         if (isModifierPhysicalKey(event.physicalKey)) {
           return KeyEventResult.handled;
         }
+        popped = true;
         final keyboard = HardwareKeyboard.instance;
         final control = keyboard.isControlPressed;
         final shift = keyboard.isShiftPressed;
@@ -568,7 +645,11 @@ Future<GlobalHotkeyChord?> _captureChord(
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
+            onPressed: () {
+              if (popped) return;
+              popped = true;
+              Navigator.of(dialogContext).pop();
+            },
             child: const Text('Cancel'),
           ),
         ],
@@ -576,6 +657,10 @@ Future<GlobalHotkeyChord?> _captureChord(
     ),
   );
 }
+
+/// How a bound key is shown: the character it types on the current layout,
+/// else the key's name (F-keys, Ctrl, Space…).
+String pushToTalkKeyLabel(KeyEvent event) => formatHotkeyKeyLabel(event);
 
 /// A device picker with a leading "System default" option (empty id).
 class _DeviceDropdown extends StatelessWidget {
@@ -628,6 +713,7 @@ class _DeviceDropdown extends StatelessWidget {
 /// A labelled 0–[max]% slider showing the current percentage.
 class _PercentSlider extends StatelessWidget {
   const _PercentSlider({
+    super.key,
     required this.label,
     required this.value,
     required this.onChanged,

@@ -185,3 +185,68 @@ int accordMyHighestRolePosition({
   }
   return hasAdmin ? kAccordMaxRolePosition : highest;
 }
+
+/// A member's highest role position in [space]: [kAccordMaxRolePosition] for
+/// the space owner, otherwise the highest `position` among their assigned
+/// roles (0 when they hold only `@everyone`). Matches accordserver's
+/// `get_highest_role_position`.
+int accordMemberHighestRolePosition({
+  required AccordSpace? space,
+  required AccordMember? member,
+  required List<AccordRole> roles,
+  required String userId,
+}) {
+  if (space != null && userId.isNotEmpty && space.ownerId == userId) {
+    return kAccordMaxRolePosition;
+  }
+  final roleIds = member?.roles.toSet() ?? const <String>{};
+  var highest = 0;
+  for (final role in roles) {
+    if (roleIds.contains(role.id) && role.position > highest) {
+      highest = role.position;
+    }
+  }
+  return highest;
+}
+
+/// Whether [currentUserId] outranks [targetUserId] in [space]'s role hierarchy
+/// (mirroring accordserver's `require_hierarchy`).
+///
+/// - Acting on oneself always passes hierarchy (permission checks still apply).
+/// - Instance admins bypass hierarchy unless previewing a role.
+/// - Otherwise the actor's highest role position must be strictly greater than
+///   the target's (preventing lateral or upward actions, and protecting the
+///   space owner from non-admins).
+bool accordCanModerateMember({
+  required AccordSpace? space,
+  required AccordMember? selfMember,
+  required AccordMember? targetMember,
+  required List<AccordRole> roles,
+  required String currentUserId,
+  required String targetUserId,
+  bool currentUserIsAdmin = false,
+  String? previewRoleId,
+}) {
+  if (targetUserId.isEmpty) return false;
+  if (currentUserId.isNotEmpty && targetUserId == currentUserId) return true;
+  final previewing = previewRoleId != null;
+  if (!previewing && currentUserIsAdmin) return true;
+  final actorPos = previewing
+      ? roles
+            .where((r) => r.id == previewRoleId)
+            .map((r) => r.position)
+            .fold<int>(0, (a, b) => a > b ? a : b)
+      : accordMemberHighestRolePosition(
+          space: space,
+          member: selfMember,
+          roles: roles,
+          userId: currentUserId,
+        );
+  final targetPos = accordMemberHighestRolePosition(
+    space: space,
+    member: targetMember,
+    roles: roles,
+    userId: targetUserId,
+  );
+  return actorPos > targetPos;
+}

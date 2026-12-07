@@ -5,10 +5,12 @@ import 'package:bonfire/shared/components/section_header.dart';
 import 'package:bonfire/features/authentication/repositories/accord_auth.dart';
 import 'package:bonfire/features/authentication/utils/confirm_logout.dart';
 import 'package:bonfire/features/developer/views/developer_settings_page.dart';
+import 'package:bonfire/features/notifications/services/sound.dart';
 import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:bonfire/features/profiles/views/profiles_page.dart';
 import 'package:bonfire/features/server/controllers/connections.dart';
 import 'package:bonfire/features/settings/views/connections_settings_page.dart';
+import 'package:bonfire/features/settings/views/keybinds_section.dart';
 import 'package:bonfire/features/settings/views/privacy_settings_page.dart';
 import 'package:bonfire/features/settings/views/settings_backup.dart';
 import 'package:bonfire/features/member/utils/member_display.dart';
@@ -20,6 +22,7 @@ import 'package:bonfire/features/user/views/accord_profile_edit.dart';
 import 'package:bonfire/features/authentication/models/app_terms.dart';
 import 'package:bonfire/features/authentication/views/terms_gate.dart';
 import 'package:bonfire/shared/app_info.dart';
+import 'package:bonfire/shared/services/desktop_tray.dart';
 import 'package:bonfire/shared/utils/external_url.dart';
 import 'package:bonfire/shared/utils/rest_result_ext.dart';
 import 'package:bonfire/features/voice/views/voice_settings_screen.dart';
@@ -28,15 +31,18 @@ import 'package:bonfire/theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:universal_platform/universal_platform.dart';
 
-/// Client settings: appearance (theme preset + accent), notifications, account.
+/// Client settings organized into User, App, and System groups.
 ///
 /// Two layouts share the same section widgets:
 ///
-/// * **Narrow** (< [kSettingsWideBreakpoint]) — the original single flat
-///   `ListView` of all eleven sections. Unchanged.
-/// * **Wide** — a left category sidebar (Account / App / System / Advanced)
-///   plus one ordered, width-capped content column. See [_DesktopSettings].
+/// * **Narrow** (< [kSettingsWideBreakpoint]) — single flat `ListView` of
+///   every section, with Keybinds tucked behind a single sub-page entry so
+///   phone touch layouts stay uncluttered.
+/// * **Wide** — a left sidebar of categories grouped under *User settings*,
+///   *App settings* (including Keybinds), and *System*, plus one ordered,
+///   width-capped content column. See [_DesktopSettings].
 class AccordSettingsScreen extends ConsumerWidget {
   const AccordSettingsScreen({super.key});
 
@@ -79,11 +85,15 @@ class AccordSettingsScreen extends ConsumerWidget {
             children: [
               _AppearanceSection(settings: settings, controller: controller),
               const Divider(height: 24),
+              _AccessibilitySection(settings: settings, controller: controller),
+              const Divider(height: 24),
               _NotificationsSection(settings: settings, controller: controller),
               const Divider(height: 24),
               _SoundsSection(settings: settings, controller: controller),
               const Divider(height: 24),
               const _VoiceVideoSection(),
+              const Divider(height: 24),
+              _TextImagesSection(settings: settings, controller: controller),
               const Divider(height: 24),
               _AccountSection(
                 session: session,
@@ -102,6 +112,8 @@ class AccordSettingsScreen extends ConsumerWidget {
                 const Divider(height: 24),
               ],
               const _BackupSection(),
+              const Divider(height: 24),
+              const _KeybindsLinkSection(),
               const Divider(height: 24),
               if (isDeveloperModeAvailable) ...[
                 _DeveloperSection(settings: settings, controller: controller),
@@ -141,17 +153,45 @@ const double kSettingsContentMaxWidth = 760;
 const double _kSidebarWidth = 232;
 const double _kPanePadding = 16;
 
-/// The four sidebar categories the eleven settings sections group into.
-enum SettingsCategory {
-  account('Account', Icons.person_outline),
-  app('App', Icons.tune),
-  system('System', Icons.settings_applications_outlined),
-  advanced('Advanced', Icons.code);
+/// The sidebar's group headings.
+enum SettingsGroup {
+  user('User settings'),
+  app('App settings'),
+  system('System');
 
-  const SettingsCategory(this.label, this.icon);
+  const SettingsGroup(this.label);
+
+  final String label;
+}
+
+/// The sidebar categories the settings sections group into, in sidebar order.
+enum SettingsCategory {
+  account('My Account', Icons.person_outline, SettingsGroup.user),
+  privacy('Privacy & Safety', Icons.shield_outlined, SettingsGroup.user),
+  connections('Connections', Icons.link, SettingsGroup.user),
+  appearance('Appearance', Icons.palette_outlined, SettingsGroup.app),
+  accessibility(
+    'Accessibility',
+    Icons.accessibility_new_outlined,
+    SettingsGroup.app,
+  ),
+  voiceVideo('Voice & Video', Icons.mic_none, SettingsGroup.app),
+  textImages('Text & Images', Icons.image_outlined, SettingsGroup.app),
+  notifications(
+    'Notifications',
+    Icons.notifications_none_outlined,
+    SettingsGroup.app,
+  ),
+  keybinds('Keybinds', Icons.keyboard_outlined, SettingsGroup.app),
+  advanced('Advanced', Icons.code, SettingsGroup.app),
+  system('System', Icons.settings_applications_outlined, SettingsGroup.system),
+  about('About', Icons.info_outline, SettingsGroup.system);
+
+  const SettingsCategory(this.label, this.icon, this.group);
 
   final String label;
   final IconData icon;
+  final SettingsGroup group;
 }
 
 /// Sidebar + content pane. Owns which category is selected.
@@ -185,8 +225,8 @@ class _DesktopSettingsState extends State<_DesktopSettings> {
   }
 }
 
-/// Fixed-width category list, with Log out pinned to the bottom so it stays
-/// reachable from every category.
+/// Fixed-width category list under group headings, with Log out pinned to the
+/// bottom so it stays reachable from every category.
 class _CategorySidebar extends StatelessWidget {
   const _CategorySidebar({
     required this.selected,
@@ -201,6 +241,37 @@ class _CategorySidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = BonfireThemeExtension.of(context);
+    final rows = <Widget>[];
+    SettingsGroup? group;
+    for (final category in SettingsCategory.values) {
+      if (category.group != group) {
+        group = category.group;
+        rows.add(
+          Padding(
+            padding: EdgeInsets.fromLTRB(20, rows.isEmpty ? 4 : 16, 16, 4),
+            child: Text(
+              group.label.toUpperCase(),
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: colors.gray,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.4,
+              ),
+            ),
+          ),
+        );
+      }
+      rows.add(
+        FocusTraversalOrder(
+          key: ValueKey('settings-category-${category.name}'),
+          order: NumericFocusOrder(category.index.toDouble()),
+          child: _SidebarTile(
+            category: category,
+            selected: category == selected,
+            onTap: () => onSelect(category),
+          ),
+        ),
+      );
+    }
     return Material(
       key: const ValueKey('settings-sidebar'),
       color: colors.foreground,
@@ -213,18 +284,7 @@ class _CategorySidebar extends StatelessWidget {
               Expanded(
                 child: ListView(
                   padding: const EdgeInsets.symmetric(vertical: 8),
-                  children: [
-                    for (final category in SettingsCategory.values)
-                      FocusTraversalOrder(
-                        key: ValueKey('settings-category-${category.name}'),
-                        order: NumericFocusOrder(category.index.toDouble()),
-                        child: _SidebarTile(
-                          category: category,
-                          selected: category == selected,
-                          onTap: () => onSelect(category),
-                        ),
-                      ),
-                  ],
+                  children: rows,
                 ),
               ),
               Divider(height: 1, thickness: 1, color: colors.background),
@@ -256,12 +316,13 @@ class _SidebarTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = BonfireThemeExtension.of(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
       child: ListTile(
         dense: true,
+        visualDensity: VisualDensity.compact,
         selected: selected,
         selectedTileColor: colors.primary.withValues(alpha: 0.18),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
         leading: Icon(
           category.icon,
           size: 20,
@@ -303,33 +364,45 @@ class _CategoryPane extends ConsumerWidget {
               .watch(connectionsControllerProvider)
               .hasMultiple,
           onPickServerProfile: () => _pickServerProfile(context, ref),
-          // Connections and Privacy & Data are cards in this same pane, so
-          // their "push a sub-page" tiles would be redundant here.
+          // Connections and Privacy & Safety are categories of their own.
           showSubPageTiles: false,
         ),
-        const ConnectionsScreen(embedded: true),
-        const PrivacySettingsScreen(embedded: true),
-        const _ServerDirectorySection(),
       ],
-      SettingsCategory.app => <Widget>[
+      SettingsCategory.privacy => <Widget>[
+        const PrivacySettingsScreen(embedded: true),
+      ],
+      SettingsCategory.connections => <Widget>[
+        const ConnectionsScreen(embedded: true),
+      ],
+      SettingsCategory.appearance => <Widget>[
         _AppearanceSection(settings: settings, controller: controller),
+      ],
+      SettingsCategory.accessibility => <Widget>[
+        _AccessibilitySection(settings: settings, controller: controller),
+      ],
+      SettingsCategory.voiceVideo => <Widget>[const _VoiceVideoSection()],
+      SettingsCategory.textImages => <Widget>[
+        _TextImagesSection(settings: settings, controller: controller),
+      ],
+      SettingsCategory.notifications => <Widget>[
         _NotificationsSection(settings: settings, controller: controller),
         _SoundsSection(settings: settings, controller: controller),
-        const _VoiceVideoSection(),
       ],
+      SettingsCategory.advanced => <Widget>[
+        // The local MCP server is desktop-only and never in a store build.
+        if (isDeveloperModeAvailable)
+          _DeveloperSection(settings: settings, controller: controller),
+        const _ServerDirectorySection(),
+        const OnboardingHelpSection(),
+      ],
+      SettingsCategory.keybinds => <Widget>[const KeybindsSection()],
       SettingsCategory.system => <Widget>[
         // Store builds update through the store and never expose the GitHub
         // self-updater (#292).
         if (isSelfUpdateEnabled) const _UpdatesSection(),
         const _BackupSection(),
       ],
-      SettingsCategory.advanced => <Widget>[
-        // The local MCP server is desktop-only and never in a store build.
-        if (isDeveloperModeAvailable)
-          _DeveloperSection(settings: settings, controller: controller),
-        const OnboardingHelpSection(),
-        const _AboutSection(),
-      ],
+      SettingsCategory.about => <Widget>[const _AboutSection()],
     };
 
     return SingleChildScrollView(
@@ -359,8 +432,7 @@ class _CategoryPane extends ConsumerWidget {
   }
 }
 
-/// Theme preset chips, accent-colour swatches, compact mode, emoticon
-/// conversion, reduced motion, and the UI scale slider.
+/// Theme preset chips, accent-colour swatches, and compact mode.
 class _AppearanceSection extends StatelessWidget {
   const _AppearanceSection({required this.settings, required this.controller});
 
@@ -417,27 +489,49 @@ class _AppearanceSection extends StatelessWidget {
             ],
           ),
         ),
-        SwitchListTile(
-          title: const Text('Show embeds and link previews'),
-          subtitle: const Text(
-            'Hide previews only for you; message text stays visible',
+        if (isDesktopTraySupported)
+          SwitchListTile(
+            key: const Key('settings-close-to-tray'),
+            title: const Text('Close to system tray'),
+            subtitle: Text(
+              UniversalPlatform.isMacOS
+                  ? 'Closing the window keeps Daccord running in the menu bar; '
+                        'quit with Cmd+Q or from the menu bar icon'
+                  : 'Closing the window keeps Daccord running in the system '
+                        'tray; quit from the tray icon',
+            ),
+            value: settings.closeToTray,
+            onChanged: controller.setCloseToTray,
           ),
-          value: settings.showEmbeds,
-          onChanged: controller.setShowEmbeds,
-        ),
         SwitchListTile(
           title: const Text('Compact mode'),
           subtitle: const Text('Denser message layout (smaller spacing)'),
           value: settings.compactMode,
           onChanged: controller.setCompactMode,
         ),
+      ],
+    );
+  }
+}
+
+/// Reduced motion, UI scale, and colour saturation.
+class _AccessibilitySection extends StatelessWidget {
+  const _AccessibilitySection({
+    required this.settings,
+    required this.controller,
+  });
+
+  final AccordSettings settings;
+  final SettingsController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionHeader('Accessibility'),
         SwitchListTile(
-          title: const Text('Convert emoticons to emoji'),
-          subtitle: const Text('Turn :) and <3 into 🙂 and ❤️ as you send'),
-          value: settings.convertEmoticons,
-          onChanged: controller.setConvertEmoticons,
-        ),
-        SwitchListTile(
+          key: const Key('settings-reduced-motion'),
           title: const Text('Reduced motion'),
           subtitle: const Text('Minimise UI animations'),
           value: settings.reducedMotion,
@@ -452,6 +546,7 @@ class _AppearanceSection extends StatelessWidget {
             ],
           ),
           subtitle: Slider(
+            key: const Key('settings-ui-scale'),
             value: settings.uiScale.clamp(
               AccordSettings.minUiScale,
               AccordSettings.maxUiScale,
@@ -464,6 +559,63 @@ class _AppearanceSection extends StatelessWidget {
             label: '${(settings.uiScale * 100).round()}%',
             onChanged: controller.setUiScale,
           ),
+        ),
+        ListTile(
+          title: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('Saturation'),
+              Text('${(settings.uiSaturation * 100).round()}%'),
+            ],
+          ),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Tone down the colours of the whole app; useful with colour '
+                'sensitivity',
+              ),
+              Slider(
+                key: const Key('settings-saturation'),
+                value: settings.uiSaturation.clamp(0.0, 1.0),
+                divisions: 10,
+                label: '${(settings.uiSaturation * 100).round()}%',
+                onChanged: controller.setUiSaturation,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Link previews and emoticon conversion.
+class _TextImagesSection extends StatelessWidget {
+  const _TextImagesSection({required this.settings, required this.controller});
+
+  final AccordSettings settings;
+  final SettingsController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionHeader('Text & Images'),
+        SwitchListTile(
+          title: const Text('Show embeds and link previews'),
+          subtitle: const Text(
+            'Hide previews only for you; message text stays visible',
+          ),
+          value: settings.showEmbeds,
+          onChanged: controller.setShowEmbeds,
+        ),
+        SwitchListTile(
+          title: const Text('Convert emoticons to emoji'),
+          subtitle: const Text('Turn :) and <3 into 🙂 and ❤️ as you send'),
+          value: settings.convertEmoticons,
+          onChanged: controller.setConvertEmoticons,
         ),
       ],
     );
@@ -519,7 +671,8 @@ class _NotificationsSection extends StatelessWidget {
   }
 }
 
-/// SFX toggle + volume slider.
+/// SFX toggle, volume slider, and one switch per sound, each with a listen
+/// button.
 class _SoundsSection extends StatelessWidget {
   const _SoundsSection({required this.settings, required this.controller});
 
@@ -533,6 +686,7 @@ class _SoundsSection extends StatelessWidget {
       children: [
         SectionHeader('Sounds'),
         SwitchListTile(
+          key: const Key('settings-sounds-enabled'),
           title: const Text('Enable sounds'),
           subtitle: const Text('Play SFX for messages and mentions'),
           value: settings.soundsEnabled,
@@ -550,6 +704,56 @@ class _SoundsSection extends StatelessWidget {
             value: settings.sfxVolume,
             onChanged: settings.soundsEnabled ? controller.setSfxVolume : null,
           ),
+        ),
+        for (final (name, label) in SoundManager.userSounds)
+          SwitchListTile(
+            key: Key('settings-sound-$name'),
+            dense: true,
+            title: Text(label),
+            secondary: IconButton(
+              key: Key('settings-sound-preview-$name'),
+              tooltip: 'Listen',
+              onPressed: settings.soundsEnabled
+                  ? () => soundManager.preview(name)
+                  : null,
+              icon: const Icon(Icons.play_circle_outline, size: 20),
+            ),
+            value: settings.isSoundEnabled(name),
+            onChanged: settings.soundsEnabled
+                ? (on) => controller.setSoundEnabled(name, on)
+                : null,
+          ),
+      ],
+    );
+  }
+}
+
+/// Entry point into the dedicated Keybinds screen on narrow layouts, keeping
+/// the full shortcut editor tucked out of the main phone scroll.
+class _KeybindsLinkSection extends StatelessWidget {
+  const _KeybindsLinkSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = BonfireThemeExtension.of(context);
+    final platform = Theme.of(context).platform;
+    final isTouchPlatform =
+        platform == TargetPlatform.iOS || platform == TargetPlatform.android;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SectionHeader('Keybinds'),
+        ListTile(
+          key: const Key('settings-keybinds-tile'),
+          leading: Icon(Icons.keyboard_outlined, color: colors.dirtyWhite),
+          title: const Text('Keybinds'),
+          subtitle: Text(
+            isTouchPlatform
+                ? 'External keyboard shortcuts and custom bindings'
+                : 'Keyboard shortcuts and custom bindings',
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => showKeybindsSettings(context),
         ),
       ],
     );
