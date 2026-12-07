@@ -19,6 +19,9 @@ String? _homeDomainFromState(AccordAuthState s) =>
 bool _isAdminFromState(AccordAuthState s) =>
     s is AccordAuthLoggedIn && s.session.isAdmin;
 
+bool _isGuestFromState(AccordAuthState s) =>
+    s is AccordAuthLoggedIn && s.session.isGuest;
+
 /// Active client and session access for widgets.
 /// Use `watch*` in builds and `read*` in callbacks.
 extension AccordClientWidgetRef on WidgetRef {
@@ -44,6 +47,9 @@ extension AccordClientWidgetRef on WidgetRef {
 
   bool watchIsAdmin() => watch(accordAuthProvider.select(_isAdminFromState));
   bool readIsAdmin() => read(accordAuthProvider.select(_isAdminFromState));
+
+  bool watchIsGuest() => watch(accordAuthProvider.select(_isGuestFromState));
+  bool readIsGuest() => read(accordAuthProvider.select(_isGuestFromState));
 }
 
 /// Client access for provider/notifier `Ref` contexts.

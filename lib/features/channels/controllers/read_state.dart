@@ -186,6 +186,13 @@ class ReadStateController extends _$ReadStateController {
   final _readBefore = <String, String>{};
   final _retries = <String, Timer>{};
   final _mentionIds = <String, Set<String>>{};
+  final _spaceIds = <String, String>{};
+  final _epochs = <String, int>{};
+
+  /// Channels the user marked unread while viewing them: automatic reads
+  /// (the open pane, incoming messages) leave them alone until [releaseHold]
+  /// or an explicit read.
+  final _held = <String>{};
 
   @override
   ReadStateSnapshot build(String serverKey) {
@@ -223,6 +230,7 @@ class ReadStateController extends _$ReadStateController {
     String? messageId,
   }) {
     if (channelId.isEmpty) return;
+    if (spaceId != null && spaceId.isNotEmpty) _spaceIds[channelId] = spaceId;
     if (messageId != null) {
       _advance(_latest, channelId, messageId);
       if (_atOrBefore(messageId, _readThrough[channelId])) return;
@@ -264,6 +272,11 @@ class ReadStateController extends _$ReadStateController {
     );
     final existing = state.entries[channelId];
     if (existing == null) return;
+    if (position != null &&
+        existing.lastReadMessageId != null &&
+        _atOrBefore(position, existing.lastReadMessageId)) {
+      return;
+    }
     final entries = Map<String, ReadEntry>.from(state.entries);
     final latest = existing.lastMessageId ?? _latest[channelId];
     if (position != null &&
@@ -295,12 +308,122 @@ class ReadStateController extends _$ReadStateController {
   /// Optimistic local read plus a serialized, coalesced server acknowledgement.
   /// Failed requests remain queued and are retried; they are never considered
   /// synced just because the local badge disappeared.
-  void acknowledge(AccordClient? client, String channelId, String? messageId) {
+  ///
+  /// Automatic reads are ignored while [channelId] is held unread; pass
+  /// [releaseHold] `true` for an explicit user "Mark as read" action.
+  void acknowledge(
+    AccordClient? client,
+    String channelId,
+    String? messageId, {
+    bool releaseHold = false,
+  }) {
+    if (releaseHold) {
+      _held.remove(channelId);
+    } else if (_held.contains(channelId)) {
+      return;
+    }
     markRead(channelId, messageId: messageId);
     if (messageId == null || messageId.isEmpty) return;
     if (_atOrBefore(messageId, _syncedThrough[channelId])) return;
     _advance(_pending, channelId, messageId);
     if (client != null) unawaited(_flush(client, channelId));
+  }
+
+  /// Marks [channelId] unread from after [lastReadMessageId] (`'0'` = the
+  /// whole channel) locally and, via a `manual: true` ack, on the server and
+  /// other sessions. Holds [channelId] unread until [releaseHold] or an
+  /// explicit read so the open pane does not immediately acknowledge it back.
+  ///
+  /// Older servers that ignore `manual: true` or reject backward cursors still
+  /// retain the local unread state without scheduling endless retries.
+  Future<bool> markUnreadFrom(
+    AccordClient? client,
+    String channelId,
+    String lastReadMessageId, {
+    String? spaceId,
+    String? latestMessageId,
+  }) async {
+    if (channelId.isEmpty || lastReadMessageId.isEmpty) return false;
+    _held.add(channelId);
+    _pending.remove(channelId);
+    _retries.remove(channelId)?.cancel();
+    if (latestMessageId != null && latestMessageId.isNotEmpty) {
+      _advance(_latest, channelId, latestMessageId);
+    }
+    _rewind(channelId, lastReadMessageId, spaceId: spaceId);
+    if (client == null) return false;
+    try {
+      final result = await client.channels.ack(
+        channelId,
+        lastReadMessageId,
+        manual: true,
+      );
+      return result.ok && result.statusCode >= 200 && result.statusCode < 300;
+    } catch (error) {
+      debugPrint('Failed to mark channel $channelId unread: $error');
+      return false;
+    }
+  }
+
+  /// Applies a manual mark-unread echoed from another session. Pass [hold]
+  /// `true` when [channelId] is currently visible on screen so the open pane
+  /// does not immediately acknowledge it back.
+  void applyRemoteUnread(
+    String channelId,
+    String messageId, {
+    String? spaceId,
+    String? lastMessageId,
+    int? mentions,
+    bool hold = false,
+  }) {
+    if (channelId.isEmpty || messageId.isEmpty) return;
+    _pending.remove(channelId);
+    _retries.remove(channelId)?.cancel();
+    if (hold) _held.add(channelId);
+    if (lastMessageId != null && lastMessageId.isNotEmpty) {
+      _advance(_latest, channelId, lastMessageId);
+    }
+    _rewind(channelId, messageId, spaceId: spaceId, mentions: mentions);
+  }
+
+  /// Allows automatic reads of [channelId] to advance again.
+  void releaseHold(String channelId) => _held.remove(channelId);
+
+  /// Whether [channelId] is currently held unread after a manual mark-unread.
+  bool isHeld(String channelId) => _held.contains(channelId);
+
+  void _rewind(
+    String channelId,
+    String position, {
+    String? spaceId,
+    int? mentions,
+  }) {
+    _epochs[channelId] = (_epochs[channelId] ?? 0) + 1;
+    _readBefore.remove(channelId);
+    _readThrough[channelId] = position;
+    _syncedThrough[channelId] = position;
+    _mentionIds.remove(channelId);
+    final entries = Map<String, ReadEntry>.from(state.entries);
+    final existing = entries[channelId];
+    final resolvedSpaceId = (spaceId != null && spaceId.isNotEmpty)
+        ? spaceId
+        : (existing?.spaceId ?? _spaceIds[channelId]);
+    if (resolvedSpaceId != null && resolvedSpaceId.isNotEmpty) {
+      _spaceIds[channelId] = resolvedSpaceId;
+    }
+    final latest = _latest[channelId];
+    if (latest != null && _atOrBefore(latest, position)) {
+      entries.remove(channelId);
+    } else {
+      entries[channelId] = ReadEntry(
+        channelId: channelId,
+        spaceId: resolvedSpaceId,
+        mentions: mentions ?? existing?.mentions ?? 0,
+        lastMessageId: latest,
+        lastReadMessageId: position,
+      );
+    }
+    state = ReadStateSnapshot(entries: entries);
   }
 
   void retryPending(AccordClient client) {
@@ -320,8 +443,9 @@ class ReadStateController extends _$ReadStateController {
           _pending.remove(channelId);
           break;
         }
+        final epoch = _epochs[channelId] ?? 0;
         final result = await client.channels.ack(channelId, position);
-        if (!ref.mounted) return;
+        if (!ref.mounted || (_epochs[channelId] ?? 0) != epoch) return;
         if (!result.ok || result.statusCode < 200 || result.statusCode >= 300) {
           debugPrint(
             'Failed to acknowledge channel $channelId: ${result.error}',
@@ -335,7 +459,9 @@ class ReadStateController extends _$ReadStateController {
       debugPrint('Failed to acknowledge channel $channelId: $error');
     } finally {
       _sending.remove(channelId);
-      if (ref.mounted && _pending.containsKey(channelId)) {
+      if (ref.mounted &&
+          _pending.containsKey(channelId) &&
+          !_held.contains(channelId)) {
         _retries[channelId] = Timer(const Duration(seconds: 5), () {
           if (ref.mounted) unawaited(_flush(client, channelId));
         });
@@ -350,6 +476,9 @@ class ReadStateController extends _$ReadStateController {
     for (final entry in unread) {
       final id = entry.channelId;
       if (id.isEmpty) continue;
+      if (entry.spaceId != null && entry.spaceId!.isNotEmpty) {
+        _spaceIds[id] = entry.spaceId!;
+      }
       final last = entry.lastMessageId;
       final read = entry.lastReadMessageId;
       if (last != null) {
@@ -357,8 +486,13 @@ class ReadStateController extends _$ReadStateController {
         _advance(_received, id, last);
       }
       if (read != null) {
-        _advance(_readThrough, id, read);
-        _advance(_syncedThrough, id, read);
+        if (!_pending.containsKey(id) && !_sending.contains(id)) {
+          _readThrough[id] = read;
+          _syncedThrough[id] = read;
+        } else {
+          _advance(_readThrough, id, read);
+          _advance(_syncedThrough, id, read);
+        }
         unawaited(
           dismissReadNotifications(
             serverKey: serverKey,

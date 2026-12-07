@@ -169,6 +169,18 @@ class SettingsController extends _$SettingsController {
   void setVoiceRelayOnly(bool enabled) =>
       _update(state.copyWith(voiceRelayOnly: enabled));
 
+  void setVoiceNoiseSuppression(bool enabled) =>
+      _update(state.copyWith(voiceNoiseSuppression: enabled));
+
+  void setVoiceEchoCancellation(bool enabled) =>
+      _update(state.copyWith(voiceEchoCancellation: enabled));
+
+  void setVoiceAutoGainControl(bool enabled) =>
+      _update(state.copyWith(voiceAutoGainControl: enabled));
+
+  void setVoiceHighQualityAudio(bool enabled) =>
+      _update(state.copyWith(voiceHighQualityAudio: enabled));
+
   void setInputVolume(int volume) =>
       _update(state.copyWith(inputVolume: volume.clamp(0, 200)));
 
@@ -231,6 +243,20 @@ class SettingsController extends _$SettingsController {
 
   void setReducedMotion(bool enabled) =>
       _update(state.copyWith(reducedMotion: enabled));
+
+  void setUiSaturation(double value) =>
+      _update(state.copyWith(uiSaturation: value.clamp(0.0, 1.0).toDouble()));
+
+  /// Switches one named sound on or off (see `SoundManager.userSounds`).
+  void setSoundEnabled(String name, bool enabled) {
+    final disabled = {...state.disabledSounds};
+    if (enabled) {
+      disabled.remove(name);
+    } else {
+      disabled.add(name);
+    }
+    _update(state.copyWith(disabledSounds: disabled.toList()..sort()));
+  }
 
   void setUiScale(double scale) => _update(
     state.copyWith(

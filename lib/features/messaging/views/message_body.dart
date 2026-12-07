@@ -4,8 +4,9 @@ import 'package:bonfire/features/messaging/views/box/accord_message_content.dart
 import 'package:bonfire/shared/utils/style/markdown/stylesheet.dart';
 import 'package:flutter/material.dart';
 
-/// System join text uses the resolved author name as literal text, so names
-/// cannot become Markdown links or mentions. Regular messages keep Markdown.
+/// System text (member joins, pins) uses the resolved author name as literal
+/// text, so names cannot become Markdown links or mentions. Regular messages
+/// keep Markdown.
 class MessageBody extends StatelessWidget {
   const MessageBody({
     super.key,
@@ -21,7 +22,7 @@ class MessageBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final content = accordMessageText(message, authorName: authorName);
-    if (message.type == 'member_join') {
+    if (isSystemMessage(message)) {
       return Text(content, style: getMarkdownStyleSheet(context).paragraph);
     }
     return AccordMessageContent(content: content, spaceId: spaceId);
