@@ -27,6 +27,7 @@ import 'package:bonfire/shared/app_info.dart';
 import 'package:bonfire/shared/utils/in_app_links.dart';
 import 'package:bonfire/shared/components/app_lifecycle_ticker_mode.dart';
 import 'package:bonfire/shared/components/app_shell.dart';
+import 'package:bonfire/shared/services/desktop_tray.dart';
 import 'package:bonfire/shared/utils/rest_result_ext.dart';
 import 'package:bonfire/shared/utils/desktop_window.dart';
 import 'package:bonfire/theme/app_theme.dart';
@@ -151,6 +152,11 @@ Future<void> _initBackgroundServices() async {
   } catch (e, st) {
     debugPrint('soundManager.init failed: $e\n$st');
   }
+  try {
+    await setupDesktopTray();
+  } catch (e, st) {
+    debugPrint('setupDesktopTray failed: $e\n$st');
+  }
 }
 
 /// flutter_webrtc throws an uncaught `PlatformException("No active stream to
@@ -269,6 +275,8 @@ class _MainWindowState extends ConsumerState<MainWindow> {
   void _handleUri(Uri uri) {
     final parsed = ServerUri.parseDeepLink(uri.toString());
     if (parsed == null) return;
+    // Opening a daccord:// link restores a tray-hidden desktop window.
+    unawaited(restoreDesktopWindow());
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       switch (parsed.route) {
@@ -475,6 +483,9 @@ class _MainWindowState extends ConsumerState<MainWindow> {
     // Keep the desktop taskbar/dock unread badge alive so it tracks unread
     // state live, including while the window is minimised (no-op on web/mobile).
     ref.watch(taskbarBadgeControllerProvider);
+    // Keep the desktop system tray / menu bar controller alive so close-to-tray
+    // and voice quick-toggles stay in sync (no-op on web/mobile).
+    ref.watch(desktopTrayControllerProvider);
     soundManager.enabled = settings.soundsEnabled;
     soundManager.volume = settings.sfxVolume;
     soundManager.disabledSounds = settings.disabledSounds.toSet();
