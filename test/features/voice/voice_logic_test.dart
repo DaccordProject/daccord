@@ -29,6 +29,32 @@ void main() {
     });
   });
 
+  group('voiceAudioCaptureOptions', () {
+    test('enables high-pass filter and disables typing-noise detection', () {
+      final options = voiceAudioCaptureOptions(deviceId: 'mic-1');
+      expect(options.deviceId, 'mic-1');
+      expect(options.highPassFilter, isTrue);
+      expect(options.typingNoiseDetection, isFalse);
+
+      final defaultOptions = voiceAudioCaptureOptions(deviceId: '');
+      expect(defaultOptions.deviceId, isNull);
+      expect(defaultOptions.highPassFilter, isTrue);
+      expect(defaultOptions.typingNoiseDetection, isFalse);
+
+      final optional =
+          defaultOptions.toMediaConstraintsMap()['optional']
+              as List<Map<String, dynamic>>;
+      expect(
+        optional.any((m) => m['googHighpassFilter'] == true),
+        isTrue,
+      );
+      expect(
+        optional.any((m) => m['googTypingNoiseDetection'] == false),
+        isTrue,
+      );
+    });
+  });
+
   group('shouldAutoReconnect', () {
     test('reconnects on an unintentional drop while connected, once', () {
       expect(
@@ -169,6 +195,79 @@ void main() {
 
     test('an empty reason still reads as a mic failure', () {
       expect(describeMicFailure(''), 'Microphone unavailable');
+    });
+  });
+
+  group('resolveSpotlightIndex', () {
+    test('keys selection by (userId, isScreen) rather than userId alone', () {
+      final tiles = <SpotlightKey>[
+        (userId: 'u1', isScreen: false),
+        (userId: 'u2', isScreen: false),
+        (userId: 'u2', isScreen: true),
+      ];
+
+      expect(
+        resolveSpotlightIndex(
+          tiles,
+          spotlight: (userId: 'u2', isScreen: true),
+          myId: 'u1',
+        ),
+        2,
+      );
+      expect(
+        resolveSpotlightIndex(
+          tiles,
+          spotlight: (userId: 'u2', isScreen: false),
+          myId: 'u1',
+        ),
+        1,
+      );
+    });
+
+    test('pinned screen share does not fall back to that user\'s camera', () {
+      final tiles = <SpotlightKey>[
+        (userId: 'u1', isScreen: false),
+        (userId: 'u2', isScreen: false),
+      ];
+
+      expect(
+        resolveSpotlightIndex(
+          tiles,
+          spotlight: (userId: 'u2', isScreen: true),
+          myId: 'u1',
+        ),
+        -1,
+      );
+    });
+
+    test('prioritizes remote screen shares over the local user\'s own', () {
+      final tiles = <SpotlightKey>[
+        (userId: 'me', isScreen: false),
+        (userId: 'me', isScreen: true),
+        (userId: 'peer', isScreen: false),
+        (userId: 'peer', isScreen: true),
+      ];
+
+      expect(resolveSpotlightIndex(tiles, myId: 'me'), 3);
+    });
+
+    test('falls back to local screen share when no remote user shares', () {
+      final tiles = <SpotlightKey>[
+        (userId: 'me', isScreen: false),
+        (userId: 'me', isScreen: true),
+        (userId: 'peer', isScreen: false),
+      ];
+
+      expect(resolveSpotlightIndex(tiles, myId: 'me'), 1);
+    });
+
+    test('returns -1 when no screen share is active and nothing is pinned', () {
+      final tiles = <SpotlightKey>[
+        (userId: 'me', isScreen: false),
+        (userId: 'peer', isScreen: false),
+      ];
+
+      expect(resolveSpotlightIndex(tiles, myId: 'me'), -1);
     });
   });
 }

@@ -39,6 +39,8 @@ import 'package:bonfire/features/messaging/utils/composer_input.dart';
 import 'package:bonfire/features/messaging/utils/dropped_entity.dart';
 import 'package:bonfire/features/messaging/utils/emoji_catalog.dart';
 import 'package:bonfire/features/messaging/views/box/accord_embed_box.dart';
+import 'package:bonfire/features/messaging/views/box/accord_markdown_box.dart'
+    show MessageTextMenuScope;
 import 'package:bonfire/features/messaging/utils/message_display.dart';
 import 'package:bonfire/features/messaging/views/message_body.dart';
 import 'package:bonfire/features/messaging/views/emoji_picker.dart';

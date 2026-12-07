@@ -4,6 +4,7 @@ library;
 
 import 'package:bonfire/features/voice/services/voice_session.dart'
     show VoiceSessionState;
+import 'package:livekit_client/livekit_client.dart' show AudioCaptureOptions;
 
 /// Converts a 0–200% volume preference into a WebRTC gain multiplier (0.0–2.0),
 /// clamping out-of-range input. LiveKit has no per-track volume, so gain is
@@ -16,6 +17,21 @@ double voiceGain(num volumePercent) =>
 /// expect).
 String? normalizeDeviceId(String? deviceId) =>
     (deviceId == null || deviceId.isEmpty) ? null : deviceId;
+
+/// Microphone capture options shared across initial join, unmute, and device
+/// switching.
+///
+/// Enables the high-pass filter to trim sub-voice rumble and disables
+/// WebRTC's typing-noise detection, which ducks and chops speech on keystrokes
+/// while the noise suppressor already handles key clicks. Both map to optional
+/// WebRTC constraints, so platforms that do not expose them ignore them
+/// cleanly.
+AudioCaptureOptions voiceAudioCaptureOptions({String? deviceId}) =>
+    AudioCaptureOptions(
+      deviceId: normalizeDeviceId(deviceId),
+      highPassFilter: true,
+      typingNoiseDetection: false,
+    );
 
 /// Frame rate used for a screen share when the caller doesn't pass one.
 /// Matches `AccordSettings.defaultScreenShareFps`.
@@ -93,4 +109,30 @@ String describeMicFailure(Object error) {
   return reason.isEmpty
       ? 'Microphone unavailable'
       : 'Microphone unavailable: $reason';
+}
+
+/// Identifies a tile in the voice video grid by participant and track kind
+/// (`isScreen: false` for camera/avatar, `isScreen: true` for screen share),
+/// because one user can have both tiles visible simultaneously.
+typedef SpotlightKey = ({String userId, bool isScreen});
+
+/// Returns the index in [tiles] that should be spotlighted, or `-1` when no
+/// tile should be spotlighted (so the plain grid is used).
+///
+/// When [spotlight] is set, matches both `userId` and `isScreen` so selecting a
+/// participant's screen share does not match their camera/avatar tile. When
+/// [spotlight] is null, prioritizes a remote participant's screen share
+/// (`userId != myId`) over [myId]'s own screen share.
+int resolveSpotlightIndex(
+  List<SpotlightKey> tiles, {
+  SpotlightKey? spotlight,
+  String? myId,
+}) {
+  if (spotlight != null) {
+    return tiles.indexWhere((t) => t == spotlight);
+  }
+  final remoteScreen = tiles.indexWhere((t) => t.isScreen && t.userId != myId);
+  return remoteScreen >= 0
+      ? remoteScreen
+      : tiles.indexWhere((t) => t.isScreen);
 }

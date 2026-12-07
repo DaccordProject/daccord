@@ -35,6 +35,12 @@ class AuthCredentialsFields extends StatelessWidget {
     required this.usernameController,
     required this.passwordController,
     required this.displayNameController,
+    this.inviteCodeController,
+    this.inviteCodeFocusNode,
+    this.showInviteCodeField = false,
+    this.inviteCodeRequired = false,
+    this.onRevealInviteCode,
+    this.registrationClosed = false,
     required this.tosAvailability,
     required this.tosAccepted,
     required this.onTosChanged,
@@ -54,6 +60,19 @@ class AuthCredentialsFields extends StatelessWidget {
   final TextEditingController usernameController;
   final TextEditingController passwordController;
   final TextEditingController displayNameController;
+
+  /// Optional invite code input shown in register mode when invited, when the
+  /// server reports `registration_policy == "invite_only"`, or when revealed
+  /// manually / after an invite-required error.
+  final TextEditingController? inviteCodeController;
+  final FocusNode? inviteCodeFocusNode;
+  final bool showInviteCodeField;
+  final bool inviteCodeRequired;
+  final VoidCallback? onRevealInviteCode;
+
+  /// Disables the Register tab when the server reports
+  /// `registration_policy == "closed"`.
+  final bool registrationClosed;
 
   /// ToS gate, shown only in register mode: the checkbox when the server
   /// advertises terms, a note when the fetch failed and we can't tell.
@@ -83,6 +102,7 @@ class AuthCredentialsFields extends StatelessWidget {
         AuthModeToggle(
           mode: mode,
           onModeChanged: enabled ? onModeChanged : null,
+          allowRegister: !registrationClosed,
         ),
         const SizedBox(height: 16),
         if (serverController != null) ...[
@@ -119,6 +139,31 @@ class AuthCredentialsFields extends StatelessWidget {
             label: 'Display name (optional)',
             enabled: enabled,
           ),
+          if (inviteCodeController != null) ...[
+            if (showInviteCodeField) ...[
+              const SizedBox(height: 12),
+              AuthField(
+                controller: inviteCodeController!,
+                focusNode: inviteCodeFocusNode,
+                label: inviteCodeRequired
+                    ? 'Invite code'
+                    : 'Invite code (optional)',
+                hint: 'Paste invite code or link',
+                enabled: enabled,
+                onSubmitted: (_) => onSubmit(),
+              ),
+            ] else if (onRevealInviteCode != null) ...[
+              const SizedBox(height: 4),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: enabled ? onRevealInviteCode : null,
+                  icon: const Icon(Icons.vpn_key_outlined, size: 16),
+                  label: const Text('Have an invite code?'),
+                ),
+              ),
+            ],
+          ],
           if (tosAvailability == TosAvailability.advertised) ...[
             const SizedBox(height: 4),
             Row(
@@ -166,40 +211,54 @@ class AuthCredentialsFields extends StatelessWidget {
 }
 
 /// The Sign in / Register pill toggle. A null [onModeChanged] disables it.
+/// Setting [allowRegister] to false disables the Register tab (e.g. when a
+/// server advertises `registration_policy == "closed"`).
 class AuthModeToggle extends StatelessWidget {
   const AuthModeToggle({
     super.key,
     required this.mode,
     required this.onModeChanged,
+    this.allowRegister = true,
   });
 
   final AuthMode mode;
   final ValueChanged<AuthMode>? onModeChanged;
+  final bool allowRegister;
 
   @override
   Widget build(BuildContext context) {
     final colors = BonfireThemeExtension.of(context);
-    Widget tab(String label, AuthMode value) {
+    Widget tab(String label, AuthMode value, {bool disabled = false}) {
       final selected = mode == value;
-      return Expanded(
-        child: GestureDetector(
-          onTap: onModeChanged == null ? null : () => onModeChanged!(value),
-          child: Container(
-            margin: const EdgeInsets.all(4),
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            decoration: BoxDecoration(
-              color: selected ? colors.primary : Colors.transparent,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              label,
-              style: Theme.of(context).textTheme.titleSmall!.copyWith(
-                color: selected ? Colors.white : colors.dirtyWhite,
-              ),
-            ),
+      final content = Container(
+        margin: const EdgeInsets.all(4),
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          color: selected ? colors.primary : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.titleSmall!.copyWith(
+            color: disabled
+                ? colors.gray
+                : (selected ? Colors.white : colors.dirtyWhite),
           ),
         ),
+      );
+      return Expanded(
+        child: disabled
+            ? Tooltip(
+                message: 'Registration is closed on this server',
+                child: content,
+              )
+            : GestureDetector(
+                onTap: onModeChanged == null
+                    ? null
+                    : () => onModeChanged!(value),
+                child: content,
+              ),
       );
     }
 
@@ -211,7 +270,7 @@ class AuthModeToggle extends StatelessWidget {
       child: Row(
         children: [
           tab('Sign In', AuthMode.signIn),
-          tab('Register', AuthMode.register),
+          tab('Register', AuthMode.register, disabled: !allowRegister),
         ],
       ),
     );
@@ -225,6 +284,7 @@ class AuthField extends StatelessWidget {
     required this.controller,
     required this.label,
     this.hint,
+    this.focusNode,
     this.obscureText = false,
     this.enabled = true,
     this.keyboardType,
@@ -235,6 +295,7 @@ class AuthField extends StatelessWidget {
   final TextEditingController controller;
   final String label;
   final String? hint;
+  final FocusNode? focusNode;
   final bool obscureText;
   final bool enabled;
   final TextInputType? keyboardType;
@@ -246,6 +307,7 @@ class AuthField extends StatelessWidget {
     final colors = BonfireThemeExtension.of(context);
     return TextField(
       controller: controller,
+      focusNode: focusNode,
       obscureText: obscureText,
       enabled: enabled,
       keyboardType: keyboardType,
