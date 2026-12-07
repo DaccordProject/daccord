@@ -2,6 +2,7 @@ import 'package:accordkit/accordkit.dart';
 import 'package:bonfire/features/member/utils/member_display.dart';
 import 'package:bonfire/features/messaging/utils/composer_input.dart';
 import 'package:bonfire/features/messaging/views/message_media_gate.dart';
+import 'package:bonfire/shared/utils/in_app_links.dart';
 import 'package:bonfire/theme/theme.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dart_markdown/dart_markdown.dart' as md;
@@ -42,6 +43,7 @@ class AccordMarkupContext {
 List<md.Syntax> accordMarkupSyntaxes([
   AccordMarkupContext ctx = const AccordMarkupContext(),
 ]) => [
+  _DeepLinkSyntax(),
   _SpoilerSyntax(),
   _UnderlineSyntax(),
   _EmojiSyntax(ctx),
@@ -66,6 +68,33 @@ List<MarkdownElementBuilder> accordMarkupBuilders({
 // ---------------------------------------------------------------------------
 // Syntaxes
 // ---------------------------------------------------------------------------
+
+/// A bare `daccord://navigate/…` link (e.g. a pasted message or channel link)
+/// → a regular link. Standard autolinking only knows http(s)/www; tapping it
+/// opens the destination inside the app via [InAppLinks].
+class _DeepLinkSyntax extends md.InlineSyntax {
+  _DeepLinkSyntax() : super(_pattern);
+
+  static final _pattern = RegExp(r'daccord://[^\s<>()\[\]]+');
+  static final _trailingPunctuation = RegExp(r'[.,;:!?]+$');
+
+  @override
+  md.InlineObject? parse(md.InlineParser parser, Match match) {
+    final pos = parser.position;
+    if (pos > 0 && isMentionWordChar(parser.charAt(pos - 1))) return null;
+    final candidate = match[0]!.replaceFirst(_trailingPunctuation, '');
+    if (!InAppLinks.isNavigationLink(candidate)) return null;
+    final span = parser.consumeBy(candidate.length).first;
+    final content = md.Text.fromSpan(span);
+    return md.InlineElement(
+      'autolinkExtension',
+      children: [content],
+      start: content.start,
+      end: content.end,
+      attributes: {'destination': span.text},
+    );
+  }
+}
 
 /// `||text||` → an `accordSpoiler` element carrying the hidden text.
 class _SpoilerSyntax extends md.InlineSyntax {

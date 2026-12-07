@@ -457,6 +457,9 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
         widget.onUserContextMenu != null &&
         (widget.author?.user != null || widget.authorUser != null);
     void openPopout() => _openPopout(message.authorId);
+    final isGuest = ref.watchIsGuest();
+    final canForward = isMessageForwardable(message, isGuest: isGuest);
+    final linkSpaceId = message.id.isNotEmpty ? widget.spaceId : null;
     // Hover actions are mouse-driven and have no affordance on touch, where
     // `Opacity` would still reserve their width and squeeze the message content
     // into a narrow column. Omit them on mobile so the content uses the full
@@ -472,6 +475,10 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
             onReact: () => _openReactionPicker(message.id),
             onReply: widget.onReply,
             onThread: () => _openThread(message),
+            onForward: canForward ? () => _forward(message) : null,
+            onCopyLink: linkSpaceId != null
+                ? () => _copyMessageLink(linkSpaceId, message)
+                : null,
             canEdit: widget.isOwn,
             canDelete: widget.isOwn || widget.canManageMessages,
             canPin: widget.canManageMessages,
@@ -655,6 +662,43 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
     onUserContextMenu: widget.onUserContextMenu,
   );
 
+  /// Copies a `daccord://navigate/…` link for [message] in [spaceId].
+  void _copyMessageLink(String spaceId, AccordMessage message) {
+    Clipboard.setData(
+      ClipboardData(
+        text: messageLink(
+          spaceId: spaceId,
+          channelId: widget.channelId,
+          messageId: message.id,
+        ),
+      ),
+    );
+    showInfoSnack(context, 'Message link copied');
+  }
+
+  /// Forwards [message] to another permitted channel or direct message.
+  void _forward(AccordMessage message) {
+    final spaceId = widget.spaceId;
+    final serverKey = ref.readActiveServerKey() ?? '';
+    final channelName = spaceId == null
+        ? null
+        : ref
+              .read(accordChannelsControllerProvider(serverKey, spaceId))
+              ?.firstWhereOrNull((c) => c.id == widget.channelId)
+              ?.name;
+    showForwardMessageDialog(
+      context,
+      message: message,
+      authorName: _authorName,
+      sourceLabel: channelName != null && channelName.isNotEmpty
+          ? '#$channelName'
+          : spaceId == null
+          ? 'a direct message'
+          : 'a channel',
+      spaceId: spaceId,
+    );
+  }
+
   /// Reports [message]. Available in DMs too, where [_MessageRow.spaceId] is
   /// null: the dialog then files an account-level report and offers to block
   /// the author, rather than the action disappearing (#290).
@@ -681,6 +725,10 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
     if (_editing) return;
     final canDelete = widget.isOwn || widget.canManageMessages;
     final canReport = !widget.isOwn;
+    final canForward = isMessageForwardable(
+      message,
+      isGuest: ref.readIsGuest(),
+    );
     final entries = <AccordMenuEntry>[
       AccordMenuEntry(
         label: 'Add reaction',
@@ -697,6 +745,18 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
         icon: Icons.forum_outlined,
         onSelected: () => _openThread(message),
       ),
+      if (canForward)
+        AccordMenuEntry(
+          label: 'Forward',
+          icon: Icons.shortcut,
+          onSelected: () => _forward(message),
+        ),
+      if (widget.spaceId case final spaceId? when message.id.isNotEmpty)
+        AccordMenuEntry(
+          label: 'Copy message link',
+          icon: Icons.link,
+          onSelected: () => _copyMessageLink(spaceId, message),
+        ),
       ...buildMessageActionEntries(
         content: accordMessageText(message, authorName: _authorName),
         canEdit: widget.isOwn,

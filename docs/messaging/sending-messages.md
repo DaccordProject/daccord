@@ -88,3 +88,17 @@ opening message history. Player behavior follows the
 Author/moderator suppression, angle-bracket link exclusion and asynchronous
 unfurl permission/federation behavior still require server support (#352).
 The client respects a suppression flag when supplied by the server.
+
+## Forwarding and Message Links
+
+- **Forward** (message menu) posts a quoted copy of a message to another space
+  channel where you have permission to send messages, or to a direct message,
+  optionally preceded by your own comment. Read-only, archived, and hidden
+  channels are excluded. Messages from end-to-end encrypted private chats can
+  only be forwarded to other encrypted private chats (never to plaintext space
+  channels), and encrypted attachments are never re-uploaded. Undecryptable
+  messages and guest sessions cannot forward.
+- **Copy message link** (space messages) copies a `daccord://navigate/…` link.
+  Pasted in a message, `daccord://navigate/…` message and channel links become
+  clickable and open the destination inside the app on desktop, mobile, and
+  web.
