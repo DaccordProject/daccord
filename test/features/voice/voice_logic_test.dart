@@ -171,4 +171,77 @@ void main() {
       expect(describeMicFailure(''), 'Microphone unavailable');
     });
   });
+
+  group('resolveSpotlightIndex', () {
+    test('keys selection by (userId, isScreen) rather than userId alone', () {
+      final tiles = <SpotlightKey>[
+        (userId: 'u1', isScreen: false),
+        (userId: 'u2', isScreen: false),
+        (userId: 'u2', isScreen: true),
+      ];
+
+      expect(
+        resolveSpotlightIndex(
+          tiles,
+          spotlight: (userId: 'u2', isScreen: true),
+          myId: 'u1',
+        ),
+        2,
+      );
+      expect(
+        resolveSpotlightIndex(
+          tiles,
+          spotlight: (userId: 'u2', isScreen: false),
+          myId: 'u1',
+        ),
+        1,
+      );
+    });
+
+    test('pinned screen share does not fall back to that user\'s camera', () {
+      final tiles = <SpotlightKey>[
+        (userId: 'u1', isScreen: false),
+        (userId: 'u2', isScreen: false),
+      ];
+
+      expect(
+        resolveSpotlightIndex(
+          tiles,
+          spotlight: (userId: 'u2', isScreen: true),
+          myId: 'u1',
+        ),
+        -1,
+      );
+    });
+
+    test('prioritizes remote screen shares over the local user\'s own', () {
+      final tiles = <SpotlightKey>[
+        (userId: 'me', isScreen: false),
+        (userId: 'me', isScreen: true),
+        (userId: 'peer', isScreen: false),
+        (userId: 'peer', isScreen: true),
+      ];
+
+      expect(resolveSpotlightIndex(tiles, myId: 'me'), 3);
+    });
+
+    test('falls back to local screen share when no remote user shares', () {
+      final tiles = <SpotlightKey>[
+        (userId: 'me', isScreen: false),
+        (userId: 'me', isScreen: true),
+        (userId: 'peer', isScreen: false),
+      ];
+
+      expect(resolveSpotlightIndex(tiles, myId: 'me'), 1);
+    });
+
+    test('returns -1 when no screen share is active and nothing is pinned', () {
+      final tiles = <SpotlightKey>[
+        (userId: 'me', isScreen: false),
+        (userId: 'peer', isScreen: false),
+      ];
+
+      expect(resolveSpotlightIndex(tiles, myId: 'me'), -1);
+    });
+  });
 }
