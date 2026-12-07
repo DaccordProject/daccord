@@ -344,6 +344,7 @@ class _MainWindowState extends ConsumerState<MainWindow> {
                   : PendingDeepLinkDestination(
                       serverBaseUrl: base,
                       spaceId: outcome.spaceId,
+                      channelId: outcome.channelId ?? parsed.channelId,
                       channelName: parsed.channelName,
                     );
               if (destination != null) {

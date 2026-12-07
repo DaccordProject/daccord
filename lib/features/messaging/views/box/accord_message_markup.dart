@@ -638,13 +638,19 @@ class _SpoilerState extends State<_Spoiler> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           decoration: BoxDecoration(
-            color: _revealed ? Colors.transparent : colors.background,
+            // The message pane is drawn in `colors.background`, so a hidden
+            // spoiler needs a contrasting theme-aware shade to remain visible.
+            color: _revealed
+                ? Colors.transparent
+                : Color.lerp(colors.background, colors.dirtyWhite, 0.2)!,
             borderRadius: BorderRadius.circular(4),
           ),
           child: Text(
             widget.text,
             style: (style ?? const TextStyle()).copyWith(
-              color: _revealed ? null : Colors.transparent,
+              color: _revealed
+                  ? (style?.color ?? colors.dirtyWhite)
+                  : Colors.transparent,
             ),
           ),
         ),

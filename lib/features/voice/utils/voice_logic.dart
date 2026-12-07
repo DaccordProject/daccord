@@ -94,3 +94,29 @@ String describeMicFailure(Object error) {
       ? 'Microphone unavailable'
       : 'Microphone unavailable: $reason';
 }
+
+/// Identifies a tile in the voice video grid by participant and track kind
+/// (`isScreen: false` for camera/avatar, `isScreen: true` for screen share),
+/// because one user can have both tiles visible simultaneously.
+typedef SpotlightKey = ({String userId, bool isScreen});
+
+/// Returns the index in [tiles] that should be spotlighted, or `-1` when no
+/// tile should be spotlighted (so the plain grid is used).
+///
+/// When [spotlight] is set, matches both `userId` and `isScreen` so selecting a
+/// participant's screen share does not match their camera/avatar tile. When
+/// [spotlight] is null, prioritizes a remote participant's screen share
+/// (`userId != myId`) over [myId]'s own screen share.
+int resolveSpotlightIndex(
+  List<SpotlightKey> tiles, {
+  SpotlightKey? spotlight,
+  String? myId,
+}) {
+  if (spotlight != null) {
+    return tiles.indexWhere((t) => t == spotlight);
+  }
+  final remoteScreen = tiles.indexWhere((t) => t.isScreen && t.userId != myId);
+  return remoteScreen >= 0
+      ? remoteScreen
+      : tiles.indexWhere((t) => t.isScreen);
+}
