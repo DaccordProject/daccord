@@ -14,21 +14,23 @@ class _FloatingActionsOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final actions = this.actions;
-    if (actions == null) return child;
     final colors = BonfireThemeExtension.of(context);
+    // Always keep [child] in a [Stack] so toggling [actions] on hover never
+    // reparents the row subtree (which would reset its [SelectionArea]).
     return Stack(
       children: [
         child,
-        Positioned(
-          top: 0,
-          right: 4,
-          child: Material(
-            color: colors.foreground,
-            borderRadius: BorderRadius.circular(8),
-            clipBehavior: Clip.antiAlias,
-            child: actions,
+        if (actions != null)
+          Positioned(
+            top: 0,
+            right: 4,
+            child: Material(
+              color: colors.foreground,
+              borderRadius: BorderRadius.circular(8),
+              clipBehavior: Clip.antiAlias,
+              child: actions,
+            ),
           ),
-        ),
       ],
     );
   }
