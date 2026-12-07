@@ -85,6 +85,21 @@ void main() {
     });
   });
 
+  group('setEmojiSkinTone', () {
+    test('clamps to 0..5 and persists across rebuilds', () {
+      final c1 = makeContainer();
+      controllerOf(c1).setEmojiSkinTone(-3);
+      expect(stateOf(c1).emojiSkinTone, 0);
+      controllerOf(c1).setEmojiSkinTone(9);
+      expect(stateOf(c1).emojiSkinTone, 5);
+      controllerOf(c1).setEmojiSkinTone(2);
+      expect(stateOf(c1).emojiSkinTone, 2);
+
+      final c2 = makeContainer();
+      expect(stateOf(c2).emojiSkinTone, 2);
+    });
+  });
+
   group('setSfxVolume', () {
     test('clamps a value above 1.0 down to 1.0', () {
       final c = makeContainer();

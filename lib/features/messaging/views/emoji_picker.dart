@@ -1,15 +1,22 @@
+import 'dart:math' as math;
+
 import 'package:accordkit/accordkit.dart';
 import 'package:bonfire/features/member/utils/member_display.dart';
-import 'package:bonfire/shared/utils/client_access.dart';
 import 'package:bonfire/features/messaging/controllers/accord_emojis.dart';
 import 'package:bonfire/features/messaging/utils/emoji_catalog.dart';
 import 'package:bonfire/features/messaging/views/message_media_gate.dart';
 import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:bonfire/shared/components/horizontal_wheel_scroll.dart';
+import 'package:bonfire/shared/utils/client_access.dart';
+import 'package:bonfire/shared/utils/platform.dart';
+import 'package:bonfire/shared/utils/pointer_anchor.dart';
 import 'package:bonfire/theme/theme.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:universal_platform/universal_platform.dart';
+
+part 'emoji_picker/panel.dart';
 
 /// The accent color used for super reactions and the super-reaction picker
 /// toggle.
@@ -17,9 +24,9 @@ Color superReactionColor(BonfireThemeExtension colors) =>
     Color.lerp(colors.primary, const Color(0xFFFFC857), 0.5)!;
 
 /// The user's selection from the emoji picker. [id] is null for built-in
-/// unicode emoji (where [char] is the character to insert/react with); for a
-/// custom space emoji [id] is set, [char] is empty, and [imageUrl] points at
-/// the rendered glyph.
+/// unicode emoji (where [char] is the character to insert/react with — with
+/// the chosen skin tone applied); for a custom space emoji [id] is set,
+/// [char] is empty, and [imageUrl] points at the rendered glyph.
 class EmojiPick {
   const EmojiPick({
     required this.name,
@@ -39,42 +46,143 @@ class EmojiPick {
 
   bool get isCustom => id != null;
 
-  /// The reaction token the REST API expects: the bare unicode char for
-  /// built-ins, or `name:id` for custom emoji.
-
   /// The text inserted into the composer: the char for built-ins, or a
   /// `:name:` shortcode for custom emoji.
   String get composerText => isCustom ? ':$name:' : char;
+
+  /// What a reaction toggle is given: the glyph itself for built-ins (so a
+  /// skin tone survives), the name for custom emoji (paired with [id]).
+  String get reactionName => isCustom ? name : char;
 
   /// The token stored in the recents list, from which [_pickFromRecent] can
   /// reconstruct this pick.
   String get recentToken => isCustom ? '$name:$id' : char;
 }
 
-/// Shows the full emoji picker as a modal bottom sheet and resolves to the
-/// chosen [EmojiPick], or null if dismissed. Pass [spaceId] to surface that
-/// space's custom emoji (and to record recents); standard unicode emoji are
-/// always available. Pass [allowSuperReaction] when picking a message reaction
-/// to show the super-reaction toggle (seeded from [initialSuperReaction]).
+/// Width and height of the desktop popover.
+const Size _kPopoverSize = Size(432, 448);
+
+/// Minimum shortest side (in logical pixels) required to show the anchored
+/// desktop popover instead of the touch bottom sheet, so phones in landscape
+/// keep the bottom sheet layout.
+const double _kMinPopoverShortestSide = 500;
+
+bool _shouldShowPopover(BuildContext context) {
+  final size = MediaQuery.sizeOf(context);
+  return shouldUseDesktopLayout(context) &&
+      size.shortestSide >= _kMinPopoverShortestSide;
+}
+
+/// Shows the emoji picker and resolves to the chosen [EmojiPick], or null if
+/// dismissed. On desktop layouts it opens an anchored popover near [anchor]
+/// (or the most recent pointer click, falling back to screen center for
+/// keyboard opens such as Ctrl+E); on touch/compact layouts it opens a modal
+/// bottom sheet. Pass [spaceId] to surface that space's custom emoji (and to
+/// record recents); standard unicode emoji are always available. Pass
+/// [allowSuperReaction] when picking a message reaction to show the
+/// super-reaction toggle (seeded from [initialSuperReaction]).
 Future<EmojiPick?> showAccordEmojiPicker(
   BuildContext context, {
   String? spaceId,
+  Offset? anchor,
   bool allowSuperReaction = false,
   bool initialSuperReaction = false,
 }) {
-  return showModalBottomSheet<EmojiPick>(
+  if (!_shouldShowPopover(context)) {
+    return showModalBottomSheet<EmojiPick>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _EmojiPickerSheet(
+        spaceId: spaceId,
+        allowSuperReaction: allowSuperReaction,
+        initialSuperReaction: initialSuperReaction,
+      ),
+    );
+  }
+  final size = MediaQuery.sizeOf(context);
+  final effectiveAnchor =
+      anchor ?? recentPointerAnchor() ?? size.center(Offset.zero);
+  final colors = BonfireThemeExtension.of(context);
+  return showGeneralDialog<EmojiPick>(
     context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    builder: (_) => _EmojiPickerSheet(
-      spaceId: spaceId,
-      allowSuperReaction: allowSuperReaction,
-      initialSuperReaction: initialSuperReaction,
-    ),
+    barrierDismissible: true,
+    barrierLabel: 'Close emoji picker',
+    barrierColor: Colors.transparent,
+    transitionDuration: const Duration(milliseconds: 120),
+    pageBuilder: (ctx, _, _) {
+      final viewInsets = MediaQuery.viewInsetsOf(ctx);
+      return Padding(
+        padding: EdgeInsets.only(bottom: viewInsets.bottom),
+        child: CustomSingleChildLayout(
+          delegate: _EmojiPopoverLayout(effectiveAnchor),
+          child: Material(
+            key: const Key('emoji-picker-popover'),
+            color: colors.background,
+            elevation: 8,
+            borderRadius: BorderRadius.circular(8),
+            clipBehavior: Clip.antiAlias,
+            child: SizedBox.fromSize(
+              size: _kPopoverSize,
+              child: EmojiPickerPanel(
+                spaceId: spaceId,
+                autofocusSearch: !UniversalPlatform.isMobile,
+                allowSuperReaction: allowSuperReaction,
+                initialSuperReaction: initialSuperReaction,
+                onPick: (pick) => Navigator.of(ctx).pop(pick),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+    transitionBuilder: (_, animation, _, child) =>
+        FadeTransition(opacity: animation, child: child),
   );
 }
 
-class _EmojiPickerSheet extends ConsumerStatefulWidget {
+/// Places the panel above [anchor] with its right edge near the trigger (the
+/// emoji button sits at the composer's right end), falling back to below it
+/// when there is no room above, always clamped on screen.
+class _EmojiPopoverLayout extends SingleChildLayoutDelegate {
+  const _EmojiPopoverLayout(this.anchor);
+
+  final Offset anchor;
+  static const double _margin = 12;
+  static const double _gap = 10;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
+    final maxW = math.max(0.0, constraints.maxWidth - 2 * _margin);
+    final maxH = math.max(0.0, constraints.maxHeight - 2 * _margin);
+    return BoxConstraints.loose(
+      Size(
+        math.min(_kPopoverSize.width, maxW),
+        math.min(_kPopoverSize.height, maxH),
+      ),
+    );
+  }
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final maxX = math.max(_margin, size.width - childSize.width - _margin);
+    final maxY = math.max(_margin, size.height - childSize.height - _margin);
+    final x = (anchor.dx + 20 - childSize.width).clamp(_margin, maxX);
+    var y = anchor.dy - 24 - _gap - childSize.height;
+    if (y < _margin) y = anchor.dy + 24 + _gap;
+    y = y.clamp(_margin, maxY);
+    return Offset(x, y);
+  }
+
+  @override
+  bool shouldRelayout(_EmojiPopoverLayout oldDelegate) =>
+      anchor != oldDelegate.anchor;
+}
+
+/// The touch/compact layout: the panel in a keyboard- and safe-area-aware
+/// modal bottom sheet with a drag handle.
+class _EmojiPickerSheet extends StatelessWidget {
   const _EmojiPickerSheet({
     this.spaceId,
     this.allowSuperReaction = false,
@@ -86,382 +194,47 @@ class _EmojiPickerSheet extends ConsumerStatefulWidget {
   final bool initialSuperReaction;
 
   @override
-  ConsumerState<_EmojiPickerSheet> createState() => _EmojiPickerSheetState();
-}
-
-/// A pseudo-category selected by the tab row in addition to the standard
-/// [EmojiCategory] values.
-enum _Tab { recent, custom }
-
-class _EmojiPickerSheetState extends ConsumerState<_EmojiPickerSheet> {
-  final _searchController = TextEditingController();
-  String _query = '';
-  late bool _superReaction =
-      widget.allowSuperReaction && widget.initialSuperReaction;
-
-  /// Either a [_Tab] (recent/custom) or an [EmojiCategory].
-  Object _selected = EmojiCategory.smileys;
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  String? get _cdnUrl => ref.readCdnUrl();
-
-  List<AccordEmoji> get _customEmoji {
-    final spaceId = widget.spaceId;
-    if (spaceId == null) return const [];
-    return ref.watch(
-          accordEmojisControllerProvider(
-            ref.readActiveServerKey() ?? '',
-            spaceId,
-          ),
-        ) ??
-        const [];
-  }
-
-  void _pick(EmojiPick pick) {
-    final spaceId = widget.spaceId;
-    if (spaceId != null) {
-      ref
-          .read(settingsControllerProvider.notifier)
-          .addRecentEmoji(pick.recentToken);
-    }
-    final result = _superReaction
-        ? EmojiPick(
-            name: pick.name,
-            char: pick.char,
-            id: pick.id,
-            imageUrl: pick.imageUrl,
-            superReaction: true,
-          )
-        : pick;
-    Navigator.of(context).pop(result);
-  }
-
-  /// Reconstructs an [EmojiPick] from a stored recent token, resolving custom
-  /// tokens (`name:id`) against the current space's emoji.
-  EmojiPick? _pickFromRecent(String token, List<AccordEmoji> custom) {
-    final sep = token.lastIndexOf(':');
-    if (sep > 0 && sep < token.length - 1) {
-      final id = token.substring(sep + 1);
-      final match = custom.firstWhere(
-        (e) => e.id == id,
-        orElse: () => AccordEmoji(),
-      );
-      if (match.id == null) return null; // custom emoji no longer available
-      return EmojiPick(
-        name: match.name,
-        id: match.id,
-        imageUrl: _emojiImageUrl(match),
-      );
-    }
-    // Unicode char: recover its short name from the catalog when known.
-    final entry = kEmojiCatalog.firstWhere(
-      (e) => e.char == token,
-      orElse: () => EmojiEntry(token, token, EmojiCategory.smileys),
-    );
-    return EmojiPick(name: entry.name, char: token);
-  }
-
-  String? _emojiImageUrl(AccordEmoji emoji) => accordEmojiUrl(emoji, _cdnUrl);
-
-  @override
   Widget build(BuildContext context) {
     final colors = BonfireThemeExtension.of(context);
-    final custom = _customEmoji;
-    final recents = ref.watch(
-      settingsControllerProvider.select((s) => s.recentEmoji),
+    final mq = MediaQuery.of(context);
+    final maxAvailable = math.max(
+      0.0,
+      mq.size.height - mq.viewInsets.bottom - mq.padding.top,
     );
-
+    final sheetHeight = math.min(mq.size.height * 0.65, maxAvailable);
     return Padding(
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).viewInsets.bottom,
-      ),
+      padding: EdgeInsets.only(bottom: mq.viewInsets.bottom),
       child: Container(
-        height: MediaQuery.of(context).size.height * 0.55,
+        key: const Key('emoji-picker-sheet'),
+        height: sheetHeight,
         decoration: BoxDecoration(
           color: colors.background,
           borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
         ),
-        child: Column(
-          children: [
-            const SizedBox(height: 8),
-            Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: colors.gray,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _searchController,
-                      autofocus: false,
-                      style: Theme.of(context).textTheme.bodyLarge,
-                      onChanged: (v) =>
-                          setState(() => _query = v.trim().toLowerCase()),
-                      decoration: InputDecoration(
-                        isDense: true,
-                        filled: true,
-                        fillColor: colors.darkGray,
-                        prefixIcon: Icon(
-                          Icons.search,
-                          size: 18,
-                          color: colors.gray,
-                        ),
-                        hintText: 'Search emoji',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (widget.allowSuperReaction) ...[
-                    const SizedBox(width: 8),
-                    _SuperReactionToggle(
-                      active: _superReaction,
-                      onToggle: () =>
-                          setState(() => _superReaction = !_superReaction),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            if (_query.isEmpty)
-              _TabBar(
-                hasCustom: custom.isNotEmpty,
-                hasRecent: recents.isNotEmpty,
-                selected: _selected,
-                onSelect: (s) => setState(() => _selected = s),
-              ),
-            Expanded(
-              child: _query.isNotEmpty
-                  ? _buildSearchGrid(colors, custom)
-                  : _buildCategoryGrid(colors, custom, recents),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSearchGrid(
-    BonfireThemeExtension colors,
-    List<AccordEmoji> custom,
-  ) {
-    final unicodeHits = [
-      for (final e in kEmojiCatalog)
-        if (e.matches(_query)) e,
-    ];
-    final customHits = [
-      for (final e in custom)
-        if (e.name.toLowerCase().contains(_query)) e,
-    ];
-    if (unicodeHits.isEmpty && customHits.isEmpty) {
-      return _empty(colors, 'No emoji match "$_query"');
-    }
-    return _grid([
-      for (final e in customHits) _customCell(e),
-      for (final e in unicodeHits) _unicodeCell(e),
-    ]);
-  }
-
-  Widget _buildCategoryGrid(
-    BonfireThemeExtension colors,
-    List<AccordEmoji> custom,
-    List<String> recents,
-  ) {
-    final selected = _selected;
-    if (selected == _Tab.recent) {
-      final picks = [
-        for (final token in recents)
-          if (_pickFromRecent(token, custom) case final p?) p,
-      ];
-      if (picks.isEmpty) return _empty(colors, 'No recent emoji yet');
-      return _grid([for (final p in picks) _pickCell(p)]);
-    }
-    if (selected == _Tab.custom) {
-      if (custom.isEmpty) {
-        return _empty(colors, 'This space has no custom emoji');
-      }
-      return _grid([for (final e in custom) _customCell(e)]);
-    }
-    final category = selected as EmojiCategory;
-    return _grid([
-      for (final e in kEmojiCatalog)
-        if (e.category == category) _unicodeCell(e),
-    ]);
-  }
-
-  Widget _grid(List<Widget> cells) {
-    // Fixed ~36px tiles so cell height tracks the glyph size (not the column
-    // width) — keeps the grid dense regardless of panel width, instead of the
-    // sparse square cells `GridView.count(crossAxisCount: 8)` produced.
-    return GridView.builder(
-      padding: const EdgeInsets.all(8),
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 40,
-        mainAxisSpacing: 2,
-        crossAxisSpacing: 2,
-        childAspectRatio: 1,
-      ),
-      itemCount: cells.length,
-      itemBuilder: (context, i) => cells[i],
-    );
-  }
-
-  Widget _empty(BonfireThemeExtension colors, String message) {
-    return Center(
-      child: Text(message, style: TextStyle(color: colors.gray)),
-    );
-  }
-
-  Widget _unicodeCell(EmojiEntry entry) {
-    return _cell(
-      tooltip: entry.name,
-      onTap: () => _pick(EmojiPick(name: entry.name, char: entry.char)),
-      child: Text(entry.char, style: const TextStyle(fontSize: 26)),
-    );
-  }
-
-  Widget _customCell(AccordEmoji emoji) {
-    final url = _emojiImageUrl(emoji);
-    return _cell(
-      tooltip: emoji.name,
-      onTap: () =>
-          _pick(EmojiPick(name: emoji.name, id: emoji.id, imageUrl: url)),
-      child: url == null
-          ? Text(':${emoji.name}:', style: const TextStyle(fontSize: 9))
-          : MessageMediaGate(
-              source: url,
-              trustedBaseUrl: _cdnUrl,
-              allowExternalConsent: false,
-              blockedPlaceholder: Text(
-                ':${emoji.name}:',
-                style: const TextStyle(fontSize: 9),
-              ),
-              builder: (_, safeUrl) => CachedNetworkImage(
-                imageUrl: safeUrl,
-                width: 26,
-                height: 26,
-                fit: BoxFit.contain,
-              ),
-            ),
-    );
-  }
-
-  Widget _pickCell(EmojiPick pick) {
-    return _cell(
-      tooltip: pick.name,
-      onTap: () => _pick(pick),
-      child: pick.isCustom
-          ? (pick.imageUrl == null
-                ? Text(':${pick.name}:', style: const TextStyle(fontSize: 9))
-                : MessageMediaGate(
-                    source: pick.imageUrl,
-                    trustedBaseUrl: _cdnUrl,
-                    allowExternalConsent: false,
-                    blockedPlaceholder: Text(
-                      ':${pick.name}:',
-                      style: const TextStyle(fontSize: 9),
-                    ),
-                    builder: (_, safeUrl) => CachedNetworkImage(
-                      imageUrl: safeUrl,
-                      width: 26,
-                      height: 26,
-                      fit: BoxFit.contain,
-                    ),
-                  ))
-          : Text(pick.char, style: const TextStyle(fontSize: 26)),
-    );
-  }
-
-  Widget _cell({
-    required String tooltip,
-    required VoidCallback onTap,
-    required Widget child,
-  }) {
-    return Tooltip(
-      message: tooltip,
-      waitDuration: const Duration(milliseconds: 600),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: onTap,
-        child: Center(child: child),
-      ),
-    );
-  }
-}
-
-/// The horizontal category selector: Recent and Custom (when populated) plus
-/// the nine standard unicode categories.
-class _TabBar extends StatelessWidget {
-  const _TabBar({
-    required this.hasCustom,
-    required this.hasRecent,
-    required this.selected,
-    required this.onSelect,
-  });
-
-  final bool hasCustom;
-  final bool hasRecent;
-  final Object selected;
-  final ValueChanged<Object> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = BonfireThemeExtension.of(context);
-    return SizedBox(
-      height: 40,
-      child: ScrollConfiguration(
-        behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-        child: HorizontalWheelScroll(
-          builder: (context, controller) => ListView(
-            controller: controller,
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: SafeArea(
+          top: false,
+          child: Column(
             children: [
-              if (hasRecent) _tab(colors, _Tab.recent, Icons.history, 'Recent'),
-              if (hasCustom)
-                _tab(
-                  colors,
-                  _Tab.custom,
-                  Icons.workspace_premium_outlined,
-                  'Custom',
+              const SizedBox(height: 8),
+              Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: colors.gray,
+                  borderRadius: BorderRadius.circular(2),
                 ),
-              for (final c in EmojiCategory.values)
-                _tab(colors, c, c.icon, c.label),
+              ),
+              Expanded(
+                child: EmojiPickerPanel(
+                  spaceId: spaceId,
+                  compact: true,
+                  allowSuperReaction: allowSuperReaction,
+                  initialSuperReaction: initialSuperReaction,
+                  onPick: (pick) => Navigator.of(context).pop(pick),
+                ),
+              ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _tab(
-    BonfireThemeExtension colors,
-    Object value,
-    IconData icon,
-    String label,
-  ) {
-    final active = selected == value;
-    return Tooltip(
-      message: label,
-      child: IconButton(
-        onPressed: () => onSelect(value),
-        icon: Icon(
-          icon,
-          size: 20,
-          color: active ? colors.primary : colors.gray,
         ),
       ),
     );

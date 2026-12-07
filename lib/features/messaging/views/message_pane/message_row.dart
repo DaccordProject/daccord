@@ -397,7 +397,7 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
       await _toggleSuperReaction(messageId, token);
       return;
     }
-    await _toggleReaction(messageId, pick.name, emojiId: pick.id);
+    await _toggleReaction(messageId, pick.reactionName, emojiId: pick.id);
   }
 
   Future<void> _togglePin(String messageId, {required bool pinned}) async {

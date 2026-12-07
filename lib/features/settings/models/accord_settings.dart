@@ -136,6 +136,7 @@ class AccordSettings {
     this.showEmbeds = true,
     this.closeToTray = true,
     this.convertEmoticons = true,
+    this.emojiSkinTone = 0,
     this.reducedMotion = false,
     this.uiSaturation = 1.0,
     this.disabledSounds = const <String>[],
@@ -376,6 +377,10 @@ class AccordSettings {
   /// Discord; see `applyEmoticons` in the messaging feature.
   final bool convertEmoticons;
 
+  /// Default skin tone for the emoji picker and `:shortcode:` suggestions:
+  /// 0 = none (yellow), 1–5 = light → dark.
+  final int emojiSkinTone;
+
   /// Reduces/disables UI animations (route transitions etc.). Mirrors
   /// `accessibility.reduced_motion`.
   final bool reducedMotion;
@@ -479,6 +484,7 @@ class AccordSettings {
     bool? showEmbeds,
     bool? closeToTray,
     bool? convertEmoticons,
+    int? emojiSkinTone,
     bool? reducedMotion,
     double? uiSaturation,
     List<String>? disabledSounds,
@@ -556,6 +562,7 @@ class AccordSettings {
       showEmbeds: showEmbeds ?? this.showEmbeds,
       closeToTray: closeToTray ?? this.closeToTray,
       convertEmoticons: convertEmoticons ?? this.convertEmoticons,
+      emojiSkinTone: emojiSkinTone ?? this.emojiSkinTone,
       reducedMotion: reducedMotion ?? this.reducedMotion,
       uiSaturation: uiSaturation ?? this.uiSaturation,
       disabledSounds: disabledSounds ?? this.disabledSounds,
@@ -798,6 +805,7 @@ class AccordSettings {
     'showEmbeds': showEmbeds,
     'closeToTray': closeToTray,
     'convertEmoticons': convertEmoticons,
+    'emojiSkinTone': emojiSkinTone,
     'reducedMotion': reducedMotion,
     'uiSaturation': uiSaturation,
     'disabledSounds': disabledSounds,
@@ -925,6 +933,10 @@ class AccordSettings {
       showEmbeds: json['showEmbeds'] as bool? ?? true,
       closeToTray: json['closeToTray'] as bool? ?? true,
       convertEmoticons: json['convertEmoticons'] as bool? ?? true,
+      emojiSkinTone: ((json['emojiSkinTone'] as num?)?.toInt() ?? 0).clamp(
+        0,
+        5,
+      ),
       reducedMotion: json['reducedMotion'] as bool? ?? false,
       uiSaturation:
           (json['uiSaturation'] as num?)?.toDouble().clamp(0.0, 1.0) ?? 1.0,

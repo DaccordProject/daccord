@@ -107,6 +107,7 @@ export 'package:bonfire/features/messaging/views/emoji_picker.dart'
 
 part 'attachments.dart';
 part 'composer.dart';
+part 'composer_emoji.dart';
 part 'dividers.dart';
 part 'mention_popup.dart';
 part 'message_row.dart';

@@ -51,7 +51,7 @@ final class SettingsControllerProvider
 }
 
 String _$settingsControllerHash() =>
-    r'3c862b0a1a4cd8b3fe083e1dcca29d3af30df40d';
+    r'd663885657a350160080aea893ff29441148c6dc';
 
 /// Local client preferences (theme, notifications, recent emoji), persisted to
 /// the `accord-settings` Hive box (opened in `setupHive`). Watched by `main`

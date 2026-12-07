@@ -171,6 +171,15 @@ void main() {
       expect(AccordSettings.fromJson(const {}).convertEmoticons, isTrue);
     });
 
+    test('emojiSkinTone defaults to 0, round-trips, and clamps out-of-range', () {
+      expect(AccordSettings.fromJson(const {}).emojiSkinTone, 0);
+      const toned = AccordSettings(emojiSkinTone: 4);
+      expect(toned.toJson()['emojiSkinTone'], 4);
+      expect(AccordSettings.fromJson(toned.toJson()).emojiSkinTone, 4);
+      expect(AccordSettings.fromJson(const {'emojiSkinTone': -2}).emojiSkinTone, 0);
+      expect(AccordSettings.fromJson(const {'emojiSkinTone': 9}).emojiSkinTone, 5);
+    });
+
     test('a partial map keeps provided values and defaults the rest', () {
       final settings = AccordSettings.fromJson(const {
         'notificationsEnabled': false,
