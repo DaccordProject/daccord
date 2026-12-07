@@ -125,50 +125,79 @@ BonfireThemeExtension paletteFor(AppThemePreset preset, {Color? accent}) {
   return accent == null ? base : base.copyWith(primary: accent);
 }
 
-/// Colour emoji fonts tried before the platform's own fallback. Without them
-/// Windows picked Segoe UI Symbol for some emoji (drawn as grey outlines or
-/// empty boxes) where Segoe UI Emoji has the colour glyph.
+/// Colour emoji fonts appended after the platform's own text font chain.
+/// Without them Windows picked Segoe UI Symbol for some emoji (drawn as grey
+/// outlines or empty boxes) where Segoe UI Emoji has the colour glyph.
+///
+/// IMPORTANT: Never attach this list to a [TextStyle] whose `fontFamily` is
+/// `null`. When `fontFamily` is unset, SkParagraph tries `fontFamilyFallback`
+/// *before* the system text font, so emoji fonts that include ASCII digits
+/// (`0`–`9`), `#`, `*`, and space (`U+0020`) — such as Noto Color Emoji on
+/// Linux — hijack regular numbers and stretch word spacing across the app.
 const kEmojiFontFallback = <String>[
   'Segoe UI Emoji',
   'Apple Color Emoji',
   'Noto Color Emoji',
 ];
 
-TextTheme _textTheme(BonfireThemeExtension palette) {
+/// Clean sans-serif fallbacks tried on Linux before [kEmojiFontFallback].
+///
+/// Flutter's Linux Helsinki fallback list includes `DejaVu Sans`, `Ubuntu`, and
+/// `Liberation Sans`, which ship monochrome outline glyphs for classic Unicode
+/// emoji (`U+1F600`–`U+1F643`, `❤️`, `🐱`, `❌`, etc.). Placing those before
+/// [kEmojiFontFallback] causes emoji to render as grey outlines; placing
+/// [kEmojiFontFallback] with no text font ahead of it lets `Noto Color Emoji`
+/// hijack ASCII digits (`0`–`9`) and space (`U+0020`). Trying `Noto Sans` and
+/// `sans-serif` first, then [kEmojiFontFallback], then the rest of Flutter's
+/// Linux fallbacks gives crisp text/digits AND full-colour emoji.
+const _kLinuxPrimaryTextFallbacks = <String>['Noto Sans', 'sans-serif'];
+
+TextTheme _textTheme(BonfireThemeExtension palette, TextTheme base) {
   final high = palette.dirtyWhite;
   final medium = palette.gray;
-  // Every slot is defined with an explicit colour. ThemeData.copyWith replaces
-  // the textTheme wholesale (it does NOT merge with the base typography), so any
-  // slot left undefined here — or defined without a colour — resolves to the
-  // framework's near-black default and becomes unreadable on the dark surfaces
-  // (e.g. the "Daccord" welcome title, which uses headlineSmall). Metrics are
-  // kept tight (no `height`) to match the original layout and avoid overflow.
+  // Every slot is defined with an explicit colour and preserves the base
+  // typography's platform fontFamily before appending kEmojiFontFallback.
+  // ThemeData.copyWith replaces textTheme wholesale (it does NOT merge with the
+  // base typography), so dropping the base fontFamily would promote
+  // kEmojiFontFallback to the primary font, and dropping colours would fall
+  // back to near-black text on dark surfaces. Metrics are kept tight (no
+  // `height`) to match the original layout and avoid overflow.
   TextStyle s(
+    TextStyle? baseSlot,
     double size,
     Color color, [
     FontWeight weight = FontWeight.w500,
-  ]) => TextStyle(
-    fontSize: size,
-    fontWeight: weight,
-    color: color,
-    fontFamilyFallback: kEmojiFontFallback,
-  );
+  ]) {
+    final platformFallbacks = baseSlot?.fontFamilyFallback;
+    return TextStyle(
+      fontFamily: baseSlot?.fontFamily,
+      fontSize: size,
+      fontWeight: weight,
+      color: color,
+      fontFamilyFallback: [
+        if (platformFallbacks != null) ..._kLinuxPrimaryTextFallbacks,
+        ...kEmojiFontFallback,
+        ...?platformFallbacks,
+      ],
+    );
+  }
+
   return TextTheme(
-    displayLarge: s(36, high),
-    displayMedium: s(20, high),
-    displaySmall: s(15, high),
-    titleLarge: s(36, high),
-    titleMedium: s(20, high),
-    titleSmall: s(15, high),
-    headlineLarge: s(18, high),
-    headlineMedium: s(16, high),
-    headlineSmall: s(24, high),
-    labelLarge: s(15, medium),
-    labelMedium: s(12, medium),
-    labelSmall: s(12, medium),
-    bodyLarge: s(15, high),
-    bodyMedium: s(14, medium),
-    bodySmall: s(12, medium),
+    displayLarge: s(base.displayLarge, 36, high),
+    displayMedium: s(base.displayMedium, 20, high),
+    displaySmall: s(base.displaySmall, 15, high),
+    titleLarge: s(base.titleLarge, 36, high),
+    titleMedium: s(base.titleMedium, 20, high),
+    titleSmall: s(base.titleSmall, 15, high),
+    headlineLarge: s(base.headlineLarge, 18, high),
+    headlineMedium: s(base.headlineMedium, 16, high),
+    headlineSmall: s(base.headlineSmall, 24, high),
+    labelLarge: s(base.labelLarge, 15, medium),
+    labelMedium: s(base.labelMedium, 12, medium),
+    labelSmall: s(base.labelSmall, 12, medium),
+    bodyLarge: s(base.bodyLarge, 15, high),
+    bodyMedium: s(base.bodyMedium, 14, medium),
+    bodySmall: s(base.bodySmall, 12, medium),
   );
 }
 
@@ -195,7 +224,7 @@ ThemeData buildAppTheme(AppThemePreset preset, {Color? accent}) {
           onError: _onColor(palette.red),
           surface: palette.background,
         ),
-    textTheme: _textTheme(palette),
+    textTheme: _textTheme(palette, base.textTheme),
     extensions: [palette],
   );
 }
