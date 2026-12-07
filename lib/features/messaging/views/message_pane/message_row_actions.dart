@@ -130,6 +130,7 @@ class _HoverActions extends StatelessWidget {
     required this.onDelete,
     this.onBlock,
     required this.onTogglePin,
+    required this.onMarkUnread,
     required this.onReport,
     required this.onMenuStateChanged,
   });
@@ -149,6 +150,7 @@ class _HoverActions extends StatelessWidget {
   final VoidCallback onDelete;
   final VoidCallback? onBlock;
   final VoidCallback onTogglePin;
+  final VoidCallback onMarkUnread;
   final VoidCallback onReport;
 
   /// Notified when the "⋯" menu opens and closes, so a floated bar can stay
@@ -174,24 +176,22 @@ class _HoverActions extends StatelessWidget {
             onPressed: onThread,
             icon: Icon(Icons.forum_outlined, size: 18, color: colors.gray),
           ),
-          // canEdit implies canDelete, so this matches the original
-          // isOwn || canManageMessages || canReport gate plus forward/link.
-          if (canDelete || canReport || onForward != null || onCopyLink != null)
-            _MessageActions(
-              canEdit: canEdit,
-              canDelete: canDelete,
-              canPin: canPin,
-              canReport: canReport,
-              pinned: pinned,
-              onForward: onForward,
-              onCopyLink: onCopyLink,
-              onEdit: onEdit,
-              onDelete: onDelete,
-              onBlock: onBlock,
-              onTogglePin: onTogglePin,
-              onReport: onReport,
-              onMenuStateChanged: onMenuStateChanged,
-            ),
+          _MessageActions(
+            canEdit: canEdit,
+            canDelete: canDelete,
+            canPin: canPin,
+            canReport: canReport,
+            pinned: pinned,
+            onForward: onForward,
+            onCopyLink: onCopyLink,
+            onEdit: onEdit,
+            onDelete: onDelete,
+            onBlock: onBlock,
+            onTogglePin: onTogglePin,
+            onMarkUnread: onMarkUnread,
+            onReport: onReport,
+            onMenuStateChanged: onMenuStateChanged,
+          ),
         ],
       ),
     );
@@ -211,6 +211,7 @@ class _MessageActions extends StatelessWidget {
     required this.onDelete,
     this.onBlock,
     required this.onTogglePin,
+    required this.onMarkUnread,
     required this.onReport,
     required this.onMenuStateChanged,
   });
@@ -226,6 +227,7 @@ class _MessageActions extends StatelessWidget {
   final VoidCallback onDelete;
   final VoidCallback? onBlock;
   final VoidCallback onTogglePin;
+  final VoidCallback onMarkUnread;
   final VoidCallback onReport;
 
   /// See [_HoverActions.onMenuStateChanged].
@@ -256,6 +258,8 @@ class _MessageActions extends StatelessWidget {
             onDelete();
           case 'pin':
             onTogglePin();
+          case 'mark_unread':
+            onMarkUnread();
           case 'report':
             onReport();
         }
@@ -270,6 +274,7 @@ class _MessageActions extends StatelessWidget {
           ),
         if (canPin)
           PopupMenuItem(value: 'pin', child: Text(pinned ? 'Unpin' : 'Pin')),
+        const PopupMenuItem(value: 'mark_unread', child: Text('Mark unread')),
         if (canEdit) const PopupMenuItem(value: 'edit', child: Text('Edit')),
         if (onBlock != null)
           const PopupMenuItem(

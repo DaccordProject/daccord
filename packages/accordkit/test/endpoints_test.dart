@@ -675,6 +675,26 @@ void main() {
     });
   });
 
+  group('ChannelsApi', () {
+    test('ack omits manual flag by default', () async {
+      rest = mockRest(log: log, responder: (_) => jsonData(null));
+      final result = await ChannelsApi(rest).ack('5', '42');
+      expect(result.ok, isTrue);
+      expect(req.method, 'POST');
+      expect(req.url.path, '/api/v1/channels/5/ack');
+      expect(req.jsonBody, {'message_id': '42'});
+    });
+
+    test('ack includes manual: true when requested', () async {
+      rest = mockRest(log: log, responder: (_) => jsonData(null));
+      final result = await ChannelsApi(rest).ack('5', '0', manual: true);
+      expect(result.ok, isTrue);
+      expect(req.method, 'POST');
+      expect(req.url.path, '/api/v1/channels/5/ack');
+      expect(req.jsonBody, {'message_id': '0', 'manual': true});
+    });
+  });
+
   group('FederationApi', () {
     test('joinSpace posts domain + space_id', () async {
       rest = mockRest(

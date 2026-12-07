@@ -157,4 +157,149 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets(
+    'Mark unread action sends manual ack, holds channel unread, and releases on channel switch',
+    (tester) async {
+      final ackBodies = <Map<String, dynamic>>[];
+      final server = AccordServer.fromBaseUrl('https://example.test');
+      final client = AccordClient(
+        baseUrl: server.baseUrl,
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/messages')) {
+            return http.Response(
+              jsonEncode({
+                'data': [
+                  {
+                    'id': '20',
+                    'channel_id': 'channel',
+                    'author_id': 'other',
+                    'content': 'Second message',
+                    'timestamp': '2026-09-07T12:01:00Z',
+                  },
+                  {
+                    'id': '10',
+                    'channel_id': 'channel',
+                    'author_id': 'other',
+                    'content': 'First message',
+                    'timestamp': '2026-09-07T12:00:00Z',
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/ack')) {
+            ackBodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+          }
+          return http.Response('{"data":[]}', 200);
+        }),
+      );
+      final session = AccordSession(
+        server: server,
+        token: 'test',
+        userId: 'self',
+        username: 'Self',
+      );
+      final key = session.key;
+      final container = ProviderContainer(
+        overrides: [
+          accordAuthProvider.overrideWith(
+            () => _Auth(AccordAuthLoggedIn(client: client, session: session)),
+          ),
+          settingsControllerProvider.overrideWith(_Settings.new),
+        ],
+      );
+      addTearDown(() {
+        accordVisibleChannel = null;
+        container.dispose();
+        client.dispose();
+      });
+      container.read(connectionsControllerProvider.notifier).register(session);
+      container.read(connectionsControllerProvider.notifier).setActive(key);
+      accordVisibleChannel = (serverKey: key, channelId: 'channel');
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+
+      Widget paneFor(String channelId) => UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: buildAppTheme(AppThemePreset.dark),
+          home: AppLifecycleTickerMode(
+            child: Scaffold(
+              body: MessagePane(
+                channel: null,
+                channelId: channelId,
+                spaceId: null,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(paneFor('channel'));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(ackBodies.last, {'message_id': '20'});
+      expect(
+        container.read(readStateControllerProvider(key)).isUnread('channel'),
+        isFalse,
+      );
+
+      // Open overflow actions on the second message and pick "Mark unread".
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('20')),
+          matching: find.byTooltip('Message actions'),
+        ),
+      );
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.tap(find.widgetWithText(PopupMenuItem<String>, 'Mark unread'));
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      // Manual ack rewinds to the preceding message ('10') and holds unread
+      // even though the pane is still visible.
+      expect(ackBodies.last, {'message_id': '10', 'manual': true});
+      expect(
+        container.read(readStateControllerProvider(key)).isUnread('channel'),
+        isTrue,
+      );
+      expect(
+        container
+            .read(readStateControllerProvider(key).notifier)
+            .isHeld('channel'),
+        isTrue,
+      );
+
+      // Switching away releases the hold so returning marks the channel read.
+      accordVisibleChannel = (serverKey: key, channelId: 'other');
+      await tester.pumpWidget(paneFor('other'));
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(
+        container
+            .read(readStateControllerProvider(key).notifier)
+            .isHeld('channel'),
+        isFalse,
+      );
+
+      accordVisibleChannel = (serverKey: key, channelId: 'channel');
+      await tester.pumpWidget(paneFor('channel'));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(
+        container.read(readStateControllerProvider(key)).isUnread('channel'),
+        isFalse,
+      );
+      expect(ackBodies.last, {'message_id': '20'});
+
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }

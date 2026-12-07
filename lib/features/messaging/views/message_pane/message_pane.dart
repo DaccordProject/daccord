@@ -220,6 +220,22 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
   AppLifecycleListener? _readLifecycle;
   bool _readScheduled = false;
 
+  /// The read tracker, server key, and channel this pane shows, kept so
+  /// leaving the channel, switching servers, or closing the pane can release
+  /// a "mark unread" hold — `ref` can't be used in [dispose].
+  ReadStateController? _readTracker;
+  String? _readTrackerKey;
+  String? _readTrackerChannel;
+
+  void _releaseReadHold() {
+    if (_readTrackerChannel case final channelId?) {
+      _readTracker?.releaseHold(channelId);
+    }
+    _readTracker = null;
+    _readTrackerKey = null;
+    _readTrackerChannel = null;
+  }
+
   void _scheduleRead() {
     if (_readScheduled) return;
     _readScheduled = true;
@@ -277,6 +293,7 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
     super.didUpdateWidget(oldWidget);
     // Clear any pending reply or selection when switching channels.
     if (oldWidget.channelId != widget.channelId) {
+      _releaseReadHold();
       _highlightTimer?.cancel();
       _highlightTimer = null;
       _highlightedMessageId = null;
@@ -355,6 +372,7 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
 
   @override
   void dispose() {
+    _releaseReadHold();
     _highlightTimer?.cancel();
     _scroll.removeListener(_onScroll);
     _readLifecycle?.dispose();
@@ -527,6 +545,7 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
     final spaceId = widget.spaceId;
 
     if (channelId == null) {
+      _releaseReadHold();
       return Container(
         color: colors.background,
         alignment: Alignment.center,
@@ -542,6 +561,15 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
     }
 
     final serverKey = ref.watchActiveServerKey();
+    if (_readTrackerChannel != null &&
+        (_readTrackerKey != serverKey || _readTrackerChannel != channelId)) {
+      _releaseReadHold();
+    }
+    if (serverKey != null) {
+      _readTracker = ref.read(readStateControllerProvider(serverKey).notifier);
+      _readTrackerKey = serverKey;
+      _readTrackerChannel = channelId;
+    }
     if (channel?.type == 'arcade' && serverKey != null && spaceId != null) {
       return SpaceArcade(
         key: ValueKey('$serverKey/$spaceId'),

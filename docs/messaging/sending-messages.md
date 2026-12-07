@@ -120,3 +120,9 @@ number is a Unix time in seconds; hovering a timestamp shows the full date.
   Pasted in a message, `daccord://navigate/…` message and channel links become
   clickable and open the destination inside the app on desktop, mobile, and
   web.
+
+## Mark Unread
+
+**Mark unread** (message menu) makes that message and everything after it unread
+again — on this device, on the server and on your other devices. While you stay
+in the channel it stays unread; it is read again the next time you open it.

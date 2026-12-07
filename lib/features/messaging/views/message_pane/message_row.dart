@@ -529,6 +529,7 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
           ? () => _blockFiles(message)
           : null,
       onTogglePin: () => _togglePin(message.id, pinned: message.pinned),
+      onMarkUnread: () => _markUnread(message),
       onReport: () => _report(message),
       onMenuStateChanged: _menuStateChanged,
     );
@@ -758,6 +759,30 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
     onUserContextMenu: widget.onUserContextMenu,
   );
 
+  /// Marks [message] and everything after it unread locally, on the server
+  /// (`manual: true`), and across the user's other devices.
+  void _markUnread(AccordMessage message) {
+    final serverKey = ref.readActiveServerKey();
+    if (serverKey == null) return;
+    final loaded =
+        ref.read(
+          accordMessagesControllerProvider(serverKey, widget.channelId),
+        ) ??
+        const <AccordMessage>[];
+    final position = readPositionBefore(loaded.map((m) => m.id), message.id);
+    unawaited(
+      ref
+          .read(readStateControllerProvider(serverKey).notifier)
+          .markUnreadFrom(
+            ref.read(accordAuthProvider.notifier).clientForKey(serverKey),
+            widget.channelId,
+            position,
+            spaceId: widget.spaceId,
+            latestMessageId: loaded.isEmpty ? message.id : loaded.last.id,
+          ),
+    );
+  }
+
   /// Copies a `daccord://navigate/…` link for [message] in [spaceId].
   void _copyMessageLink(String spaceId, AccordMessage message) {
     Clipboard.setData(
@@ -887,6 +912,11 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
               onSelected: () => _togglePin(message.id, pinned: message.pinned),
             ),
         ],
+      ),
+      AccordMenuEntry(
+        label: 'Mark unread',
+        icon: Icons.mark_chat_unread_outlined,
+        onSelected: () => _markUnread(message),
       ),
       if (canReport)
         AccordMenuEntry(
