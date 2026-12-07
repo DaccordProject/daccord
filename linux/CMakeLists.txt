@@ -64,6 +64,7 @@ add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc"
   "taskbar_badge.cc"
+  "global_hotkeys.cc"
   "tray_host.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
@@ -79,7 +80,7 @@ target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)
 
-target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK vulkan)
+target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK vulkan ${CMAKE_DL_LIBS})
 
 # Only the install-generated bundle's copy of the executable will launch
 # correctly, since the resources must in the right relative locations. To avoid

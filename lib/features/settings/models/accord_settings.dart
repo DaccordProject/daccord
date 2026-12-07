@@ -2,7 +2,9 @@ import 'dart:math' as math;
 
 import 'package:bonfire/features/settings/models/custom_keybind.dart';
 import 'package:bonfire/features/spaces/models/space_folder.dart';
+import 'package:bonfire/features/voice/models/global_hotkey.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
+import 'package:bonfire/features/voice/utils/hotkey_keycode_map.dart';
 import 'package:bonfire/shared/models/server_entity_key.dart';
 import 'package:bonfire/theme/app_theme.dart';
 
@@ -103,6 +105,8 @@ class AccordSettings {
     this.pushToTalk = false,
     this.pushToTalkKey = defaultPushToTalkKey,
     this.pushToTalkKeyLabel = defaultPushToTalkKeyLabel,
+    this.muteHotkey,
+    this.deafenHotkey,
     this.screenShareAudio = true,
     this.voiceNoiseSuppression = true,
     this.voiceEchoCancellation = true,
@@ -247,6 +251,16 @@ class AccordSettings {
 
   /// How [pushToTalkKey] is shown (its label on the layout used to bind it).
   final String pushToTalkKeyLabel;
+
+  /// Custom Toggle Mute hotkey chord. `null` uses the platform default
+  /// (`Ctrl+Shift+M` on Windows/Linux, `⌘⇧M` on macOS); [GlobalHotkeyChord.unbound]
+  /// explicitly disables the hotkey.
+  final GlobalHotkeyChord? muteHotkey;
+
+  /// Custom Toggle Deafen hotkey chord. `null` uses the platform default
+  /// (`Ctrl+Shift+D` on Windows/Linux, `⌘⇧D` on macOS); [GlobalHotkeyChord.unbound]
+  /// explicitly disables the hotkey.
+  final GlobalHotkeyChord? deafenHotkey;
 
   /// Share the shared browser tab or screen's audio alongside the video where
   /// the platform supports capturing it (desktop browsers).
@@ -428,6 +442,10 @@ class AccordSettings {
     bool? pushToTalk,
     int? pushToTalkKey,
     String? pushToTalkKeyLabel,
+    GlobalHotkeyChord? muteHotkey,
+    bool clearMuteHotkey = false,
+    GlobalHotkeyChord? deafenHotkey,
+    bool clearDeafenHotkey = false,
     bool? screenShareAudio,
     bool? voiceNoiseSuppression,
     bool? voiceEchoCancellation,
@@ -496,6 +514,10 @@ class AccordSettings {
       pushToTalk: pushToTalk ?? this.pushToTalk,
       pushToTalkKey: pushToTalkKey ?? this.pushToTalkKey,
       pushToTalkKeyLabel: pushToTalkKeyLabel ?? this.pushToTalkKeyLabel,
+      muteHotkey: clearMuteHotkey ? null : (muteHotkey ?? this.muteHotkey),
+      deafenHotkey: clearDeafenHotkey
+          ? null
+          : (deafenHotkey ?? this.deafenHotkey),
       screenShareAudio: screenShareAudio ?? this.screenShareAudio,
       voiceNoiseSuppression:
           voiceNoiseSuppression ?? this.voiceNoiseSuppression,
@@ -541,6 +563,22 @@ class AccordSettings {
       hiddenSpaces: hiddenSpaces ?? this.hiddenSpaces,
       channelListWidth: channelListWidth ?? this.channelListWidth,
     );
+  }
+
+  /// Resolves the active Toggle Mute hotkey for the current platform, or null
+  /// when explicitly unbound.
+  GlobalHotkeyChord? effectiveMuteHotkey({bool macOS = false}) {
+    final custom = muteHotkey;
+    if (custom == null) return defaultMuteHotkey(macOS: macOS);
+    return custom.isUnbound ? null : custom;
+  }
+
+  /// Resolves the active Toggle Deafen hotkey for the current platform, or null
+  /// when explicitly unbound.
+  GlobalHotkeyChord? effectiveDeafenHotkey({bool macOS = false}) {
+    final custom = deafenHotkey;
+    if (custom == null) return defaultDeafenHotkey(macOS: macOS);
+    return custom.isUnbound ? null : custom;
   }
 
   /// Whether the named sound (see `SoundManager.userSounds`) is enabled
@@ -719,6 +757,8 @@ class AccordSettings {
     'pushToTalk': pushToTalk,
     'pushToTalkKey': pushToTalkKey,
     'pushToTalkKeyLabel': pushToTalkKeyLabel,
+    'muteHotkey': muteHotkey?.toJson(),
+    'deafenHotkey': deafenHotkey?.toJson(),
     'screenShareAudio': screenShareAudio,
     'voiceNoiseSuppression': voiceNoiseSuppression,
     'voiceEchoCancellation': voiceEchoCancellation,
@@ -801,6 +841,8 @@ class AccordSettings {
       pushToTalkKeyLabel: (pttLabel == null || pttLabel.isEmpty)
           ? defaultPushToTalkKeyLabel
           : pttLabel,
+      muteHotkey: GlobalHotkeyChord.fromJson(json['muteHotkey']),
+      deafenHotkey: GlobalHotkeyChord.fromJson(json['deafenHotkey']),
       screenShareAudio: json['screenShareAudio'] as bool? ?? true,
       voiceNoiseSuppression: json['voiceNoiseSuppression'] as bool? ?? true,
       voiceEchoCancellation: json['voiceEchoCancellation'] as bool? ?? true,

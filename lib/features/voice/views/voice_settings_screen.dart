@@ -1,17 +1,24 @@
+import 'dart:async';
+
 import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:bonfire/shared/components/settings_scaffold.dart';
 import 'package:bonfire/shared/components/section_header.dart';
 import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
+import 'package:bonfire/features/voice/services/global_hotkey_backend.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
 import 'package:bonfire/features/voice/utils/audio_output_support.dart';
+import 'package:bonfire/features/voice/utils/hotkey_keycode_map.dart';
 import 'package:bonfire/features/voice/utils/voice_logic.dart';
+import 'package:bonfire/features/voice/views/global_hotkey_status_banner.dart';
 import 'package:bonfire/features/voice/views/mic_level_meter.dart';
 import 'package:bonfire/theme/theme.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:livekit_client/livekit_client.dart';
+import 'package:universal_platform/universal_platform.dart';
 
 /// Opens the Voice & Video settings page (input/output devices, volumes,
 /// sensitivity + live mic test, camera).
@@ -35,10 +42,51 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
   List<MediaDevice> _videoInputs = const [];
   bool _loadingDevices = true;
 
+  GlobalHotkeyBackend? _hotkeyProbe;
+  GlobalHotkeyStatus? _hotkeyStatus;
+
+  bool get _isMobilePlatform =>
+      !kIsWeb && (UniversalPlatform.isIOS || UniversalPlatform.isAndroid);
+
+  bool get _isMacOS => !kIsWeb && UniversalPlatform.isMacOS;
+
   @override
   void initState() {
     super.initState();
     _loadDevices();
+    if (!_isMobilePlatform) {
+      _hotkeyProbe = createGlobalHotkeyBackend();
+      unawaited(_refreshHotkeyStatus());
+    }
+  }
+
+  @override
+  void dispose() {
+    final probe = _hotkeyProbe;
+    _hotkeyProbe = null;
+    if (probe != null) unawaited(probe.dispose());
+    super.dispose();
+  }
+
+  Future<void> _refreshHotkeyStatus() async {
+    final probe = _hotkeyProbe;
+    if (probe == null) return;
+    final status = await probe.checkStatus();
+    if (!mounted) return;
+    setState(() => _hotkeyStatus = status);
+  }
+
+  Future<void> _openInputMonitoringSettings() async {
+    final probe = _hotkeyProbe;
+    if (probe == null) return;
+    await probe.requestPermission();
+    await probe.openPermissionSettings();
+  }
+
+  Future<void> _recheckHotkeyPermission() async {
+    await _refreshHotkeyStatus();
+    if (!mounted) return;
+    await ref.read(voiceControllerProvider.notifier).refreshGlobalHotkeyStatus();
   }
 
   Future<void> _loadDevices() async {
@@ -96,36 +144,89 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
             value: settings.inputVolume,
             onChanged: controller.setInputVolume,
           ),
-          SectionHeader('Input mode'),
+          SectionHeader('Input mode & hotkeys'),
+          if (!_isMobilePlatform && _hotkeyStatus != null)
+            GlobalHotkeyStatusBanner(
+              status: _hotkeyStatus!,
+              onOpenPermissionSettings: _hotkeyStatus!.needsPermission
+                  ? _openInputMonitoringSettings
+                  : null,
+              onRecheckStatus: _hotkeyStatus!.needsPermission
+                  ? _recheckHotkeyPermission
+                  : null,
+            ),
           SwitchListTile(
             key: const Key('push-to-talk-switch'),
             title: const Text('Push to talk'),
             subtitle: Text(
-              'Your mic only transmits while you hold the push-to-talk key '
-              '(with the app focused) or the hold-to-talk button.',
+              _hotkeyStatus?.isAvailable == true
+                  ? 'Your mic only transmits while you hold the key — even '
+                        'while another app has focus — or the hold-to-talk '
+                        'button.'
+                  : 'Your mic only transmits while you hold the push-to-talk '
+                        'key (with the app focused) or the hold-to-talk '
+                        'button.',
               style: theme.textTheme.bodySmall!.copyWith(color: colors.gray),
             ),
             value: settings.pushToTalk,
             onChanged: controller.setPushToTalk,
           ),
-          ListTile(
-            key: const Key('push-to-talk-key'),
-            enabled: settings.pushToTalk,
-            title: const Text('Push-to-talk key'),
-            subtitle: Text(settings.pushToTalkKeyLabel),
-            trailing: TextButton(
-              key: const Key('push-to-talk-key-change'),
-              onPressed: settings.pushToTalk
-                  ? () async {
-                      final key = await _captureKey(context);
-                      if (key != null && mounted) {
-                        controller.setPushToTalkKey(key.$1, key.$2);
+          if (!_isMobilePlatform) ...[
+            ListTile(
+              key: const Key('push-to-talk-key'),
+              enabled: settings.pushToTalk,
+              title: const Text('Push-to-talk key'),
+              subtitle: Text(settings.pushToTalkKeyLabel),
+              trailing: TextButton(
+                key: const Key('push-to-talk-key-change'),
+                onPressed: settings.pushToTalk
+                    ? () async {
+                        final key = await _captureSingleKey(context);
+                        if (key != null && mounted) {
+                          controller.setPushToTalkKey(key.$1, key.$2);
+                        }
                       }
-                    }
-                  : null,
-              child: const Text('Change'),
+                    : null,
+                child: const Text('Change'),
+              ),
             ),
-          ),
+            _ChordHotkeyTile(
+              key: const Key('mute-hotkey-tile'),
+              title: 'Toggle mute hotkey',
+              chord: settings.effectiveMuteHotkey(macOS: _isMacOS),
+              isCustomized: settings.muteHotkey != null,
+              onRecord: () async {
+                final chord = await _captureChord(
+                  context,
+                  title: 'Toggle mute hotkey',
+                  macOS: _isMacOS,
+                );
+                if (chord != null && mounted) controller.setMuteHotkey(chord);
+              },
+              onClear: () =>
+                  controller.setMuteHotkey(const GlobalHotkeyChord.unbound()),
+              onReset: () => controller.setMuteHotkey(null),
+            ),
+            _ChordHotkeyTile(
+              key: const Key('deafen-hotkey-tile'),
+              title: 'Toggle deafen hotkey',
+              chord: settings.effectiveDeafenHotkey(macOS: _isMacOS),
+              isCustomized: settings.deafenHotkey != null,
+              onRecord: () async {
+                final chord = await _captureChord(
+                  context,
+                  title: 'Toggle deafen hotkey',
+                  macOS: _isMacOS,
+                );
+                if (chord != null && mounted) {
+                  controller.setDeafenHotkey(chord);
+                }
+              },
+              onClear: () =>
+                  controller.setDeafenHotkey(const GlobalHotkeyChord.unbound()),
+              onReset: () => controller.setDeafenHotkey(null),
+            ),
+          ],
           SectionHeader('Mic test'),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -403,9 +504,54 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
   }
 }
 
-/// Waits for the next key press and returns its physical USB HID usage and a
-/// display label, or null when the dialog is dismissed.
-Future<(int, String)?> _captureKey(BuildContext context) {
+/// Row for displaying, recording, clearing, or resetting a voice chord hotkey.
+class _ChordHotkeyTile extends StatelessWidget {
+  const _ChordHotkeyTile({
+    super.key,
+    required this.title,
+    required this.chord,
+    required this.isCustomized,
+    required this.onRecord,
+    required this.onClear,
+    required this.onReset,
+  });
+
+  final String title;
+  final GlobalHotkeyChord? chord;
+  final bool isCustomized;
+  final VoidCallback onRecord;
+  final VoidCallback onClear;
+  final VoidCallback onReset;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = BonfireThemeExtension.of(context);
+    final label = chord == null ? 'Not set' : chord!.label;
+    return ListTile(
+      title: Text(title),
+      subtitle: Text(
+        label,
+        style: Theme.of(context).textTheme.bodySmall!.copyWith(
+          color: chord == null ? colors.gray : colors.dirtyWhite,
+        ),
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (isCustomized)
+            TextButton(onPressed: onReset, child: const Text('Reset')),
+          if (chord != null)
+            TextButton(onPressed: onClear, child: const Text('Clear')),
+          TextButton(onPressed: onRecord, child: const Text('Change')),
+        ],
+      ),
+    );
+  }
+}
+
+/// Waits for a single physical key press (including modifiers) for
+/// Push-to-Talk and returns `(usbHidUsage, label)`, or null if cancelled.
+Future<(int, String)?> _captureSingleKey(BuildContext context) {
   var popped = false;
   return showDialog<(int, String)>(
     context: context,
@@ -419,9 +565,10 @@ Future<(int, String)?> _captureKey(BuildContext context) {
           Navigator.of(dialogContext).pop();
           return KeyEventResult.handled;
         }
-        Navigator.of(
-          dialogContext,
-        ).pop((event.physicalKey.usbHidUsage, pushToTalkKeyLabel(event)));
+        Navigator.of(dialogContext).pop((
+          event.physicalKey.usbHidUsage,
+          formatHotkeyKeyLabel(event),
+        ));
         return KeyEventResult.handled;
       },
       child: AlertDialog(
@@ -442,16 +589,78 @@ Future<(int, String)?> _captureKey(BuildContext context) {
   );
 }
 
+/// Waits for a non-modifier key (with any held modifiers) for Mute/Deafen and
+/// returns the recorded [GlobalHotkeyChord], or null if cancelled.
+Future<GlobalHotkeyChord?> _captureChord(
+  BuildContext context, {
+  required String title,
+  required bool macOS,
+}) {
+  var popped = false;
+  return showDialog<GlobalHotkeyChord>(
+    context: context,
+    builder: (dialogContext) => Focus(
+      autofocus: true,
+      onKeyEvent: (_, event) {
+        if (popped) return KeyEventResult.handled;
+        if (event is! KeyDownEvent) return KeyEventResult.handled;
+        if (event.logicalKey == LogicalKeyboardKey.escape) {
+          popped = true;
+          Navigator.of(dialogContext).pop();
+          return KeyEventResult.handled;
+        }
+        if (isModifierPhysicalKey(event.physicalKey)) {
+          return KeyEventResult.handled;
+        }
+        popped = true;
+        final keyboard = HardwareKeyboard.instance;
+        final control = keyboard.isControlPressed;
+        final shift = keyboard.isShiftPressed;
+        final alt = keyboard.isAltPressed;
+        final meta = keyboard.isMetaPressed;
+        final keyLabel = formatHotkeyKeyLabel(event);
+        Navigator.of(dialogContext).pop(
+          GlobalHotkeyChord(
+            usbHidUsage: event.physicalKey.usbHidUsage,
+            control: control,
+            shift: shift,
+            alt: alt,
+            meta: meta,
+            label: GlobalHotkeyChord.formatLabel(
+              keyLabel: keyLabel,
+              control: control,
+              shift: shift,
+              alt: alt,
+              meta: meta,
+              macOS: macOS,
+            ),
+          ),
+        );
+        return KeyEventResult.handled;
+      },
+      child: AlertDialog(
+        title: Text(title),
+        content: const Text(
+          'Press the key combination to use (e.g. Ctrl+Shift+M). Esc cancels.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              if (popped) return;
+              popped = true;
+              Navigator.of(dialogContext).pop();
+            },
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 /// How a bound key is shown: the character it types on the current layout,
 /// else the key's name (F-keys, Ctrl, Space…).
-String pushToTalkKeyLabel(KeyEvent event) {
-  if (event.logicalKey == LogicalKeyboardKey.space) return 'Space';
-  final character = event.character?.trim() ?? '';
-  if (character.isNotEmpty) return character.toUpperCase();
-  final label = event.logicalKey.keyLabel.trim();
-  if (label.isNotEmpty) return label;
-  return 'Key ${event.physicalKey.usbHidUsage.toRadixString(16)}';
-}
+String pushToTalkKeyLabel(KeyEvent event) => formatHotkeyKeyLabel(event);
 
 /// A device picker with a leading "System default" option (empty id).
 class _DeviceDropdown extends StatelessWidget {

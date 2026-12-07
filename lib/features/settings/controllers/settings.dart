@@ -4,6 +4,7 @@ import 'package:bonfire/features/profiles/services/profile_store.dart';
 import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/settings/models/custom_keybind.dart';
 import 'package:bonfire/features/spaces/models/space_folder.dart';
+import 'package:bonfire/features/voice/models/global_hotkey.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
 import 'package:bonfire/shared/models/server_entity_key.dart';
 import 'package:bonfire/theme/app_theme.dart';
@@ -183,6 +184,22 @@ class SettingsController extends _$SettingsController {
       ),
     );
   }
+
+  /// Updates the Toggle Mute hotkey (`null` resets to platform default;
+  /// [GlobalHotkeyChord.unbound] disables it).
+  void setMuteHotkey(GlobalHotkeyChord? chord) => _update(
+    chord == null
+        ? state.copyWith(clearMuteHotkey: true)
+        : state.copyWith(muteHotkey: chord),
+  );
+
+  /// Updates the Toggle Deafen hotkey (`null` resets to platform default;
+  /// [GlobalHotkeyChord.unbound] disables it).
+  void setDeafenHotkey(GlobalHotkeyChord? chord) => _update(
+    chord == null
+        ? state.copyWith(clearDeafenHotkey: true)
+        : state.copyWith(deafenHotkey: chord),
+  );
 
   void setScreenShareAudio(bool enabled) =>
       _update(state.copyWith(screenShareAudio: enabled));
