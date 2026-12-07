@@ -4,7 +4,9 @@ import 'package:accordkit/accordkit.dart';
 import 'package:bonfire/features/authentication/models/accord_auth_state.dart';
 import 'package:bonfire/features/authentication/models/accord_session.dart';
 import 'package:bonfire/features/authentication/repositories/accord_auth.dart';
+import 'package:bonfire/features/member/controllers/accord_members.dart';
 import 'package:bonfire/features/messaging/controllers/space_stickers.dart';
+import 'package:bonfire/features/messaging/views/message_pane/message_pane.dart';
 import 'package:bonfire/features/messaging/views/stickers.dart';
 import 'package:bonfire/features/server/models/accord_server.dart';
 import 'package:bonfire/features/settings/controllers/settings.dart';
@@ -297,7 +299,7 @@ void main() {
 
   group('showStickerPicker', () {
     testWidgets(
-      'opens desktop popover with current space first, supports search, and returns picked sticker',
+      'opens desktop popover with current space first, omits empty spaces from tabs, supports search, and returns picked sticker',
       (tester) async {
         tester.view.physicalSize = const Size(1280, 800);
         tester.view.devicePixelRatio = 1.0;
@@ -315,6 +317,7 @@ void main() {
               settingsControllerProvider.overrideWith(_Settings.new),
               spacesControllerProvider.overrideWithValue([
                 AccordSpace(id: 's0', name: 'Other'),
+                AccordSpace(id: 's_empty', name: 'Empty'),
                 AccordSpace(id: 's1', name: 'Home'),
               ]),
               spaceStickersControllerProvider('', 's1').overrideWith(
@@ -326,6 +329,10 @@ void main() {
               spaceStickersControllerProvider(
                 '',
                 's0',
+              ).overrideWith(() => _Stickers([_sticker('c', name: 'Other')])),
+              spaceStickersControllerProvider(
+                '',
+                's_empty',
               ).overrideWith(() => _Stickers(const [])),
             ],
             child: MaterialApp(
@@ -365,6 +372,63 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('sticker-b')));
         await _settle(tester);
         expect(picked?.id, 'b');
+      },
+    );
+
+    testWidgets(
+      'omits current space when it has no stickers and shows empty state when no spaces have stickers',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final server = AccordServer.fromBaseUrl('https://chat.example');
+        final client = AccordClient(token: 't', baseUrl: server.baseUrl);
+        addTearDown(client.dispose);
+
+        final container = ProviderContainer(
+          overrides: [
+            accordAuthProvider.overrideWithValue(_loggedIn(client, server)),
+            settingsControllerProvider.overrideWith(_Settings.new),
+            spacesControllerProvider.overrideWithValue([
+              AccordSpace(id: 's1', name: 'Home'),
+              AccordSpace(id: 's2', name: 'Other'),
+            ]),
+            spaceStickersControllerProvider(
+              '',
+              's1',
+            ).overrideWith(() => _Stickers(const [])),
+            spaceStickersControllerProvider(
+              '',
+              's2',
+            ).overrideWith(() => _Stickers([_sticker('st2', name: 'Cheers')])),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: buildAppTheme(AppThemePreset.dark),
+              home: const Scaffold(body: StickerPickerPopover(spaceId: 's1')),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(
+          tester.widgetList<Tab>(find.byType(Tab)).map((t) => t.text),
+          ['Other'],
+        );
+
+        container
+            .read(spaceStickersControllerProvider('', 's2').notifier)
+            .remove('st2');
+        await tester.pump();
+
+        expect(find.byType(Tab), findsNothing);
+        expect(find.text('No stickers available.'), findsOneWidget);
       },
     );
 
@@ -500,5 +564,100 @@ void main() {
       expect(find.text('No stickers yet.'), findsOneWidget);
       expect(requests.any((r) => r.method == 'DELETE'), isTrue);
     });
+  });
+
+  group('composer sticker button visibility', () {
+    testWidgets(
+      'hides sticker button when no spaces have stickers and shows it when any space has stickers',
+      (tester) async {
+        final server = AccordServer.fromBaseUrl('https://chat.example');
+        final client = AccordClient(
+          token: 't',
+          baseUrl: server.baseUrl,
+          httpClient: MockClient(
+            (_) async => http.Response(
+              jsonEncode({'data': []}),
+              200,
+              headers: {'content-type': 'application/json'},
+            ),
+          ),
+        );
+        addTearDown(client.dispose);
+
+        final home = AccordSpace(
+          id: 's1',
+          name: 'Home',
+          ownerId: 'u',
+          roles: [
+            AccordRole(
+              id: 'everyone',
+              name: '@everyone',
+              position: 0,
+              permissions: [AccordPermission.sendMessages],
+            ),
+          ],
+        );
+        final other = AccordSpace(id: 's2', name: 'Other');
+        final channel = AccordChannel(
+          id: 'c1',
+          spaceId: 's1',
+          name: 'general',
+          type: 'text',
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            accordAuthProvider.overrideWithValue(_loggedIn(client, server)),
+            settingsControllerProvider.overrideWith(_Settings.new),
+            spacesControllerProvider.overrideWithValue([home, other]),
+            accordMembersControllerProvider('', 's1').overrideWithValue({
+              'u': AccordMember(userId: 'u', spaceId: 's1'),
+            }),
+            spaceStickersControllerProvider(
+              '',
+              's1',
+            ).overrideWith(() => _Stickers(const [])),
+            spaceStickersControllerProvider(
+              '',
+              's2',
+            ).overrideWith(() => _Stickers(const [])),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: buildAppTheme(AppThemePreset.dark),
+              home: Scaffold(
+                body: MessagePane(
+                  channel: channel,
+                  channelId: 'c1',
+                  spaceId: 's1',
+                ),
+              ),
+            ),
+          ),
+        );
+        await _settle(tester);
+
+        expect(find.byKey(const Key('sticker-pick')), findsNothing);
+
+        // Adding a sticker in another space makes the sticker button appear.
+        container
+            .read(spaceStickersControllerProvider('', 's2').notifier)
+            .upsert(_sticker('st2', name: 'Cheers'));
+        await tester.pump();
+        expect(find.byKey(const Key('sticker-pick')), findsOneWidget);
+
+        // Removing the last sticker hides the sticker button again.
+        container
+            .read(spaceStickersControllerProvider('', 's2').notifier)
+            .remove('st2');
+        await tester.pump();
+        expect(find.byKey(const Key('sticker-pick')), findsNothing);
+      },
+    );
   });
 }

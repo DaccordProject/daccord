@@ -1300,23 +1300,28 @@ class _ComposerState extends ConsumerState<_Composer>
                       ),
                     ),
                     if (widget.spaceId != null)
-                      Builder(
-                        builder: (buttonContext) => IconButton(
-                          key: const Key('sticker-pick'),
-                          tooltip: sendBlocked && cooldown != null
-                              ? sendCooldownLabel(cooldown, now)
-                              : 'Stickers',
-                          onPressed: _sending || sendBlocked
-                              ? null
-                              : () => _pickSticker(buttonContext),
-                          icon: Icon(
-                            Icons.sticky_note_2_outlined,
-                            size: 20,
-                            color: sendBlocked
-                                ? colors.gray
-                                : colors.dirtyWhite,
-                          ),
-                        ),
+                      Consumer(
+                        builder: (buttonContext, ref, _) {
+                          if (!watchHasAvailableStickers(ref)) {
+                            return const SizedBox.shrink();
+                          }
+                          return IconButton(
+                            key: const Key('sticker-pick'),
+                            tooltip: sendBlocked && cooldown != null
+                                ? sendCooldownLabel(cooldown, now)
+                                : 'Stickers',
+                            onPressed: _sending || sendBlocked
+                                ? null
+                                : () => _pickSticker(buttonContext),
+                            icon: Icon(
+                              Icons.sticky_note_2_outlined,
+                              size: 20,
+                              color: sendBlocked
+                                  ? colors.gray
+                                  : colors.dirtyWhite,
+                            ),
+                          );
+                        },
                       ),
                     ValueListenableBuilder(
                       valueListenable: _controller,

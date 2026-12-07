@@ -159,6 +159,28 @@ class MessageSticker extends StatelessWidget {
   }
 }
 
+/// Whether at least one space on the active server has custom stickers loaded.
+///
+/// Watches every space's [spaceStickersControllerProvider] without
+/// short-circuiting so each space's sticker cache stays warm and reactive to
+/// gateway `sticker.*` updates, and returns `false` while loading or when no
+/// space has stickers.
+bool watchHasAvailableStickers(WidgetRef ref) {
+  final spaces = ref.watch(spacesControllerProvider);
+  if (spaces == null || spaces.isEmpty) return false;
+  final serverKey = ref.watchActiveServerKey() ?? '';
+  var hasAny = false;
+  for (final space in spaces) {
+    final stickers = ref.watch(
+      spaceStickersControllerProvider(serverKey, space.id),
+    );
+    if (stickers != null && stickers.isNotEmpty) {
+      hasAny = true;
+    }
+  }
+  return hasAny;
+}
+
 /// Picks a sticker from the spaces the user belongs to, [spaceId]'s first.
 ///
 /// Opens an anchored popover on desktop layouts (`shouldUseDesktopLayout`) and
@@ -346,13 +368,27 @@ class _StickerPickerBodyState extends ConsumerState<_StickerPickerBody> {
   Widget build(BuildContext context) {
     final colors = BonfireThemeExtension.of(context);
     final reducedMotion = _isReducedMotion(context, ref);
-    final spaces = [...?ref.watch(spacesControllerProvider)]
+    final serverKey = ref.watchActiveServerKey() ?? '';
+    final allSpaces = [...?ref.watch(spacesControllerProvider)]
       ..sort((a, b) {
         if (a.id == widget.spaceId) return -1;
         if (b.id == widget.spaceId) return 1;
         return 0;
       });
+    final spaces = <AccordSpace>[];
+    var anyLoading = false;
+    for (final space in allSpaces) {
+      final stickers = ref.watch(
+        spaceStickersControllerProvider(serverKey, space.id),
+      );
+      if (stickers == null) {
+        anyLoading = true;
+      } else if (stickers.isNotEmpty) {
+        spaces.add(space);
+      }
+    }
     if (spaces.isEmpty) {
+      if (anyLoading) return const LoadingView();
       return Center(
         child: Text(
           'No stickers available.',
