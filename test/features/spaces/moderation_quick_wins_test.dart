@@ -751,6 +751,9 @@ void main() {
                 ],
               });
             }
+            if (req.method == 'GET' && req.url.path.contains('/users/')) {
+              return _json({'data': null}, status: 404);
+            }
             return _json({
               'data': {'id': 'ok', 'status': 'actioned'},
             });
@@ -776,7 +779,7 @@ void main() {
         await openReportsPanel(
           tester,
           responder: (req) async {
-            if (req.method == 'GET') {
+            if (req.method == 'GET' && req.url.path.endsWith('/reports')) {
               return _json({
                 'data': [
                   {
@@ -790,6 +793,9 @@ void main() {
                   },
                 ],
               });
+            }
+            if (req.method == 'GET' && req.url.path.contains('/users/')) {
+              return _json({'data': null}, status: 404);
             }
             return _json({
               'data': {'id': 'r1', 'status': 'actioned'},
