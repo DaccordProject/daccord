@@ -102,6 +102,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pasteboard/pasteboard.dart';
 
+export 'package:bonfire/features/messaging/views/emoji_picker.dart'
+    show superReactionColor;
+
 part 'attachments.dart';
 part 'composer.dart';
 part 'dividers.dart';

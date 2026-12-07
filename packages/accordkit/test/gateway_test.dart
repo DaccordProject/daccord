@@ -265,6 +265,50 @@ void main() {
       await socket.dispose();
     });
 
+    test('super_reaction.add and .remove emit typed and raw events', () async {
+      final factory = FakeConnectionFactory();
+      final socket = makeSocket(factory);
+      final added = <Map<String, dynamic>>[];
+      final removed = <Map<String, dynamic>>[];
+      final raw = <RawGatewayEvent>[];
+      socket.onSuperReactionAdd.listen(added.add);
+      socket.onSuperReactionRemove.listen(removed.add);
+      socket.onRawEvent.listen(raw.add);
+
+      socket.connectToGateway('wss://x');
+      await pump();
+
+      factory.last.receive(jsonEncode({
+        'op': GatewayOpcodes.event,
+        'type': 'super_reaction.add',
+        'data': {
+          'channel_id': 'c1',
+          'message_id': 'm1',
+          'user_id': 'u2',
+          'emoji': '🔥',
+        },
+      }));
+      factory.last.receive(jsonEncode({
+        'op': GatewayOpcodes.event,
+        'type': 'super_reaction.remove',
+        'data': {
+          'channel_id': 'c1',
+          'message_id': 'm1',
+          'user_id': 'u2',
+          'emoji': 'party:42',
+        },
+      }));
+      await pump();
+
+      expect(added.single['emoji'], '🔥');
+      expect(added.single['message_id'], 'm1');
+      expect(removed.single['emoji'], 'party:42');
+      expect(removed.single['user_id'], 'u2');
+      expect(raw.map((e) => e.type),
+          ['super_reaction.add', 'super_reaction.remove']);
+      await socket.dispose();
+    });
+
     test('call.ring emits a typed AccordCallSignal', () async {
       final factory = FakeConnectionFactory();
       final socket = makeSocket(factory);

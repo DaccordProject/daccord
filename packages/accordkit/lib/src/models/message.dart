@@ -43,6 +43,9 @@ class AccordMessage {
   AccordMessageInteraction? interaction;
   List<String>? stickerIds;
 
+  /// Super reactions (`super_reactions`), counted apart from [reactions].
+  List<AccordSuperReaction> superReactions;
+
   /// The sticker(s) the message carries (`stickers`).
   List<AccordSticker> stickers;
   String? webhookId;
@@ -90,6 +93,7 @@ class AccordMessage {
     this.components,
     this.interaction,
     this.stickerIds,
+    List<AccordSuperReaction>? superReactions,
     List<AccordSticker>? stickers,
     this.webhookId,
     this.webhookAuthorName,
@@ -105,6 +109,7 @@ class AccordMessage {
         mentionRoles = mentionRoles ?? [],
         attachments = attachments ?? [],
         embeds = embeds ?? [],
+        superReactions = superReactions ?? [],
         stickers = stickers ?? [],
         threadParticipants = threadParticipants ?? [];
 
@@ -179,6 +184,11 @@ class AccordMessage {
       ];
     }
 
+    for (final r in asList(d['super_reactions']) ?? const []) {
+      final rm = asMap(r);
+      if (rm != null) m.superReactions.add(AccordSuperReaction.fromJson(rm));
+    }
+
     final rawRef = d['reply_to'] ?? d['message_reference'];
     final refMap = asMap(rawRef);
     if (refMap != null) {
@@ -235,6 +245,9 @@ class AccordMessage {
     if (components != null) d['components'] = components;
     if (interaction != null) d['interaction'] = interaction!.toJson();
     if (stickerIds != null) d['sticker_ids'] = stickerIds;
+    if (superReactions.isNotEmpty) {
+      d['super_reactions'] = toJsonList(superReactions);
+    }
     if (stickers.isNotEmpty) d['stickers'] = toJsonList(stickers);
     if (webhookId != null) d['webhook_id'] = webhookId;
     if (webhookAuthorName != null || webhookAuthorAvatar != null) {

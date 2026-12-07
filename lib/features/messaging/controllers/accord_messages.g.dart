@@ -72,7 +72,7 @@ final class AccordMessagesControllerProvider
 }
 
 String _$accordMessagesControllerHash() =>
-    r'1dd4688d3f91df363eaf8a8b219054131c4998a0';
+    r'0461bf80aea952a6db74f28a2f29d7704f3d2e4d';
 
 /// A channel's recent message history, keyed by channel ID, ordered
 /// oldest→newest for display. Self-loads via `messages.list` the first time
