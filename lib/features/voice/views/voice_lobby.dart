@@ -7,6 +7,8 @@ import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/features/voice/utils/audio_output_support.dart';
 import 'package:bonfire/features/voice/utils/participant_display.dart';
+import 'package:bonfire/features/voice/utils/voice_logic.dart'
+    show isVoiceChannelFull, voiceOccupancyLabel, voiceUserLimit;
 import 'package:bonfire/features/voice/views/voice_settings_screen.dart';
 import 'package:bonfire/shared/utils/client_access.dart';
 import 'package:bonfire/theme/theme.dart';
@@ -64,6 +66,19 @@ class VoiceLobbyBody extends ConsumerWidget {
       voiceControllerProvider.select((v) => (v.channelId, v.spaceId)),
     );
     final elsewhere = activeChannelId != null && activeChannelId != channelId;
+    final currentChannel = spaceId == null
+        ? null
+        : ref.watch(
+            accordChannelsControllerProvider(serverKey, spaceId!).select(
+              (channels) =>
+                  channels?.firstWhereOrNull((c) => c.id == channelId),
+            ),
+          );
+    final userLimit = voiceUserLimit(currentChannel?.userLimit);
+    final occupancyLabel = (userLimit != null && userLimit > 0)
+        ? voiceOccupancyLabel(states.length, userLimit)
+        : null;
+    final channelFull = isVoiceChannelFull(states.length, userLimit);
     String? activeName;
     if (elsewhere && activeSpaceId != null) {
       activeName = ref.watch(
@@ -155,6 +170,22 @@ class VoiceLobbyBody extends ConsumerWidget {
                         ?.copyWith(fontWeight: FontWeight.w700),
               ),
             ),
+            if (occupancyLabel != null)
+              Container(
+                key: const Key('voice-lobby-occupancy'),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: colors.background,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  channelFull ? '$occupancyLabel • Full' : occupancyLabel,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: channelFull ? colors.red : colors.gray,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
           ],
         ),
         const SizedBox(height: 4),

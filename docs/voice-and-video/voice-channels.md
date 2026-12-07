@@ -29,6 +29,11 @@ The voice bar provides these controls:
 - **Settings** -- Open voice settings
 - **Disconnect** -- Leave the voice channel
 
+If a moderator mutes or deafens you, the microphone (or headset) button turns
+red and explains why; your own mute toggle still works, and your microphone
+comes back when the moderator lifts the restriction. If a moderator moves you
+to another channel, daccord follows you into the new room automatically.
+
 ## Speaking Indicator
 
 When someone is speaking, a green ring appears around their avatar in the participant list.

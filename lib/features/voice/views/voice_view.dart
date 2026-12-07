@@ -19,6 +19,7 @@ import 'package:bonfire/features/voice/utils/voice_logic.dart'
 import 'package:bonfire/features/voice/views/push_to_talk_button.dart';
 import 'package:bonfire/features/voice/views/screen_share_picker.dart';
 import 'package:bonfire/features/voice/views/user_volume_menu.dart';
+import 'package:bonfire/features/voice/views/voice_moderation_menu.dart';
 import 'package:bonfire/features/voice/views/voice_settings_screen.dart';
 import 'package:bonfire/features/voice/views/voice_text_panel.dart';
 import 'package:bonfire/shared/components/horizontal_wheel_scroll.dart';
@@ -561,40 +562,66 @@ class _ConnectedBody extends ConsumerWidget {
       return const Center(child: Text('Connecting…'));
     }
 
+    final moderation = watchVoiceModerationContext(
+      ref,
+      spaceId,
+      channelId: channelId,
+    );
     final voice = ref.read(voiceControllerProvider.notifier);
-    Widget tileWidget(_Tile t, {bool square = false}) => _VideoTile(
-      key: ValueKey(t.tileKey),
-      videoKey: tileKeys.putIfAbsent(t.tileKey, GlobalKey.new),
-      fullScreen: fullScreen,
-      videoBuilder: videoBuilder,
-      tile: t,
-      speaking: speaking.contains(t.userId),
-      spotlighted: spotlightKey == t.spotlightKey,
-      square: square,
-      onDoubleTap: t.isScreen && !t.watching
+    Widget tileWidget(_Tile t, {bool square = false}) {
+      final rights = moderation.rightsFor(t.userId);
+      final canAdjustVolume = volumeServerKey != null && t.userId != myId;
+      final canModerate = spaceId != null && rights.any;
+      final openVolume = !canAdjustVolume
           ? null
-          : () => onToggleSpotlight(t.spotlightKey),
-      onToggleWatch: !t.isScreen || t.userId == myId
-          ? null
-          : () {
-              // Stopping also drops the stream's spotlight: an unwatched
-              // tile is only a "live" card and shouldn't fill the body.
-              if (t.watching && spotlightKey == t.spotlightKey) {
-                onToggleSpotlight(t.spotlightKey);
-              }
-              unawaited(voice.setWatchingStream(t.userId, !t.watching));
-            },
-      onOpenVolume: volumeServerKey == null || t.userId == myId
-          ? null
-          : (position) => showUserVolumeMenu(
+          : (Offset? position) => showUserVolumeMenu(
               context,
               serverKey: volumeServerKey,
               userId: t.userId,
               name: t.name,
               globalPosition: position,
               stream: t.isScreen,
-            ),
-    );
+            );
+      final openMenu = canModerate
+          ? (Offset? position) => showVoiceModerationMenu(
+              context,
+              serverKey: serverKey,
+              spaceId: spaceId!,
+              channelId: channelId,
+              userId: t.userId,
+              name: t.name,
+              globalPosition: position,
+              includeVolume: canAdjustVolume,
+              volumeServerKey: volumeServerKey,
+              stream: t.isScreen,
+            )
+          : openVolume;
+      return _VideoTile(
+        key: ValueKey(t.tileKey),
+        videoKey: tileKeys.putIfAbsent(t.tileKey, GlobalKey.new),
+        fullScreen: fullScreen,
+        videoBuilder: videoBuilder,
+        tile: t,
+        speaking: speaking.contains(t.userId),
+        spotlighted: spotlightKey == t.spotlightKey,
+        square: square,
+        onDoubleTap: t.isScreen && !t.watching
+            ? null
+            : () => onToggleSpotlight(t.spotlightKey),
+        onToggleWatch: !t.isScreen || t.userId == myId
+            ? null
+            : () {
+                // Stopping also drops the stream's spotlight: an unwatched
+                // tile is only a "live" card and shouldn't fill the body.
+                if (t.watching && spotlightKey == t.spotlightKey) {
+                  onToggleSpotlight(t.spotlightKey);
+                }
+                unawaited(voice.setWatchingStream(t.userId, !t.watching));
+              },
+        onOpenVolume: openVolume,
+        onOpenMenu: openMenu,
+      );
+    }
 
     // Spotlight a chosen tile (or an actively watched screen share, remote
     // first) above a strip. Unwatched peer streams stay in the grid as LIVE
@@ -655,7 +682,7 @@ class _ConnectedBody extends ConsumerWidget {
           bg: display.color,
           track: camera,
           isScreen: false,
-          muted: vs.selfMute || vs.selfDeaf,
+          muted: vs.selfMute || vs.selfDeaf || vs.mute || vs.deaf || vs.suppress,
         ),
       );
       final VideoTrack? screen = session == null
@@ -847,6 +874,7 @@ class _VideoTile extends StatelessWidget {
     this.square = false,
     this.onToggleWatch,
     this.onOpenVolume,
+    this.onOpenMenu,
     this.fullScreen = false,
     this.videoBuilder,
   });
@@ -867,15 +895,19 @@ class _VideoTile extends StatelessWidget {
   /// peer's screen tile.
   final VoidCallback? onToggleWatch;
 
-  /// Opens the local volume menu (right-click/button position, null on
-  /// long-press). Null for our own tiles.
+  /// Opens the local volume menu from the stream Volume pill button.
   final void Function(Offset? position)? onOpenVolume;
+
+  /// Opens the tile context menu (volume and/or moderation on right-click or
+  /// long-press).
+  final void Function(Offset? globalPosition)? onOpenMenu;
 
   @override
   Widget build(BuildContext context) {
     final colors = BonfireThemeExtension.of(context);
     final initial = accordInitial(tile.name);
     final openVolume = onOpenVolume;
+    final openMenu = onOpenMenu;
     final showVolume = tile.isScreen && openVolume != null;
     final showStopWatching =
         tile.isScreen && tile.watching && onToggleWatch != null;
@@ -901,10 +933,10 @@ class _VideoTile extends StatelessWidget {
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onDoubleTap: onDoubleTap,
-                onSecondaryTapUp: openVolume == null
+                onSecondaryTapUp: openMenu == null
                     ? null
-                    : (d) => openVolume(d.globalPosition),
-                onLongPress: openVolume == null ? null : () => openVolume(null),
+                    : (d) => openMenu(d.globalPosition),
+                onLongPress: openMenu == null ? null : () => openMenu(null),
                 child: tile.isScreen && !tile.watching
                     ? _LiveCard(tile: tile, onWatch: onToggleWatch)
                     : tile.track != null
@@ -1188,16 +1220,24 @@ class _ControlBar extends ConsumerWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               _ControlButton(
-                icon: voice.selfMute ? Icons.mic_off : Icons.mic,
-                tooltip: voice.selfMute ? 'Unmute' : 'Mute',
-                active: voice.selfMute,
+                icon: voice.selfMute || !voice.canSpeak
+                    ? Icons.mic_off
+                    : Icons.mic,
+                tooltip:
+                    voice.speakBlockedReason ??
+                    (voice.selfMute ? 'Unmute' : 'Mute'),
+                active: voice.selfMute || !voice.canSpeak,
                 activeColor: colors.red,
                 onPressed: notifier.toggleMute,
               ),
               _ControlButton(
-                icon: voice.selfDeaf ? Icons.headset_off : Icons.headset,
-                tooltip: voice.selfDeaf ? 'Undeafen' : 'Deafen',
-                active: voice.selfDeaf,
+                icon: voice.selfDeaf || voice.serverDeaf
+                    ? Icons.headset_off
+                    : Icons.headset,
+                tooltip: voice.serverDeaf
+                    ? 'A moderator has deafened you.'
+                    : (voice.selfDeaf ? 'Undeafen' : 'Deafen'),
+                active: voice.selfDeaf || voice.serverDeaf,
                 activeColor: colors.red,
                 onPressed: notifier.toggleDeafen,
               ),
