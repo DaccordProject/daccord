@@ -2,6 +2,7 @@ import 'package:accordkit/accordkit.dart';
 import 'package:bonfire/features/spaces/controllers/spaces.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart';
+import 'package:bonfire/features/voice/utils/audio_output_support.dart';
 import 'package:bonfire/features/voice/views/voice_bar.dart';
 import 'package:bonfire/theme/app_theme.dart';
 import 'package:flutter/material.dart';
@@ -132,5 +133,33 @@ void main() {
     await tester.pump();
 
     expect(find.byIcon(Icons.graphic_eq), findsNothing);
+  });
+
+  group('screen-share button visibility', () {
+    tearDown(() => debugCanShareScreen = null);
+
+    testWidgets('is shown when canShareScreen is true', (tester) async {
+      debugCanShareScreen = true;
+      await tester.pumpWidget(
+        _host(const VoiceConnection(channelId: 'c1', selfMute: true)),
+      );
+      await tester.pump();
+
+      expect(find.byIcon(Icons.screen_share), findsOneWidget);
+      expect(find.byTooltip('Screen share'), findsOneWidget);
+    });
+
+    testWidgets('is hidden when canShareScreen is false (e.g. mobile web)', (
+      tester,
+    ) async {
+      debugCanShareScreen = false;
+      await tester.pumpWidget(
+        _host(const VoiceConnection(channelId: 'c1', selfMute: true)),
+      );
+      await tester.pump();
+
+      expect(find.byIcon(Icons.screen_share), findsNothing);
+      expect(find.byTooltip('Screen share'), findsNothing);
+    });
   });
 }

@@ -11,6 +11,7 @@ import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart'
     show VoiceSession;
+import 'package:bonfire/features/voice/utils/audio_output_support.dart';
 import 'package:bonfire/features/voice/utils/participant_display.dart';
 import 'package:bonfire/features/voice/utils/voice_logic.dart'
     show SpotlightKey;
@@ -176,6 +177,10 @@ class _VoiceChannelViewState extends ConsumerState<VoiceChannelView> {
   /// recreates its video renderer, which crashes the engine on Windows.
   final _tileKeys = <String, GlobalKey>{};
 
+  /// Whether the strip of other participants under the spotlighted tile is
+  /// folded away so a watched stream can fill the body edge-to-edge.
+  bool _stripHidden = false;
+
   /// Whether the voice text-chat panel is open. Defaults open in full-screen and
   /// in the lobby, and closed for a call already in progress in the narrower
   /// message-pane presentation; the header toggle then wins until the view
@@ -209,6 +214,7 @@ class _VoiceChannelViewState extends ConsumerState<VoiceChannelView> {
     // per-channel view state has to be re-derived rather than carried over.
     if (oldWidget.channelId != widget.channelId) {
       _spotlightKey = null;
+      _stripHidden = false;
       _chatOpen = _defaultChatOpen();
       _tileKeys.clear();
     }
@@ -268,12 +274,15 @@ class _VoiceChannelViewState extends ConsumerState<VoiceChannelView> {
             tileKeys: _tileKeys,
             channelId: widget.channelId,
             spaceId: widget.spaceId,
+            edgeToEdge: widget.fullScreen,
             fullScreen: widget.fullScreen,
             videoBuilder: widget.videoBuilder,
             spotlightKey: _spotlightKey,
             onToggleSpotlight: (key) => setState(
               () => _spotlightKey = _spotlightKey == key ? null : key,
             ),
+            stripHidden: _stripHidden,
+            onToggleStrip: () => setState(() => _stripHidden = !_stripHidden),
           )
         : VoiceLobbyBody(
             channelId: widget.channelId,
@@ -474,6 +483,9 @@ class _ConnectedBody extends ConsumerWidget {
     required this.spaceId,
     required this.spotlightKey,
     required this.onToggleSpotlight,
+    this.edgeToEdge = false,
+    this.stripHidden = false,
+    this.onToggleStrip,
     this.fullScreen = false,
     this.videoBuilder,
   });
@@ -491,6 +503,14 @@ class _ConnectedBody extends ConsumerWidget {
   final String? spaceId;
   final SpotlightKey? spotlightKey;
   final ValueChanged<SpotlightKey> onToggleSpotlight;
+
+  /// Drop the gutter and rounded corners around the spotlighted tile (full
+  /// screen).
+  final bool edgeToEdge;
+
+  /// Whether the participant strip under the spotlighted tile is folded away.
+  final bool stripHidden;
+  final VoidCallback? onToggleStrip;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -534,7 +554,7 @@ class _ConnectedBody extends ConsumerWidget {
     }
 
     final voice = ref.read(voiceControllerProvider.notifier);
-    Widget tileWidget(_Tile t) => _VideoTile(
+    Widget tileWidget(_Tile t, {bool square = false}) => _VideoTile(
       key: ValueKey(t.tileKey),
       videoKey: tileKeys.putIfAbsent(t.tileKey, GlobalKey.new),
       fullScreen: fullScreen,
@@ -542,6 +562,7 @@ class _ConnectedBody extends ConsumerWidget {
       tile: t,
       speaking: speaking.contains(t.userId),
       spotlighted: spotlightKey == t.spotlightKey,
+      square: square,
       onDoubleTap: t.isScreen && !t.watching
           ? null
           : () => onToggleSpotlight(t.spotlightKey),
@@ -571,6 +592,9 @@ class _ConnectedBody extends ConsumerWidget {
             if (i != spotlightIdx) tiles[i],
         ],
         tileBuilder: tileWidget,
+        edgeToEdge: edgeToEdge,
+        stripHidden: stripHidden,
+        onToggleStrip: onToggleStrip,
       );
     }
 
@@ -648,51 +672,116 @@ class _ConnectedBody extends ConsumerWidget {
 }
 
 /// One spotlighted tile filling the body above a horizontal strip of the
-/// remaining tiles.
+/// remaining tiles. A chevron between them folds the strip away so a watched
+/// stream can fill the body edge-to-edge; when folded, the chevron floats over
+/// the video's bottom edge.
 class _SpotlightLayout extends StatelessWidget {
   const _SpotlightLayout({
     required this.spotlight,
     required this.rest,
     required this.tileBuilder,
+    this.edgeToEdge = false,
+    this.stripHidden = false,
+    this.onToggleStrip,
   });
 
   final _Tile spotlight;
   final List<_Tile> rest;
-  final Widget Function(_Tile) tileBuilder;
+  final Widget Function(_Tile, {bool square}) tileBuilder;
+  final bool edgeToEdge;
+  final bool stripHidden;
+  final VoidCallback? onToggleStrip;
 
   @override
   Widget build(BuildContext context) {
+    final video = Padding(
+      key: const Key('voice-spotlight-padding'),
+      padding: EdgeInsets.all(edgeToEdge ? 0 : 8),
+      child: tileBuilder(spotlight, square: edgeToEdge),
+    );
+    final chevron = onToggleStrip == null
+        ? null
+        : _StripChevron(hidden: stripHidden, onPressed: onToggleStrip!);
+    final stripHeight = shouldUseDesktopLayout(context) ? 110.0 : 88.0;
+
+    // Keep the spotlight in a fixed Column -> Expanded -> Stack slot across
+    // strip toggles so an active VideoTrackRenderer is never recreated.
     return Column(
       children: [
         Expanded(
-          child: Padding(
-            padding: const EdgeInsets.all(8),
-            child: tileBuilder(spotlight),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              video,
+              if (stripHidden && chevron != null)
+                Positioned(left: 0, right: 0, bottom: 8, child: chevron),
+            ],
           ),
         ),
-        SizedBox(
-          height: 110,
-          child: ScrollConfiguration(
-            behavior: ScrollConfiguration.of(
-              context,
-            ).copyWith(scrollbars: false),
-            child: HorizontalWheelScroll(
-              builder: (context, controller) => ListView(
-                controller: controller,
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                children: [
-                  for (final t in rest)
-                    Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: AspectRatio(aspectRatio: 1, child: tileBuilder(t)),
-                    ),
-                ],
+        if (!stripHidden) ...[
+          if (chevron != null) chevron,
+          SizedBox(
+            height: stripHeight,
+            child: ScrollConfiguration(
+              behavior: ScrollConfiguration.of(
+                context,
+              ).copyWith(scrollbars: false),
+              child: HorizontalWheelScroll(
+                builder: (context, controller) => ListView(
+                  controller: controller,
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  children: [
+                    for (final t in rest)
+                      Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: AspectRatio(
+                          aspectRatio: 1,
+                          child: tileBuilder(t),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Small centred chevron that folds the participant strip under the spotlighted
+/// tile away and brings it back.
+class _StripChevron extends StatelessWidget {
+  const _StripChevron({required this.hidden, required this.onPressed});
+
+  final bool hidden;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Tooltip(
+        message: hidden ? 'Show participants' : 'Hide participants',
+        child: Material(
+          color: Colors.black54,
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            key: Key(hidden ? 'voice-strip-show' : 'voice-strip-hide'),
+            borderRadius: BorderRadius.circular(12),
+            onTap: onPressed,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+              child: Icon(
+                hidden ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                size: 20,
+                color: Colors.white,
               ),
             ),
           ),
         ),
-      ],
+      ),
     );
   }
 }
@@ -737,6 +826,7 @@ class _VideoTile extends StatelessWidget {
     required this.speaking,
     required this.spotlighted,
     required this.onDoubleTap,
+    this.square = false,
     this.onToggleWatch,
     this.fullScreen = false,
     this.videoBuilder,
@@ -752,6 +842,7 @@ class _VideoTile extends StatelessWidget {
   final bool speaking;
   final bool spotlighted;
   final VoidCallback? onDoubleTap;
+  final bool square;
 
   /// Starts or stops watching this peer's stream. Null for anything but a
   /// peer's screen tile.
@@ -767,7 +858,7 @@ class _VideoTile extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
           color: colors.foreground,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(square ? 0 : 8),
           border: speaking
               ? Border.all(color: colors.green, width: 2)
               : spotlighted
@@ -1015,7 +1106,7 @@ class _ControlBar extends ConsumerWidget {
             activeColor: colors.green,
             onPressed: notifier.toggleVideo,
           ),
-          if (!kIsWeb)
+          if (canShareScreen)
             _ControlButton(
               icon: voice.selfStream
                   ? Icons.stop_screen_share

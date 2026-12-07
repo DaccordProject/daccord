@@ -337,6 +337,18 @@ class _VoiceSettingsScreenState extends ConsumerState<VoiceSettingsScreen> {
               ],
             ),
           ),
+          if (canShareScreenAudio)
+            SwitchListTile(
+              key: const Key('screen-share-audio-switch'),
+              title: const Text('Share audio'),
+              subtitle: Text(
+                'Include sound from the shared browser tab or screen when '
+                'offered by the browser.',
+                style: theme.textTheme.bodySmall!.copyWith(color: colors.gray),
+              ),
+              value: settings.screenShareAudio,
+              onChanged: controller.setScreenShareAudio,
+            ),
           SwitchListTile(
             key: const Key('screen-share-motion-switch'),
             title: const Text('Prioritise smooth motion'),

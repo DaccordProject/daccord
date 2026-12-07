@@ -15,6 +15,14 @@ import 'package:livekit_client/livekit_client.dart'
 double voiceGain(num volumePercent) =>
     (volumePercent / 100).clamp(0.0, 2.0).toDouble();
 
+/// Publish options for a screen share's sound: music bitrate in stereo and no
+/// DTX, which would cut quiet passages of a video or game.
+const AudioPublishOptions screenShareAudioPublishOptions = AudioPublishOptions(
+  name: 'screen_share_audio',
+  encoding: AudioEncoding.presetMusicHighQualityStereo,
+  dtx: false,
+);
+
 /// Microphone processing and quality preferences for a voice session. The
 /// processing flags ask the platform's WebRTC stack (where supported) to clean
 /// up the capture; [highQuality] raises the mono Opus bitrate from 96 kbps to

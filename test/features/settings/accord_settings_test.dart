@@ -209,11 +209,12 @@ void main() {
       // Camera stays where it was: 720p30.
       expect(settings.videoDimensions, (1280, 720));
       expect(settings.videoFps, 30);
-      // Screen share gets its own, 60 fps ladder.
-      expect(settings.screenShareResolution, 0);
+      // Screen share gets its own, 60 fps ladder (0 = 480p, 1 = 720p default).
+      expect(settings.screenShareResolution, 1);
       expect(settings.screenShareDimensions, (1280, 720));
       expect(settings.screenShareFps, 60);
       expect(settings.screenShareMotionPriority, isTrue);
+      expect(settings.screenShareAudio, isTrue);
     });
 
     test('installs saved before the setting existed get the new defaults, '
@@ -245,18 +246,68 @@ void main() {
       expect(restored.screenShareMotionPriority, isFalse);
     });
 
+    test('480p and 4K presets map to expected dimensions and bitrates', () {
+      const p480 = AccordSettings(screenShareResolution: 0);
+      expect(p480.screenShareDimensions, (854, 480));
+      expect(p480.screenShareBitrate, 1500000);
+      expect(AccordSettings.screenShareResolutionLabels[0], '480p');
+
+      const p2160 = AccordSettings(screenShareResolution: 4);
+      expect(p2160.screenShareDimensions, (3840, 2160));
+      expect(p2160.screenShareBitrate, 16000000);
+      expect(AccordSettings.screenShareResolutionLabels[4], contains('2160p'));
+    });
+
+    test('a quality saved on the old 720p-first ladder keeps its size', () {
+      // Old index 0 was 720p -> new index 1; old index 1 was 1080p -> new 2.
+      final old720 = AccordSettings.fromJson(const {'screenShareResolution': 0});
+      expect(old720.screenShareResolution, 1);
+      expect(old720.screenShareDimensions, (1280, 720));
+
+      final old1080 = AccordSettings.fromJson(const {
+        'screenShareResolution': 1,
+      });
+      expect(old1080.screenShareResolution, 2);
+      expect(old1080.screenShareDimensions, (1920, 1080));
+
+      // New key takes precedence over legacy key when both exist.
+      final migrated = AccordSettings.fromJson(const {
+        'screenShareQuality': 0,
+        'screenShareResolution': 2,
+      });
+      expect(migrated.screenShareResolution, 0);
+      expect(migrated.screenShareDimensions, (854, 480));
+    });
+
+    test('screen share audio defaults on and round-trips', () {
+      expect(const AccordSettings().screenShareAudio, isTrue);
+      expect(AccordSettings.fromJson(const {}).screenShareAudio, isTrue);
+      const off = AccordSettings(screenShareAudio: false);
+      expect(AccordSettings.fromJson(off.toJson()).screenShareAudio, isFalse);
+      expect(
+        const AccordSettings().copyWith(screenShareAudio: false).screenShareAudio,
+        isFalse,
+      );
+    });
+
     test('an out-of-range persisted resolution is clamped', () {
       expect(
         AccordSettings.fromJson(const {
-          'screenShareResolution': 99,
+          'screenShareQuality': 99,
         }).screenShareResolution,
         AccordSettings.screenShareResolutionLabels.length - 1,
       );
       expect(
         AccordSettings.fromJson(const {
-          'screenShareResolution': -3,
+          'screenShareQuality': -3,
         }).screenShareResolution,
         0,
+      );
+      expect(
+        AccordSettings.fromJson(const {
+          'screenShareResolution': 99,
+        }).screenShareResolution,
+        AccordSettings.screenShareResolutionLabels.length - 1,
       );
     });
 
@@ -274,33 +325,45 @@ void main() {
     test('dimensions follow the resolution index', () {
       expect(
         const AccordSettings(screenShareResolution: 0).screenShareDimensions,
-        (1280, 720),
+        (854, 480),
       );
       expect(
         const AccordSettings(screenShareResolution: 1).screenShareDimensions,
-        (1920, 1080),
+        (1280, 720),
       );
       expect(
         const AccordSettings(screenShareResolution: 2).screenShareDimensions,
+        (1920, 1080),
+      );
+      expect(
+        const AccordSettings(screenShareResolution: 3).screenShareDimensions,
         (2560, 1440),
+      );
+      expect(
+        const AccordSettings(screenShareResolution: 4).screenShareDimensions,
+        (3840, 2160),
       );
     });
 
     test('bitrate ceilings sit in the live-streaming range for 60 fps', () {
-      const p720 = AccordSettings(screenShareResolution: 0);
-      const p1080 = AccordSettings(screenShareResolution: 1);
-      const p1440 = AccordSettings(screenShareResolution: 2);
+      const p480 = AccordSettings(screenShareResolution: 0);
+      const p720 = AccordSettings(screenShareResolution: 1);
+      const p1080 = AccordSettings(screenShareResolution: 2);
+      const p1440 = AccordSettings(screenShareResolution: 3);
+      const p2160 = AccordSettings(screenShareResolution: 4);
+      expect(p480.screenShareBitrate, 1500000);
       expect(p720.screenShareBitrate, 3000000);
       expect(p1080.screenShareBitrate, 6000000);
       expect(p1440.screenShareBitrate, 9000000);
+      expect(p2160.screenShareBitrate, 16000000);
       // And well clear of the camera presets they used to inherit.
       expect(p720.screenShareBitrate, greaterThan(p720.videoBitrate));
     });
 
     test('bitrate scales down sub-linearly with frame rate', () {
-      const base = AccordSettings(screenShareResolution: 0);
-      const at30 = AccordSettings(screenShareResolution: 0, screenShareFps: 30);
-      const at15 = AccordSettings(screenShareResolution: 0, screenShareFps: 15);
+      const base = AccordSettings(screenShareResolution: 1);
+      const at30 = AccordSettings(screenShareResolution: 1, screenShareFps: 30);
+      const at15 = AccordSettings(screenShareResolution: 1, screenShareFps: 15);
       expect(at30.screenShareBitrate, 2100000);
       expect(at15.screenShareBitrate, 1500000);
       // Halving fps must not halve the budget.
