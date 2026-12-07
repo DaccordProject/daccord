@@ -314,6 +314,9 @@ VoidCallback handleAccordEvents(
               .read(voiceControllerProvider.notifier)
               .handleForcedDisconnect(previousChannel ?? voice.channelId);
         }
+        if (vs.userId == me && vs.channelId != null) {
+          ref.read(voiceControllerProvider.notifier).applyServerFlags(vs);
+        }
       }
     }),
   );
@@ -328,7 +331,9 @@ VoidCallback handleAccordEvents(
       final isVoiceServer =
           serverKey == ref.read(voiceControllerProvider).serverKey;
       if (!isActive() && !isVoiceServer) return;
-      ref.read(voiceControllerProvider.notifier).handleServerUpdate(info);
+      ref
+          .read(voiceControllerProvider.notifier)
+          .handleServerUpdate(info, serverKey: serverKey);
     }),
   );
 

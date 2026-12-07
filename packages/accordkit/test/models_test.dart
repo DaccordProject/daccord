@@ -155,6 +155,20 @@ void main() {
       expect(AccordChannel.fromJson({'id': '1'}).rateLimitSeconds, 0);
     });
 
+    test('userLimitCount parses voice channel user limits tolerantly', () {
+      int limit(Object? raw) =>
+          AccordChannel.fromJson({'id': '1', 'user_limit': raw}).userLimitCount;
+      expect(limit(null), 0);
+      expect(limit(0), 0);
+      expect(limit(-3), 0);
+      expect(limit(10), 10);
+      expect(limit(4.9), 4);
+      expect(limit(' 25 '), 25);
+      expect(limit('none'), 0);
+      expect(limit(true), 0);
+      expect(AccordChannel.fromJson({'id': '1'}).userLimitCount, 0);
+    });
+
     test('roundtrips recipients', () {
       final c = AccordChannel.fromJson({
         'id': '1',
@@ -326,6 +340,26 @@ void main() {
       expect(v.livekitUrl, 'wss://lk');
       expect(v.sfuEndpoint, 'sfu');
       expect(v.voiceState!.userId, '9');
+      expect(v.moved, isFalse);
+      expect(v.fromChannelId, isNull);
+      expect(v.toJson().containsKey('moved'), isFalse);
+      expect(v.toJson().containsKey('from_channel_id'), isFalse);
+    });
+
+    test('parses and round-trips moderator move fields', () {
+      final v = AccordVoiceServerUpdate.fromJson({
+        'space_id': '1',
+        'channel_id': 'c2',
+        'from_channel_id': 42,
+        'moved': true,
+        'url': 'wss://lk',
+        'token': 'tok',
+      });
+      expect(v.moved, isTrue);
+      expect(v.fromChannelId, '42');
+      final j = v.toJson();
+      expect(j['moved'], isTrue);
+      expect(j['from_channel_id'], '42');
     });
   });
 

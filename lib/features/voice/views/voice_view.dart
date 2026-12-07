@@ -13,6 +13,7 @@ import 'package:bonfire/features/voice/services/voice_session.dart'
     show VoiceSession;
 import 'package:bonfire/features/voice/utils/participant_display.dart';
 import 'package:bonfire/features/voice/views/screen_share_picker.dart';
+import 'package:bonfire/features/voice/views/voice_moderation_menu.dart';
 import 'package:bonfire/features/voice/views/voice_settings_screen.dart';
 import 'package:bonfire/features/voice/views/voice_text_panel.dart';
 import 'package:bonfire/shared/components/horizontal_wheel_scroll.dart';
@@ -385,13 +386,32 @@ class _ConnectedBody extends ConsumerWidget {
       return const Center(child: Text('Connecting…'));
     }
 
-    Widget tileWidget(_Tile t) => _VideoTile(
-      key: ValueKey('${t.userId}:${t.isScreen}'),
-      tile: t,
-      speaking: speaking.contains(t.userId),
-      spotlighted: spotlightUserId == t.userId,
-      onDoubleTap: () => onToggleSpotlight(t.userId),
+    final moderation = watchVoiceModerationContext(
+      ref,
+      spaceId,
+      channelId: channelId,
     );
+    Widget tileWidget(_Tile t) {
+      final rights = moderation.rightsFor(t.userId);
+      return _VideoTile(
+        key: ValueKey('${t.userId}:${t.isScreen}'),
+        tile: t,
+        speaking: speaking.contains(t.userId),
+        spotlighted: spotlightUserId == t.userId,
+        onDoubleTap: () => onToggleSpotlight(t.userId),
+        onOpenModeration: spaceId != null && rights.any
+            ? (position) => showVoiceModerationMenu(
+                context,
+                serverKey: serverKey,
+                spaceId: spaceId!,
+                channelId: channelId,
+                userId: t.userId,
+                name: t.name,
+                globalPosition: position,
+              )
+            : null,
+      );
+    }
 
     // Spotlight a chosen tile (or any active screen-share) above a strip.
     final spotlightIdx = spotlightUserId != null
@@ -446,7 +466,7 @@ class _ConnectedBody extends ConsumerWidget {
           bg: display.color,
           track: camera,
           isScreen: false,
-          muted: vs.selfMute || vs.selfDeaf,
+          muted: vs.selfMute || vs.selfDeaf || vs.mute || vs.deaf || vs.suppress,
         ),
       );
       if (vs.selfStream && session != null) {
@@ -556,12 +576,14 @@ class _VideoTile extends StatelessWidget {
     required this.speaking,
     required this.spotlighted,
     required this.onDoubleTap,
+    this.onOpenModeration,
   });
 
   final _Tile tile;
   final bool speaking;
   final bool spotlighted;
   final VoidCallback onDoubleTap;
+  final void Function(Offset? globalPosition)? onOpenModeration;
 
   @override
   Widget build(BuildContext context) {
@@ -569,6 +591,12 @@ class _VideoTile extends StatelessWidget {
     final initial = accordInitial(tile.name);
     return GestureDetector(
       onDoubleTap: onDoubleTap,
+      onSecondaryTapUp: onOpenModeration == null
+          ? null
+          : (d) => onOpenModeration!(d.globalPosition),
+      onLongPress: onOpenModeration == null
+          ? null
+          : () => onOpenModeration!(null),
       child: Container(
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
@@ -661,16 +689,22 @@ class _ControlBar extends ConsumerWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           _ControlButton(
-            icon: voice.selfMute ? Icons.mic_off : Icons.mic,
-            tooltip: voice.selfMute ? 'Unmute' : 'Mute',
-            active: voice.selfMute,
+            icon: voice.selfMute || !voice.canSpeak ? Icons.mic_off : Icons.mic,
+            tooltip:
+                voice.speakBlockedReason ??
+                (voice.selfMute ? 'Unmute' : 'Mute'),
+            active: voice.selfMute || !voice.canSpeak,
             activeColor: colors.red,
             onPressed: notifier.toggleMute,
           ),
           _ControlButton(
-            icon: voice.selfDeaf ? Icons.headset_off : Icons.headset,
-            tooltip: voice.selfDeaf ? 'Undeafen' : 'Deafen',
-            active: voice.selfDeaf,
+            icon: voice.selfDeaf || voice.serverDeaf
+                ? Icons.headset_off
+                : Icons.headset,
+            tooltip: voice.serverDeaf
+                ? 'A moderator has deafened you.'
+                : (voice.selfDeaf ? 'Undeafen' : 'Deafen'),
+            active: voice.selfDeaf || voice.serverDeaf,
             activeColor: colors.red,
             onPressed: notifier.toggleDeafen,
           ),

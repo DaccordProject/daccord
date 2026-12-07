@@ -21,6 +21,26 @@ Right-click a member in the member list to access moderation actions:
 
 These actions require the appropriate permissions for your role.
 
+## Voice Moderation
+
+Right-click (on desktop) or long-press (on touch devices) someone in a voice
+channel or in-call participant tile to moderate them. You only see the actions
+your roles and role hierarchy allow:
+
+- **Server Mute** (Mute Members): prevents them from speaking across voice
+  channels in the space until lifted.
+- **Server Deafen** (Deafen Members): prevents them from hearing or speaking.
+- **Move To** (Move Members): moves them to another voice channel. On desktop
+  you can also drag a participant onto another voice channel.
+- **Disconnect** (Move Members): removes them from voice.
+
+The server enforces these controls in LiveKit. Server-muted and server-deafened
+members show a red microphone or headset icon in the participant list.
+
+A voice channel's **user limit** (configured under **Edit channel** with the
+`manage_channels` permission) caps how many people can join (shown as `2/10`
+beside the channel). Members with `move_members` can still join a full channel.
+
 ## Managing Bans
 
 1. Open space settings.

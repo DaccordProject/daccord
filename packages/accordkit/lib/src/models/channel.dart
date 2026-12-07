@@ -54,6 +54,9 @@ class AccordChannel {
   /// The server's maximum slowmode (`rate_limit`), in seconds.
   static const int maxRateLimitSeconds = 21600;
 
+  /// The maximum configurable voice channel user limit in the editor UI.
+  static const int maxUserLimit = 99;
+
   /// The channel's slowmode cooldown in whole seconds — [rateLimit]
   /// (`rate_limit` / `rate_limit_per_user`) parsed tolerantly: null, a
   /// non-number, or anything at or below zero is 0 (off); values above
@@ -66,6 +69,17 @@ class AccordChannel {
     };
     if (seconds <= 0) return 0;
     return seconds > maxRateLimitSeconds ? maxRateLimitSeconds : seconds;
+  }
+
+  /// The voice channel's participant cap ([userLimit]), parsed tolerantly:
+  /// null, a non-number, or anything at or below zero is 0 (unlimited).
+  int get userLimitCount {
+    final limit = switch (userLimit) {
+      final num v => v.isFinite ? v.toInt() : 0,
+      final String v => int.tryParse(v.trim()) ?? 0,
+      _ => 0,
+    };
+    return limit > 0 ? limit : 0;
   }
 
   factory AccordChannel.fromJson(Map<String, dynamic> d) {
