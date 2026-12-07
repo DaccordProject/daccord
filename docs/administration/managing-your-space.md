@@ -77,3 +77,22 @@ See [Invites](invites.md) for details on inviting people to your server.
 Open **Arcade** in space settings to enable reviewed games and manage the
 space's Arcade. See [Managing Arcade](managing-arcade.md) for channel placement,
 notifications, idle cleanup, and custom extensions.
+
+## Events
+
+Plan things for the space — a movie night in a voice or stage channel, or a
+meetup somewhere else. The **Events** row at the top of the channel list shows
+how many are coming up, and turns red with **LIVE** while one is under way.
+
+- **Create event** (needs **Manage Events** or **Manage Space**): pick a voice
+  or stage channel or type an external location, a name, a description, when it
+  starts and (required for an external event) when it ends, and optionally a
+  cover image.
+- Anyone can click **Interested** — on desktop and mobile apps you receive a
+  notification when it starts. **Add to calendar** exports a `.ics` file for
+  your calendar app across desktop, mobile, and web.
+- Events start automatically at their start time and end at their end time (or
+  12 hours later if open-ended). Managers can also **Start now**, **End event**,
+  **Edit**, **Cancel event**, or **Delete** from the event's menu.
+- While a voice or stage event is live, **Join** puts you directly into its
+  channel.
