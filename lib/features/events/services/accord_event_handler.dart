@@ -15,6 +15,7 @@ import 'package:bonfire/features/messaging/controllers/accord_messages.dart';
 import 'package:bonfire/features/messaging/controllers/app_commands.dart';
 import 'package:bonfire/features/messaging/controllers/forum_posts.dart';
 import 'package:bonfire/features/messaging/controllers/pending_uploads.dart';
+import 'package:bonfire/features/messaging/controllers/space_stickers.dart';
 import 'package:bonfire/features/messaging/controllers/thread_replies.dart';
 import 'package:bonfire/features/notifications/services/notification.dart';
 import 'package:bonfire/features/notifications/services/sound.dart';
@@ -456,6 +457,32 @@ VoidCallback handleAccordEvents(
             }
           }
       }
+    }),
+  );
+
+  // ── Stickers ─────────────────────────────────────────────────────────────
+  // Only mutate spaces whose sticker cache has already been opened; unopened
+  // spaces fetch the authoritative list on first watch.
+  void upsertSticker(AccordSticker sticker) {
+    final spaceId = sticker.spaceId;
+    if (spaceId == null || spaceId.isEmpty) return;
+    final provider = spaceStickersControllerProvider(serverKey, spaceId);
+    if (!ref.exists(provider)) return;
+    ref.read(provider.notifier).upsert(sticker);
+  }
+
+  subs.add(client.onStickerCreate.listen(upsertSticker));
+  subs.add(client.onStickerUpdate.listen(upsertSticker));
+  subs.add(
+    client.onStickerDelete.listen((data) {
+      final spaceId = data['space_id']?.toString();
+      final id = data['id']?.toString();
+      if (spaceId == null || spaceId.isEmpty || id == null || id.isEmpty) {
+        return;
+      }
+      final provider = spaceStickersControllerProvider(serverKey, spaceId);
+      if (!ref.exists(provider)) return;
+      ref.read(provider.notifier).remove(id);
     }),
   );
 

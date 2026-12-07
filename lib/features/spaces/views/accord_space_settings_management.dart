@@ -27,7 +27,7 @@ class _MembershipSection extends StatelessWidget {
 }
 
 /// "Management" section: permission-gated tiles that open the roles, audit
-/// log, ban list, reports, emoji, soundboard, and webhook screens.
+/// log, ban list, reports, emoji, stickers, soundboard, and webhook screens.
 class _ManagementSection extends StatelessWidget {
   const _ManagementSection({
     required this.spaceId,
@@ -35,6 +35,7 @@ class _ManagementSection extends StatelessWidget {
     required this.canViewAuditLog,
     required this.canModerate,
     required this.canManageEmojis,
+    required this.canManageStickers,
     required this.canUseSoundboard,
     required this.canManageSoundboard,
     this.canManageWebhooks = false,
@@ -45,6 +46,7 @@ class _ManagementSection extends StatelessWidget {
   final bool canViewAuditLog;
   final bool canModerate;
   final bool canManageEmojis;
+  final bool canManageStickers;
   final bool canUseSoundboard;
   final bool canManageSoundboard;
   final bool canManageWebhooks;
@@ -99,6 +101,18 @@ class _ManagementSection extends StatelessWidget {
             subtitle: const Text('Upload, rename, and delete emoji'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => showAccordEmojiManagement(context, spaceId: spaceId),
+          ),
+        if (canManageStickers)
+          ListTile(
+            key: const Key('space-settings-stickers'),
+            leading: Icon(
+              Icons.sticky_note_2_outlined,
+              color: colors.dirtyWhite,
+            ),
+            title: const Text('Stickers'),
+            subtitle: const Text('Upload, rename, and delete stickers'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => showStickerManagement(context, spaceId: spaceId),
           ),
         if (canUseSoundboard)
           ListTile(

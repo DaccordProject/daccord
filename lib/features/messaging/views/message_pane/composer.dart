@@ -792,6 +792,79 @@ class _ComposerState extends ConsumerState<_Composer> {
     _insertAtCursor(pick.composerText);
   }
 
+  Rect? _anchorRectOf(BuildContext buttonContext) {
+    final box = buttonContext.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return null;
+    final topLeft = box.localToGlobal(Offset.zero);
+    return topLeft & box.size;
+  }
+
+  /// Sends a sticker picked from the spaces the user belongs to.
+  Future<void> _pickSticker(BuildContext buttonContext) async {
+    final spaceId = widget.spaceId;
+    if (spaceId == null || _sending || _sendBlocked) return;
+    final sticker = await showStickerPicker(
+      context,
+      spaceId: spaceId,
+      anchorRect: _anchorRectOf(buttonContext),
+    );
+    final client = ref.accordClient;
+    if (sticker == null || client == null || !mounted) return;
+    final replyTo = widget.replyingTo?.id;
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    RestResult? result;
+    String? thrownError;
+    try {
+      result = await client.stickers.send(
+        widget.channelId,
+        sticker.id,
+        replyTo: replyTo,
+      );
+    } catch (e) {
+      debugPrint('Sticker send failed: $e');
+      thrownError = 'Could not send the sticker: $e';
+    }
+    if (!mounted) return;
+    final message = result?.data;
+    if (result != null && result.ok && message is AccordMessage) {
+      ref
+          .read(
+            accordMessagesControllerProvider(
+              ref.readActiveServerKey() ?? '',
+              widget.channelId,
+            ).notifier,
+          )
+          .addMessage(message);
+      setState(() => _sending = false);
+      _startCooldown(
+        cooldownAfterSend(
+          slowmodeSeconds: widget.slowmodeSeconds,
+          now: DateTime.now(),
+        ),
+      );
+      soundManager.play('message_sent');
+      widget.onCancelReply?.call();
+      if (shouldUseDesktopLayout(context)) _focusNode.requestFocus();
+      return;
+    }
+    final failure = result != null
+        ? SendFailure.fromResult(result, 'Could not send the sticker')
+        : SendFailure(thrownError ?? 'Could not send the sticker');
+    final cooldown = cooldownFromFailure(
+      failure: failure,
+      slowmodeSeconds: widget.slowmodeSeconds,
+      now: DateTime.now(),
+    );
+    setState(() {
+      _sending = false;
+      _error = cooldown == null ? failure.message : null;
+    });
+    if (cooldown != null) _startCooldown(cooldown);
+  }
+
   void _insertAtCursor(String text) {
     _controller.value = insertAtSelection(_controller.value, text);
     _focusNode.requestFocus();
@@ -1181,6 +1254,25 @@ class _ComposerState extends ConsumerState<_Composer> {
                         color: colors.dirtyWhite,
                       ),
                     ),
+                    if (widget.spaceId != null)
+                      Builder(
+                        builder: (buttonContext) => IconButton(
+                          key: const Key('sticker-pick'),
+                          tooltip: sendBlocked && cooldown != null
+                              ? sendCooldownLabel(cooldown, now)
+                              : 'Stickers',
+                          onPressed: _sending || sendBlocked
+                              ? null
+                              : () => _pickSticker(buttonContext),
+                          icon: Icon(
+                            Icons.sticky_note_2_outlined,
+                            size: 20,
+                            color: sendBlocked
+                                ? colors.gray
+                                : colors.dirtyWhite,
+                          ),
+                        ),
+                      ),
                     ValueListenableBuilder(
                       valueListenable: _controller,
                       builder: (context, value, _) {

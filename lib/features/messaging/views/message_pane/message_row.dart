@@ -727,6 +727,8 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
                         onVote: (answerId, {required remove}) =>
                             _votePoll(message.id, answerId, remove: remove),
                       ),
+                    for (final sticker in message.stickers)
+                      MessageSticker(sticker: sticker),
                     for (final attachment in message.attachments)
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
@@ -1170,7 +1172,9 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
       );
       final content = accordMessageText(referenced, authorName: name);
       preview = content.isEmpty
-          ? (referenced.poll != null
+          ? (referenced.stickers.isNotEmpty
+                ? referenced.stickers.map((s) => s.name).join(', ')
+                : referenced.poll != null
                 ? 'Poll: ${referenced.poll!.question}'
                 : '(attachment)')
           : content;

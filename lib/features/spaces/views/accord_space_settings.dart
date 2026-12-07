@@ -21,6 +21,7 @@ import 'package:bonfire/features/spaces/views/accord_emoji_management.dart';
 import 'package:bonfire/features/spaces/views/accord_reports.dart';
 import 'package:bonfire/features/spaces/views/accord_role_management.dart';
 import 'package:bonfire/features/spaces/views/accord_soundboard.dart';
+import 'package:bonfire/features/messaging/views/stickers.dart';
 import 'package:bonfire/features/spaces/views/accord_transfer_ownership.dart';
 import 'package:bonfire/features/spaces/views/accord_webhooks.dart';
 import 'package:bonfire/shared/components/image_crop_dialog.dart';
@@ -429,6 +430,7 @@ class _SpaceSettingsState extends ConsumerState<_SpaceSettings> {
       perms,
       AccordPermission.manageEmojis,
     );
+    final canManageStickers = canManageEmojis || canManageSpace;
     final canUseSoundboard = accordHasPermission(
       perms,
       AccordPermission.useSoundboard,
@@ -557,6 +559,7 @@ class _SpaceSettingsState extends ConsumerState<_SpaceSettings> {
               canViewAuditLog ||
               canModerate ||
               canManageEmojis ||
+              canManageStickers ||
               canUseSoundboard ||
               canManageWebhooks) ...[
             const Divider(height: 24),
@@ -566,6 +569,7 @@ class _SpaceSettingsState extends ConsumerState<_SpaceSettings> {
               canViewAuditLog: canViewAuditLog,
               canModerate: canModerate,
               canManageEmojis: canManageEmojis,
+              canManageStickers: canManageStickers,
               canUseSoundboard: canUseSoundboard,
               canManageSoundboard: canManageSoundboard,
               canManageWebhooks: canManageWebhooks,
