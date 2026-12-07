@@ -172,19 +172,16 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
   // Full timestamp shown in the tooltip, e.g. "Monday, 5 June 2026 at 14:30".
   String get _fullTime => messageTimestampFromIso(_message.timestamp);
 
-  /// Nickname → user display name → username → "Unknown". Falls back to the
-  /// on-demand user cache when the author isn't in the loaded member page, and
-  /// never shows the raw snowflake ID (the user controller fetches asynchronously
-  /// — by the next rebuild a real name resolves; "Unknown" is the brief gap).
-  String get _authorName {
-    if (widget.author != null) {
-      return accordMemberName(widget.author, fallback: 'Unknown');
-    }
-    if (widget.authorUser != null) {
-      return accordUserName(widget.authorUser, fallback: 'Unknown');
-    }
-    return 'Unknown';
-  }
+  /// Per-message webhook name → nickname → user display name → username →
+  /// "Unknown". Falls back to the on-demand user cache when the author isn't
+  /// in the loaded member page, and never shows the raw snowflake ID (the user
+  /// controller fetches asynchronously — by the next rebuild a real name
+  /// resolves; "Unknown" is the brief gap).
+  String get _authorName => accordMessageAuthorName(
+    _message,
+    member: widget.author,
+    user: widget.authorUser,
+  );
 
   String get _initial => accordInitial(_authorName);
 
@@ -443,9 +440,12 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
         ref.watchActiveServerKey() ?? '',
       ).select((s) => s.forMessage(message.id)),
     );
-    final avatarUrl = widget.author != null
-        ? accordMemberAvatarUrl(widget.author, cdnUrl)
-        : accordAvatarUrl(widget.authorUser, cdnUrl);
+    final avatarUrl = accordMessageAuthorAvatarUrl(
+      message,
+      member: widget.author,
+      user: widget.authorUser,
+      cdnUrl: cdnUrl,
+    );
     final avatarBg = accordAvatarColor(
       widget.author?.user ?? widget.authorUser,
       message.authorId,
@@ -598,6 +598,11 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
                           time: _time,
                           timeTooltip: _fullTime,
                           edited: message.editedAt != null,
+                          appBadge: accordMessageHasAppBadge(
+                            message,
+                            member: widget.author,
+                            user: widget.authorUser,
+                          ),
                         ),
                       if (_editing)
                         _buildEditor(theme, colors)
@@ -865,8 +870,8 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
           ref.readActiveServerKey() ?? '',
         ).select((u) => u[authorId]),
       );
-      name = accordAuthorNameOf(
-        authorId,
+      name = accordMessageAuthorName(
+        referenced,
         member: member,
         user: user,
         ensure: ref

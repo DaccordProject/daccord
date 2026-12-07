@@ -1,11 +1,11 @@
 import 'package:bonfire/shared/utils/client_access.dart';
 import 'package:accordkit/accordkit.dart';
 import 'package:bonfire/features/member/controllers/accord_members.dart';
-import 'package:bonfire/features/member/utils/member_display.dart';
 import 'package:bonfire/features/user/controllers/accord_users.dart';
 import 'package:bonfire/features/messaging/controllers/accord_messages.dart';
 import 'package:bonfire/features/messaging/utils/message_visibility.dart';
 import 'package:bonfire/features/messaging/utils/message_display.dart';
+import 'package:bonfire/features/messaging/views/message_author_header.dart';
 import 'package:bonfire/features/spaces/views/accord_reports.dart';
 import 'package:bonfire/shared/components/async_state_views.dart';
 import 'package:bonfire/shared/utils/rest_result_ext.dart';
@@ -214,21 +214,27 @@ class _PinnedMessagesDialogState extends ConsumerState<_PinnedMessagesDialog> {
                     separatorBuilder: (_, _) => const Divider(height: 1),
                     itemBuilder: (context, index) {
                       final message = pins[index];
-                      final name = accordAuthorName(
-                        message.authorId,
-                        members: members,
-                        users: users,
+                      final member = members?[message.authorId];
+                      final user = users[message.authorId];
+                      final name = accordMessageAuthorName(
+                        message,
+                        member: member,
+                        user: user,
                         ensure: ensureUser,
                       );
                       final content = accordMessageText(
                         message,
                         authorName: name,
                       );
-                      final author =
-                          members?[message.authorId]?.user ??
-                          users[message.authorId];
+                      final author = member?.user ?? user;
+                      final appBadge = accordMessageHasAppBadge(
+                        message,
+                        member: member,
+                        user: user,
+                      );
                       Widget authorName = Text(
                         name,
+                        overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.titleSmall,
                       );
                       if (author != null &&
@@ -263,7 +269,15 @@ class _PinnedMessagesDialogState extends ConsumerState<_PinnedMessagesDialog> {
                         // (see #198). The unpin handler already captures its
                         // message rather than reading it back from the row.
                         key: ValueKey(message.id),
-                        title: authorName,
+                        title: appBadge
+                            ? Row(
+                                children: [
+                                  Flexible(child: authorName),
+                                  const SizedBox(width: 5),
+                                  const AppBadge(),
+                                ],
+                              )
+                            : authorName,
                         subtitle: Text(
                           content.isEmpty ? '(attachment)' : content,
                           maxLines: 3,
