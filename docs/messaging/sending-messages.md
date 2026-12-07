@@ -89,6 +89,38 @@ Author/moderator suppression, angle-bracket link exclusion and asynchronous
 unfurl permission/federation behavior still require server support (#352).
 The client respects a suppression flag when supplied by the server.
 
+## Formatting
+
+Messages use Markdown — `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``,
+fenced code blocks, `> quotes`, lists and `# headings` — plus a few chat
+extras:
+
+| Type | Shows as |
+|---|---|
+| `__text__` | underlined |
+| `\|\|text\|\|` | a spoiler, revealed on click |
+| `-# text` (at the start of a line) | small, dimmed subtext |
+| `<t:1792660000>` | a date and time in each reader's own time zone |
+| `<t:1792660000:R>` | a live relative time ("in 3 hours", "2 days ago") |
+
+Timestamp styles: `t` short time, `T` time with seconds, `d` short date, `D`
+date, `f` date and time (the default), `F` with the weekday, `R` relative. The
+number is a Unix time in seconds; hovering a timestamp shows the full date.
+
+## Forwarding and Message Links
+
+- **Forward** (message menu) posts a quoted copy of a message to another space
+  channel where you have permission to send messages, or to a direct message,
+  optionally preceded by your own comment. Read-only, archived, and hidden
+  channels are excluded. Messages from end-to-end encrypted private chats can
+  only be forwarded to other encrypted private chats (never to plaintext space
+  channels), and encrypted attachments are never re-uploaded. Undecryptable
+  messages and guest sessions cannot forward.
+- **Copy message link** (space messages) copies a `daccord://navigate/…` link.
+  Pasted in a message, `daccord://navigate/…` message and channel links become
+  clickable and open the destination inside the app on desktop, mobile, and
+  web.
+
 ## Mark Unread
 
 **Mark unread** (message menu) makes that message and everything after it unread

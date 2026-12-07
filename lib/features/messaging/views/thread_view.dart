@@ -779,7 +779,7 @@ class _MessageLineState extends ConsumerState<_MessageLine> {
                       edited: message.editedAt != null,
                     ),
                     const SizedBox(height: 2),
-                    if (message.type == 'member_join' ||
+                    if (isSystemMessage(message) ||
                         message.content.isNotEmpty)
                       MessageBody(
                         message: message,

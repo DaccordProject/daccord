@@ -82,7 +82,8 @@ List<md.Syntax> _spaceMarkupSyntaxes(
 
 /// Renders Accord message content as markdown, with inline chips for `@user`,
 /// `@role`, `@everyone`/`@here`, and `#channel` references, custom `:emoji:`,
-/// `||spoiler||` reveals, and `__underline__`.
+/// `||spoiler||` reveals, `__underline__`, `<t:…>` local timestamps, and
+/// `-#` subtext.
 ///
 /// All of these are layered onto the standard markdown stack ([AccordMarkdownBox])
 /// as syntax extensions, so a single message renders markdown *and* Accord
