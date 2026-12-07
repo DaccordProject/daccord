@@ -32,6 +32,7 @@ import '../rest/endpoints/invites_api.dart';
 import '../rest/endpoints/members_api.dart';
 import '../rest/endpoints/messages_api.dart';
 import '../rest/endpoints/experiences_api.dart';
+import '../rest/endpoints/polls_api.dart';
 import '../rest/endpoints/reactions_api.dart';
 import '../rest/endpoints/reports_api.dart';
 import '../rest/endpoints/roles_api.dart';
@@ -71,6 +72,7 @@ class AccordClient {
   late final EmojisApi emojis;
   late final SoundboardApi soundboard;
   late final ReactionsApi reactions;
+  late final PollsApi polls;
   late final ExperiencesApi experiences;
   late final AuthApi auth;
   late final VoiceApi voice;
@@ -131,6 +133,7 @@ class AccordClient {
     emojis = EmojisApi(rest);
     soundboard = SoundboardApi(rest);
     reactions = ReactionsApi(rest);
+    polls = PollsApi(rest);
     experiences = ExperiencesApi(rest);
     auth = AuthApi(rest);
     voice = VoiceApi(rest);

@@ -2,6 +2,7 @@ import '../utils/json_utils.dart';
 import '../utils/qualified_id.dart';
 import 'attachment.dart';
 import 'embed.dart';
+import 'poll.dart';
 import 'reaction.dart';
 
 /// A message in a channel, thread, or DM.
@@ -42,6 +43,9 @@ class AccordMessage {
   List<String> threadParticipants;
   Object? title;
 
+  /// The poll attached to this message, if any.
+  AccordPoll? poll;
+
   /// Home domain for a remote-homed (federated) message, or `null` when the
   /// message is homed on the connected server. Falls back to the domain of a
   /// qualified [authorId]. See [isRemote].
@@ -74,6 +78,7 @@ class AccordMessage {
     this.lastReplyAt,
     List<String>? threadParticipants,
     this.title,
+    this.poll,
     this.origin,
   })  : mentions = mentions ?? [],
         mentionRoles = mentionRoles ?? [],
@@ -164,6 +169,9 @@ class AccordMessage {
       m.threadParticipants.add(asString(p));
     }
 
+    final rawPoll = asMap(d['poll']);
+    if (rawPoll != null) m.poll = AccordPoll.fromJson(rawPoll);
+
     return m;
   }
 
@@ -199,6 +207,7 @@ class AccordMessage {
       d['thread_participants'] = threadParticipants;
     }
     if (title != null) d['title'] = title;
+    if (poll != null) d['poll'] = poll!.toJson();
     if (origin != null) d['origin'] = origin;
     return d;
   }

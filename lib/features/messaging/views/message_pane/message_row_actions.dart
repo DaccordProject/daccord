@@ -124,6 +124,7 @@ class _HoverActions extends StatelessWidget {
     required this.pinned,
     required this.onEdit,
     required this.onDelete,
+    this.onEndPoll,
     this.onBlock,
     required this.onTogglePin,
     required this.onReport,
@@ -141,6 +142,7 @@ class _HoverActions extends StatelessWidget {
   final bool pinned;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final VoidCallback? onEndPoll;
   final VoidCallback? onBlock;
   final VoidCallback onTogglePin;
   final VoidCallback onReport;
@@ -170,7 +172,7 @@ class _HoverActions extends StatelessWidget {
           ),
           // canEdit implies canDelete, so this matches the original
           // isOwn || canManageMessages || canReport gate.
-          if (canDelete || canReport)
+          if (canDelete || canReport || onEndPoll != null)
             _MessageActions(
               canEdit: canEdit,
               canDelete: canDelete,
@@ -179,6 +181,7 @@ class _HoverActions extends StatelessWidget {
               pinned: pinned,
               onEdit: onEdit,
               onDelete: onDelete,
+              onEndPoll: onEndPoll,
               onBlock: onBlock,
               onTogglePin: onTogglePin,
               onReport: onReport,
@@ -199,6 +202,7 @@ class _MessageActions extends StatelessWidget {
     required this.pinned,
     required this.onEdit,
     required this.onDelete,
+    this.onEndPoll,
     this.onBlock,
     required this.onTogglePin,
     required this.onReport,
@@ -212,6 +216,7 @@ class _MessageActions extends StatelessWidget {
   final bool pinned;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final VoidCallback? onEndPoll;
   final VoidCallback? onBlock;
   final VoidCallback onTogglePin;
   final VoidCallback onReport;
@@ -234,6 +239,8 @@ class _MessageActions extends StatelessWidget {
         switch (value) {
           case 'edit':
             onEdit();
+          case 'end_poll':
+            onEndPoll?.call();
           case 'block':
             onBlock?.call();
           case 'delete':
@@ -248,6 +255,8 @@ class _MessageActions extends StatelessWidget {
         if (canPin)
           PopupMenuItem(value: 'pin', child: Text(pinned ? 'Unpin' : 'Pin')),
         if (canEdit) const PopupMenuItem(value: 'edit', child: Text('Edit')),
+        if (onEndPoll != null)
+          const PopupMenuItem(value: 'end_poll', child: Text('End poll')),
         if (onBlock != null)
           const PopupMenuItem(
             value: 'block',

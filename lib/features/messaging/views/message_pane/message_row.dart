@@ -462,6 +462,12 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
     // into a narrow column. Omit them on mobile so the content uses the full
     // row width. On desktop they render inline at the end of the row, or —
     // when [narrow] — floated over it (see [_FloatingActionsOverlay]).
+    final canEndPoll = switch (message.poll) {
+      final poll? =>
+        !poll.isClosedAt(DateTime.now()) &&
+            (widget.isOwn || widget.canManageMessages),
+      null => false,
+    };
     final hoverActions =
         _editing || widget.selecting || !shouldUseDesktopLayout(context)
         ? null
@@ -479,6 +485,7 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
             pinned: message.pinned,
             onEdit: () => _startEdit(message),
             onDelete: () => _delete(message.id),
+            onEndPoll: canEndPoll ? () => _endPoll(message.id) : null,
             onBlock:
                 (widget.canManageMessages || ref.readIsAdmin()) &&
                     message.attachments.isNotEmpty &&
@@ -611,6 +618,12 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
                             spaceId: widget.spaceId,
                           ),
                         ),
+                      if (message.poll case final poll?)
+                        PollView(
+                          poll: poll,
+                          onVote: (answerId, {required remove}) =>
+                              _votePoll(message.id, answerId, remove: remove),
+                        ),
                       for (final attachment in message.attachments)
                         Padding(
                           padding: const EdgeInsets.only(top: 4),
@@ -643,6 +656,35 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
         ),
       ),
     );
+  }
+
+  AccordMessagesController get _channelMessages => ref.read(
+    accordMessagesControllerProvider(
+      ref.readActiveServerKey() ?? '',
+      widget.channelId,
+    ).notifier,
+  );
+
+  Future<String?> _votePoll(
+    String messageId,
+    int answerId, {
+    required bool remove,
+  }) async {
+    final client = _client;
+    if (client == null) return 'Not connected.';
+    return _channelMessages.votePoll(
+      client,
+      messageId,
+      answerId,
+      remove: remove,
+    );
+  }
+
+  Future<void> _endPoll(String messageId) async {
+    final client = _client;
+    if (client == null) return;
+    final error = await _channelMessages.endPoll(client, messageId);
+    if (error != null && mounted) showInfoSnack(context, error);
   }
 
   void _openThread(AccordMessage message) => showAccordThread(
@@ -697,6 +739,14 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
         icon: Icons.forum_outlined,
         onSelected: () => _openThread(message),
       ),
+      if (message.poll case final poll?
+          when !poll.isClosedAt(DateTime.now()) &&
+              (widget.isOwn || widget.canManageMessages))
+        AccordMenuEntry(
+          label: 'End poll',
+          icon: Icons.stop_circle_outlined,
+          onSelected: () => _endPoll(message.id),
+        ),
       ...buildMessageActionEntries(
         content: accordMessageText(message, authorName: _authorName),
         canEdit: widget.isOwn,
@@ -878,7 +928,11 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
             .ensure,
       );
       final content = accordMessageText(referenced, authorName: name);
-      preview = content.isEmpty ? '(attachment)' : content;
+      preview = content.isEmpty
+          ? (referenced.poll != null
+                ? 'Poll: ${referenced.poll!.question}'
+                : '(attachment)')
+          : content;
     }
     return Padding(
       padding: const EdgeInsets.only(bottom: 2, left: 2),
