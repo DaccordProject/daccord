@@ -29,6 +29,32 @@ void main() {
     });
   });
 
+  group('voiceAudioCaptureOptions', () {
+    test('enables high-pass filter and disables typing-noise detection', () {
+      final options = voiceAudioCaptureOptions(deviceId: 'mic-1');
+      expect(options.deviceId, 'mic-1');
+      expect(options.highPassFilter, isTrue);
+      expect(options.typingNoiseDetection, isFalse);
+
+      final defaultOptions = voiceAudioCaptureOptions(deviceId: '');
+      expect(defaultOptions.deviceId, isNull);
+      expect(defaultOptions.highPassFilter, isTrue);
+      expect(defaultOptions.typingNoiseDetection, isFalse);
+
+      final optional =
+          defaultOptions.toMediaConstraintsMap()['optional']
+              as List<Map<String, dynamic>>;
+      expect(
+        optional.any((m) => m['googHighpassFilter'] == true),
+        isTrue,
+      );
+      expect(
+        optional.any((m) => m['googTypingNoiseDetection'] == false),
+        isTrue,
+      );
+    });
+  });
+
   group('shouldAutoReconnect', () {
     test('reconnects on an unintentional drop while connected, once', () {
       expect(
