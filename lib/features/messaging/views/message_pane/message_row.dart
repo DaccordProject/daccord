@@ -335,7 +335,7 @@ class _MessageRowState extends ConsumerState<_MessageRow> {
   Future<void> _openReactionPicker(String messageId) async {
     final pick = await showAccordEmojiPicker(context, spaceId: widget.spaceId);
     if (pick == null || !mounted) return;
-    await _toggleReaction(messageId, pick.name, emojiId: pick.id);
+    await _toggleReaction(messageId, pick.reactionName, emojiId: pick.id);
   }
 
   Future<void> _togglePin(String messageId, {required bool pinned}) async {

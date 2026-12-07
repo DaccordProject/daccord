@@ -50,9 +50,13 @@ class _Composer extends ConsumerStatefulWidget {
   ConsumerState<_Composer> createState() => _ComposerState();
 }
 
-class _ComposerState extends ConsumerState<_Composer> {
+class _ComposerState extends ConsumerState<_Composer>
+    with _ComposerEmojiSuggest {
+  @override
   final _controller = TextEditingController();
+  @override
   final _focusNode = FocusNode();
+  final _emojiButtonKey = GlobalKey();
   bool _sending = false;
 
   /// Files the user has attached but not yet sent.
@@ -91,6 +95,7 @@ class _ComposerState extends ConsumerState<_Composer> {
   /// which Riverpod tears down before `dispose()` runs. Safe because
   /// `SettingsController` is `keepAlive`, so this notifier outlives the widget.
   late final SettingsController _settings;
+  @override
   late String _serverKey;
 
   /// Text pastes longer than this prompt to send as a `.txt` attachment.
@@ -126,6 +131,19 @@ class _ComposerState extends ConsumerState<_Composer> {
     if (_mention != null && widget.spaceId != null) {
       final result = _onMentionKey(event, mods);
       if (result != null) return result;
+    }
+    if (_emojiSuggest != null) {
+      final result = _onEmojiSuggestKey(event, mods);
+      if (result != null) return result;
+    }
+    // Ctrl+E / Cmd+E opens the emoji picker.
+    if (event is KeyDownEvent &&
+        key == LogicalKeyboardKey.keyE &&
+        (mods.isControlPressed || mods.isMetaPressed) &&
+        !mods.isShiftPressed &&
+        !mods.isAltPressed) {
+      if (!_sending) _pickEmoji();
+      return KeyEventResult.handled;
     }
     if (event is KeyDownEvent && key == LogicalKeyboardKey.escape) {
       if (widget.replyingTo != null && widget.onCancelReply != null) {
@@ -388,6 +406,10 @@ class _ComposerState extends ConsumerState<_Composer> {
           .draftFor(nextServerKey, widget.channelId);
       _serverKey = nextServerKey;
       _lastTypingSent = null;
+      _mention = null;
+      _mentionIndex = 0;
+      _emojiSuggest = null;
+      _emojiIndex = 0;
       // The cooldown was this channel's (or this account's); a rebuild is
       // already underway, so no setState.
       _cooldownTicker?.cancel();
@@ -455,6 +477,7 @@ class _ComposerState extends ConsumerState<_Composer> {
 
   void _onChanged(String value) {
     _updateMentionState(value);
+    _updateEmojiSuggestState(value);
     if (value.trim().isEmpty) return;
     final now = DateTime.now();
     if (_lastTypingSent != null &&
@@ -564,9 +587,20 @@ class _ComposerState extends ConsumerState<_Composer> {
   }
 
   Future<void> _pickEmoji() async {
-    final pick = await showAccordEmojiPicker(context, spaceId: widget.spaceId);
+    Offset? anchor;
+    final box =
+        _emojiButtonKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box != null && box.hasSize) {
+      anchor = box.localToGlobal(box.size.center(Offset.zero));
+    }
+    final pick = await showAccordEmojiPicker(
+      context,
+      spaceId: widget.spaceId,
+      anchor: anchor,
+    );
     if (pick == null || !mounted) return;
     _insertAtCursor(pick.composerText);
+    _updateEmojiSuggestState(_controller.text);
   }
 
   void _insertAtCursor(String text) {
@@ -612,6 +646,7 @@ class _ComposerState extends ConsumerState<_Composer> {
       _error = null;
       _attachments.clear();
       _mention = null;
+      _emojiSuggest = null;
     });
 
     SendFailure? error;
@@ -838,6 +873,14 @@ class _ComposerState extends ConsumerState<_Composer> {
                   onPick: _pickMention,
                   highlighted: _mentionIndex,
                 ),
+              if (_emojiSuggest != null && _mention == null)
+                _EmojiSuggestPopup(
+                  entries: _emojiSuggestions(),
+                  query: _emojiSuggest!.query,
+                  cdnUrl: ref.readCdnUrl(),
+                  onPick: _pickEmojiSuggestion,
+                  highlighted: _emojiIndex,
+                ),
               Row(
                 children: [
                   IconButton(
@@ -887,6 +930,7 @@ class _ComposerState extends ConsumerState<_Composer> {
                     ),
                   ),
                   IconButton(
+                    key: _emojiButtonKey,
                     tooltip: 'Emoji',
                     onPressed: _sending ? null : _pickEmoji,
                     icon: Icon(
