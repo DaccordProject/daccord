@@ -10,6 +10,7 @@ import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart';
 import 'package:bonfire/features/voice/utils/voice_logic.dart';
+import 'package:bonfire/shared/models/server_entity_key.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -25,7 +26,15 @@ class _FakeSession extends VoiceSession {
   int connects = 0;
   bool? connectedMuted;
   bool? connectedRelayOnly;
+  String? connectedInputDeviceId;
+  String? connectedOutputDeviceId;
+  int? connectedInputVolume;
+  int? connectedOutputVolume;
+  Map<String, int>? connectedUserVolumes;
+  VoiceAudioOptions? connectedAudio;
+  final updatedUserVolumes = <Map<String, int>>[];
   final micToggles = <bool>[];
+  final audioOptionUpdates = <VoiceAudioOptions>[];
 
   @override
   String? get micError => micErrorOnConnect;
@@ -44,10 +53,28 @@ class _FakeSession extends VoiceSession {
     int outputVolume = 100,
     int inputVolume = 100,
     bool relayOnly = false,
+    Map<String, int>? userVolumes,
+    VoiceAudioOptions? audio,
   }) async {
     connects++;
     connectedMuted = selfMute;
     connectedRelayOnly = relayOnly;
+    connectedInputDeviceId = audioInputDeviceId;
+    connectedOutputDeviceId = audioOutputDeviceId;
+    connectedInputVolume = inputVolume;
+    connectedOutputVolume = outputVolume;
+    connectedUserVolumes = userVolumes;
+    connectedAudio = audio;
+  }
+
+  @override
+  Future<void> setUserVolumes(Map<String, int> userVolumes) async {
+    updatedUserVolumes.add(userVolumes);
+  }
+
+  @override
+  Future<void> setAudioOptions(VoiceAudioOptions audio) async {
+    audioOptionUpdates.add(audio);
   }
 
   @override
@@ -81,10 +108,30 @@ class _ActiveConnections extends ConnectionsController {
 }
 
 class _FixedSettingsController extends SettingsController {
-  _FixedSettingsController({this.relayOnly = false});
-  final bool relayOnly;
+  _FixedSettingsController({AccordSettings? initial, bool relayOnly = false})
+    : _initial = initial ?? AccordSettings(voiceRelayOnly: relayOnly);
+  final AccordSettings _initial;
+
   @override
-  AccordSettings build() => AccordSettings(voiceRelayOnly: relayOnly);
+  AccordSettings build() => _initial;
+
+  void emitForTest(AccordSettings next) => state = next;
+
+  @override
+  void setVoiceNoiseSuppression(bool enabled) =>
+      state = state.copyWith(voiceNoiseSuppression: enabled);
+
+  @override
+  void setVoiceEchoCancellation(bool enabled) =>
+      state = state.copyWith(voiceEchoCancellation: enabled);
+
+  @override
+  void setVoiceAutoGainControl(bool enabled) =>
+      state = state.copyWith(voiceAutoGainControl: enabled);
+
+  @override
+  void setVoiceHighQualityAudio(bool enabled) =>
+      state = state.copyWith(voiceHighQualityAudio: enabled);
 }
 
 /// A [VoiceController] already sitting muted in a channel, for the unmute
@@ -136,6 +183,7 @@ AccordClient _client() {
 ({ProviderContainer container, _FakeSession session}) _harness({
   VoiceController Function()? voice,
   bool relayOnly = false,
+  AccordSettings? settings,
 }) {
   final client = _client();
   addTearDown(client.dispose);
@@ -144,7 +192,7 @@ AccordClient _client() {
       accordAuthProvider.overrideWith(() => _FakeAccordAuth(client)),
       connectionsControllerProvider.overrideWith(_ActiveConnections.new),
       settingsControllerProvider.overrideWith(
-        () => _FixedSettingsController(relayOnly: relayOnly),
+        () => _FixedSettingsController(initial: settings, relayOnly: relayOnly),
       ),
       if (voice != null) voiceControllerProvider.overrideWith(voice),
     ],
@@ -180,6 +228,64 @@ void main() {
       await pump();
       expect(h.session.connects, 2);
       expect(h.session.connectedRelayOnly, isTrue);
+    },
+  );
+
+  test(
+    'per-user and per-stream volumes reach initial join, SFU reconnect, and live updates',
+    () async {
+      final aliceKey = const ServerEntityKey('server-key', 'alice').encoded;
+      final streamKey = ServerEntityKey(
+        'server-key',
+        streamVolumeId('alice'),
+      ).encoded;
+      final bobKey = const ServerEntityKey('server-key', 'bob').encoded;
+      final initial = AccordSettings(
+        outputVolume: 85,
+        userVolumes: {aliceKey: 140, streamKey: 60},
+        locallyMutedUsers: [bobKey],
+      );
+      final h = _harness(settings: initial);
+      final controller = h.container.read(voiceControllerProvider.notifier);
+
+      await controller.join('c1', 's1');
+      expect(h.session.connectedOutputVolume, 85);
+      expect(h.session.connectedUserVolumes, {
+        'alice': 140,
+        streamVolumeId('alice'): 60,
+        'bob': 0,
+      });
+
+      // SFU-move server_update preserves volumes and devices.
+      controller.handleServerUpdate(
+        AccordVoiceServerUpdate.fromJson({
+          'channel_id': 'c1',
+          'livekit_url': 'wss://livekit.example',
+          'token': 'moved',
+        }),
+      );
+      await pump();
+      expect(h.session.connects, 2);
+      expect(h.session.connectedOutputVolume, 85);
+      expect(h.session.connectedUserVolumes, {
+        'alice': 140,
+        streamVolumeId('alice'): 60,
+        'bob': 0,
+      });
+
+      // Live volume update reaches the active session without reconnecting.
+      final settingsCtrl =
+          h.container.read(settingsControllerProvider.notifier)
+              as _FixedSettingsController;
+      settingsCtrl.emitForTest(
+        initial.copyWith(
+          userVolumes: {aliceKey: 75, streamKey: 30},
+          locallyMutedUsers: const [],
+        ),
+      );
+      expect(h.session.updatedUserVolumes, [
+        {'alice': 75, streamVolumeId('alice'): 30},
+      ]);
     },
   );
 
@@ -294,6 +400,86 @@ void main() {
       await voice.leave();
       expect(soundManager.voiceSessionActive, isFalse);
       expect(h.container.read(voiceControllerProvider).isConnected, isFalse);
+    });
+  });
+
+  group('audio processing & quality options (#480)', () {
+    test(
+      'audio options, devices, and volumes reach initial join and SFU-move reconnect',
+      () async {
+        const customSettings = AccordSettings(
+          audioInputDeviceId: 'mic-usb',
+          audioOutputDeviceId: 'headphones-1',
+          inputVolume: 130,
+          outputVolume: 85,
+          voiceNoiseSuppression: false,
+          voiceEchoCancellation: true,
+          voiceAutoGainControl: false,
+          voiceHighQualityAudio: true,
+        );
+        final h = _harness(settings: customSettings);
+        final voice = h.container.read(voiceControllerProvider.notifier);
+
+        await voice.join('c1', 's1');
+        expect(h.session.connectedAudio, voiceAudioOptionsOf(customSettings));
+        expect(h.session.connectedInputDeviceId, 'mic-usb');
+        expect(h.session.connectedOutputDeviceId, 'headphones-1');
+        expect(h.session.connectedInputVolume, 130);
+        expect(h.session.connectedOutputVolume, 85);
+
+        voice.handleServerUpdate(
+          AccordVoiceServerUpdate.fromJson({
+            'channel_id': 'c1',
+            'livekit_url': 'wss://livekit.example',
+            'token': 'moved-sfu',
+          }),
+        );
+        await pump();
+        expect(h.session.connects, 2);
+        expect(h.session.connectedAudio, voiceAudioOptionsOf(customSettings));
+        expect(h.session.connectedInputDeviceId, 'mic-usb');
+        expect(h.session.connectedOutputDeviceId, 'headphones-1');
+        expect(h.session.connectedInputVolume, 130);
+        expect(h.session.connectedOutputVolume, 85);
+      },
+    );
+
+    test('mid-call setting toggles forward live audio options to the session', () async {
+      final h = _harness();
+      final voice = h.container.read(voiceControllerProvider.notifier);
+      final settings = h.container.read(settingsControllerProvider.notifier);
+
+      // Toggles before joining do not push to the session.
+      settings.setVoiceNoiseSuppression(false);
+      expect(h.session.audioOptionUpdates, isEmpty);
+
+      await voice.join('c1', 's1');
+      expect(
+        h.session.connectedAudio,
+        const VoiceAudioOptions(noiseSuppression: false),
+      );
+
+      settings.setVoiceEchoCancellation(false);
+      settings.setVoiceAutoGainControl(false);
+      settings.setVoiceHighQualityAudio(true);
+
+      expect(h.session.audioOptionUpdates, [
+        const VoiceAudioOptions(
+          noiseSuppression: false,
+          echoCancellation: false,
+        ),
+        const VoiceAudioOptions(
+          noiseSuppression: false,
+          echoCancellation: false,
+          autoGainControl: false,
+        ),
+        const VoiceAudioOptions(
+          noiseSuppression: false,
+          echoCancellation: false,
+          autoGainControl: false,
+          highQuality: true,
+        ),
+      ]);
     });
   });
 }

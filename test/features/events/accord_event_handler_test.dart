@@ -1,17 +1,26 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:accordkit/accordkit.dart';
+import 'package:bonfire/features/authentication/models/accord_session.dart';
+import 'package:bonfire/features/channels/controllers/open_tabs.dart';
+import 'package:bonfire/features/channels/models/open_tab.dart';
 import 'package:bonfire/features/channels/controllers/read_state.dart';
+import 'package:bonfire/features/events/controllers/connection.dart';
 import 'package:bonfire/features/events/services/accord_event_handler.dart';
 import 'package:bonfire/features/messaging/controllers/accord_messages.dart';
+import 'package:bonfire/features/server/controllers/connections.dart';
+import 'package:bonfire/features/server/models/accord_server.dart';
 import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:bonfire/features/settings/models/accord_settings.dart';
+import 'package:bonfire/features/spaces/controllers/spaces.dart';
 import 'package:bonfire/features/user/controllers/accord_users.dart';
 import 'package:bonfire/features/user/controllers/blocked_users.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_ce/hive.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -19,6 +28,12 @@ import 'package:http/testing.dart';
 class _FakeGatewayConnection implements GatewayConnection {
   final _messages = StreamController<String>();
   void receive(Map<String, dynamic> frame) => _messages.add(jsonEncode(frame));
+  Future<void> simulateClose(int code, [String reason = '']) {
+    closeCode = code;
+    closeReason = reason;
+    return _messages.close();
+  }
+
   @override
   Future<void> get ready => Future.value();
   @override
@@ -213,6 +228,149 @@ void main() {
     expect(state.isUnread('dm1'), isFalse);
     expect(state.isUnread('c1'), isTrue);
     expect(state.mentionCount('c1'), 0);
+  });
+
+  group('losing a space', () {
+    late Directory tempDir;
+
+    setUp(() async {
+      // The open-tab strip persists to the settings box.
+      tempDir = Directory.systemTemp.createTempSync('event-handler-test');
+      Hive.init(tempDir.path);
+      await Hive.openBox('accord-settings');
+    });
+
+    tearDown(() async {
+      await Hive.deleteBoxFromDisk('accord-settings');
+      await Hive.close();
+      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    });
+
+    test(
+      'our own member.leave removes the space, tabs and voice states',
+      () async {
+        final connection = _FakeGatewayConnection();
+        final client = AccordClient(
+          baseUrl: 'https://accord.example.test',
+          gatewayUrl: 'wss://accord.example.test/ws',
+          connectionFactory: (_) => connection,
+        );
+        addTearDown(client.dispose);
+        final container = ProviderContainer(
+          overrides: [
+            settingsControllerProvider.overrideWith(_QuietSettings.new),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final session = AccordSession(
+          server: AccordServer.fromBaseUrl('https://accord.example.test'),
+          token: 't',
+          userId: 'u-self',
+          username: 'self',
+        );
+        expect(session.key, _serverKey);
+        final spaces = [
+          AccordSpace(id: 's1', name: 'Banned from'),
+          AccordSpace(id: 's2', name: 'Still in'),
+        ];
+        container.read(connectionsControllerProvider.notifier)
+          ..register(session)
+          ..setActive(_serverKey)
+          ..setSpaces(_serverKey, spaces);
+        final spacesCtl = container.read(spacesControllerProvider.notifier);
+        for (final space in spaces) {
+          spacesCtl.upsertSpace(space);
+        }
+        container.read(openTabsControllerProvider.notifier)
+          ..open(
+            const OpenTab(
+              channelId: 'c2',
+              spaceId: 's2',
+              serverKey: _serverKey,
+              name: 'general',
+            ),
+          )
+          ..open(
+            const OpenTab(
+              channelId: 'c1',
+              spaceId: 's1',
+              serverKey: _serverKey,
+              name: 'general',
+            ),
+          );
+        container
+            .read(voiceStatesControllerProvider(_serverKey).notifier)
+            .upsert(
+              AccordVoiceState(
+                userId: 'u-other',
+                spaceId: 's1',
+                channelId: 'vc1',
+              ),
+            );
+
+        addTearDown(
+          handleAccordEvents(
+            container.read(_refProvider),
+            client,
+            serverKey: _serverKey,
+            currentUserId: 'u-self',
+            selfDomain: 'accord.example.test',
+            isActive: () => true,
+          ),
+        );
+        client.login();
+        await Future<void>.delayed(Duration.zero);
+
+        List<String> railIds() => [
+          for (final s
+              in container.read(connectionsControllerProvider).active!.spaces)
+            s.id,
+        ];
+        List<String> activeIds() => [
+          for (final s in container.read(spacesControllerProvider)!) s.id,
+        ];
+
+        // Somebody else leaving changes nothing about our spaces.
+        connection.receive({
+          'op': GatewayOpcodes.event,
+          'type': 'member.leave',
+          'data': {'space_id': 's1', 'user_id': 'u-other'},
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(railIds(), ['s1', 's2']);
+
+        // Re-seed a voice participant in s1 to verify our own removal drops it.
+        container
+            .read(voiceStatesControllerProvider(_serverKey).notifier)
+            .upsert(
+              AccordVoiceState(
+                userId: 'u-third',
+                spaceId: 's1',
+                channelId: 'vc1',
+              ),
+            );
+
+        // Our own removal may echo back qualified to our home domain.
+        connection.receive({
+          'op': GatewayOpcodes.event,
+          'type': 'member.leave',
+          'data': {'space_id': 's1', 'user_id': 'u-self@accord.example.test'},
+        });
+        await Future<void>.delayed(Duration.zero);
+
+        expect(railIds(), ['s2']);
+        expect(activeIds(), ['s2']);
+        final tabs = container.read(openTabsControllerProvider);
+        expect(tabs.tabs.map((t) => t.spaceId), ['s2']);
+        // The viewed tab was in the lost space, so the home screen falls back.
+        expect(tabs.activeTab, isNull);
+        expect(
+          container.read(voiceStatesControllerProvider(_serverKey)),
+          isEmpty,
+        );
+      },
+    );
   });
 
   test(
@@ -427,6 +585,252 @@ void main() {
       expect(
         container.read(voiceStatesControllerProvider(_serverKey)),
         isEmpty,
+      );
+    },
+  );
+
+  AccordSession testSession() => AccordSession(
+    server: AccordServer.fromBaseUrl('https://accord.example.test'),
+    token: 'dead-token',
+    userId: 'u-self',
+    username: 'Self',
+  );
+
+  test(
+    '4004 disconnect verifies token and fires onUnauthorized on 401 without marking unreachable',
+    () async {
+      final connection = _FakeGatewayConnection();
+      var getMeCalls = 0;
+      var unauthorizedCalls = 0;
+      final client = AccordClient(
+        token: 'dead-token',
+        tokenType: 'Bearer',
+        baseUrl: 'https://accord.example.test',
+        gatewayUrl: 'wss://accord.example.test/ws',
+        connectionFactory: (_) => connection,
+        onUnauthorized: () => unauthorizedCalls++,
+        httpClient: MockClient((request) async {
+          if (request.url.path == '/api/v1/users/@me') {
+            getMeCalls++;
+            return http.Response('{"message":"Unauthorized"}', 401);
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+      addTearDown(client.dispose);
+
+      final container = ProviderContainer(
+        overrides: [settingsControllerProvider.overrideWith(_QuietSettings.new)],
+      );
+      addTearDown(container.dispose);
+      final session = testSession();
+      container
+          .read(connectionsControllerProvider.notifier)
+          .register(session, status: ConnectionStatus.connecting);
+      addTearDown(
+        handleAccordEvents(
+          container.read(_refProvider),
+          client,
+          serverKey: session.key,
+          currentUserId: session.userId,
+          selfDomain: session.server.homeDomain,
+          isActive: () => true,
+        ),
+      );
+      client.login();
+      await Future<void>.delayed(Duration.zero);
+
+      await connection.simulateClose(4004, 'Authentication failed');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(getMeCalls, 1);
+      expect(unauthorizedCalls, 1);
+      final status = container
+          .read(connectionsControllerProvider)
+          .connectionFor(session.key)
+          ?.status;
+      expect(status, ConnectionStatus.connected);
+      expect(status?.isUnreachable, isFalse);
+    },
+  );
+
+  test(
+    '4004 disconnect marks connection disconnected on 5xx and network errors without calling onUnauthorized',
+    () async {
+      for (final scenario in ['5xx', 'network']) {
+        final connection = _FakeGatewayConnection();
+        var getMeCalls = 0;
+        var unauthorizedCalls = 0;
+        final client = AccordClient(
+          token: 'valid-token',
+          tokenType: 'Bearer',
+          baseUrl: 'https://accord.example.test',
+          gatewayUrl: 'wss://accord.example.test/ws',
+          connectionFactory: (_) => connection,
+          onUnauthorized: () => unauthorizedCalls++,
+          httpClient: MockClient((request) async {
+            if (request.url.path == '/api/v1/users/@me') {
+              getMeCalls++;
+              if (scenario == '5xx') {
+                return http.Response('{"message":"Service Unavailable"}', 503);
+              }
+              throw http.ClientException('Network unreachable');
+            }
+            return http.Response('{}', 200);
+          }),
+        );
+        addTearDown(client.dispose);
+
+        final container = ProviderContainer(
+          overrides: [
+            settingsControllerProvider.overrideWith(_QuietSettings.new),
+          ],
+        );
+        addTearDown(container.dispose);
+        final session = testSession();
+        container
+            .read(connectionsControllerProvider.notifier)
+            .register(session, status: ConnectionStatus.connecting);
+        addTearDown(
+          handleAccordEvents(
+            container.read(_refProvider),
+            client,
+            serverKey: session.key,
+            currentUserId: session.userId,
+            selfDomain: session.server.homeDomain,
+            isActive: () => true,
+          ),
+        );
+        client.login();
+        await Future<void>.delayed(Duration.zero);
+
+        await connection.simulateClose(4004, 'Authentication failed');
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        expect(getMeCalls, 1, reason: scenario);
+        expect(unauthorizedCalls, 0, reason: scenario);
+        final status = container
+            .read(connectionsControllerProvider)
+            .connectionFor(session.key)
+            ?.status;
+        expect(status, ConnectionStatus.disconnected, reason: scenario);
+        expect(status?.isUnreachable, isTrue, reason: scenario);
+      }
+    },
+  );
+
+  test(
+    'SDK giving up on INVALID_SESSION (4004) probes /users/@me once and fires onUnauthorized on 401',
+    () async {
+      final connections = <_FakeGatewayConnection>[];
+      var getMeCalls = 0;
+      var unauthorizedCalls = 0;
+      final client = AccordClient(
+        token: 'dead-token',
+        tokenType: 'Bearer',
+        baseUrl: 'https://accord.example.test',
+        gatewayUrl: 'wss://accord.example.test/ws',
+        sleep: (_) async {},
+        connectionFactory: (_) {
+          final conn = _FakeGatewayConnection();
+          connections.add(conn);
+          return conn;
+        },
+        onUnauthorized: () => unauthorizedCalls++,
+        httpClient: MockClient((request) async {
+          if (request.url.path == '/api/v1/users/@me') {
+            getMeCalls++;
+            return http.Response('{"message":"Unauthorized"}', 401);
+          }
+          return http.Response('{}', 200);
+        }),
+      );
+      addTearDown(client.dispose);
+
+      final container = ProviderContainer(
+        overrides: [settingsControllerProvider.overrideWith(_QuietSettings.new)],
+      );
+      addTearDown(container.dispose);
+      final session = testSession();
+      container
+          .read(connectionsControllerProvider.notifier)
+          .register(session, status: ConnectionStatus.connecting);
+      addTearDown(
+        handleAccordEvents(
+          container.read(_refProvider),
+          client,
+          serverKey: session.key,
+          currentUserId: session.userId,
+          selfDomain: session.server.homeDomain,
+          isActive: () => true,
+        ),
+      );
+
+      client.login();
+      await Future<void>.delayed(Duration.zero);
+      for (var i = 0; i <= client.gateway.maxReconnectAttempts; i++) {
+        connections.last.receive({
+          'op': GatewayOpcodes.invalidSession,
+          'data': false,
+        });
+        await Future<void>.delayed(Duration.zero);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(getMeCalls, 1);
+      expect(unauthorizedCalls, 1);
+    },
+  );
+
+  test(
+    'non-4004 disconnect marks connection disconnected immediately without probing /users/@me',
+    () async {
+      final connection = _FakeGatewayConnection();
+      var getMeCalls = 0;
+      final client = AccordClient(
+        token: 'token',
+        tokenType: 'Bearer',
+        baseUrl: 'https://accord.example.test',
+        gatewayUrl: 'wss://accord.example.test/ws',
+        connectionFactory: (_) => connection,
+        httpClient: MockClient((request) async {
+          if (request.url.path == '/api/v1/users/@me') getMeCalls++;
+          return http.Response('{}', 200);
+        }),
+      );
+      addTearDown(client.dispose);
+
+      final container = ProviderContainer(
+        overrides: [settingsControllerProvider.overrideWith(_QuietSettings.new)],
+      );
+      addTearDown(container.dispose);
+      final session = testSession();
+      container
+          .read(connectionsControllerProvider.notifier)
+          .register(session, status: ConnectionStatus.ready);
+      addTearDown(
+        handleAccordEvents(
+          container.read(_refProvider),
+          client,
+          serverKey: session.key,
+          currentUserId: session.userId,
+          selfDomain: session.server.homeDomain,
+          isActive: () => true,
+        ),
+      );
+      client.login();
+      await Future<void>.delayed(Duration.zero);
+
+      await connection.simulateClose(4014, 'Disallowed intents');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(getMeCalls, 0);
+      expect(
+        container
+            .read(connectionsControllerProvider)
+            .connectionFor(session.key)
+            ?.status,
+        ConnectionStatus.disconnected,
       );
     },
   );

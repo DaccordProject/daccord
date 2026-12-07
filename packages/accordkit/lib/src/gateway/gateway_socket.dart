@@ -13,6 +13,7 @@ import '../models/message.dart';
 import '../models/presence.dart';
 import '../models/sound.dart';
 import '../models/space.dart';
+import '../models/sticker.dart';
 import '../models/user.dart';
 import '../models/voice_server_update.dart';
 import '../models/voice_state.dart';
@@ -133,6 +134,8 @@ class GatewaySocket {
   late final _reactionRemove = _ctrl<Map<String, dynamic>>();
   late final _reactionClear = _ctrl<Map<String, dynamic>>();
   late final _reactionClearEmoji = _ctrl<Map<String, dynamic>>();
+  late final _superReactionAdd = _ctrl<Map<String, dynamic>>();
+  late final _superReactionRemove = _ctrl<Map<String, dynamic>>();
 
   late final _presenceUpdate = _ctrl<AccordPresence>();
   late final _typingStart = _ctrl<Map<String, dynamic>>();
@@ -160,6 +163,10 @@ class GatewaySocket {
   late final _emojiCreate = _ctrl<Map<String, dynamic>>();
   late final _emojiUpdate = _ctrl<Map<String, dynamic>>();
   late final _emojiDelete = _ctrl<Map<String, dynamic>>();
+
+  late final _stickerCreate = _ctrl<AccordSticker>();
+  late final _stickerUpdate = _ctrl<AccordSticker>();
+  late final _stickerDelete = _ctrl<Map<String, dynamic>>();
 
   late final _soundboardCreate = _ctrl<AccordSound>();
   late final _soundboardUpdate = _ctrl<AccordSound>();
@@ -223,6 +230,10 @@ class GatewaySocket {
   Stream<Map<String, dynamic>> get onReactionClear => _reactionClear.stream;
   Stream<Map<String, dynamic>> get onReactionClearEmoji =>
       _reactionClearEmoji.stream;
+  Stream<Map<String, dynamic>> get onSuperReactionAdd =>
+      _superReactionAdd.stream;
+  Stream<Map<String, dynamic>> get onSuperReactionRemove =>
+      _superReactionRemove.stream;
 
   Stream<AccordPresence> get onPresenceUpdate => _presenceUpdate.stream;
   Stream<Map<String, dynamic>> get onTypingStart => _typingStart.stream;
@@ -252,6 +263,10 @@ class GatewaySocket {
   Stream<Map<String, dynamic>> get onEmojiCreate => _emojiCreate.stream;
   Stream<Map<String, dynamic>> get onEmojiUpdate => _emojiUpdate.stream;
   Stream<Map<String, dynamic>> get onEmojiDelete => _emojiDelete.stream;
+
+  Stream<AccordSticker> get onStickerCreate => _stickerCreate.stream;
+  Stream<AccordSticker> get onStickerUpdate => _stickerUpdate.stream;
+  Stream<Map<String, dynamic>> get onStickerDelete => _stickerDelete.stream;
 
   Stream<AccordSound> get onSoundboardCreate => _soundboardCreate.stream;
   Stream<AccordSound> get onSoundboardUpdate => _soundboardUpdate.stream;
@@ -797,6 +812,12 @@ class GatewaySocket {
       case 'reaction.clear_emoji':
         _reactionClearEmoji.add(data);
         break;
+      case 'super_reaction.add':
+        _superReactionAdd.add(data);
+        break;
+      case 'super_reaction.remove':
+        _superReactionRemove.add(data);
+        break;
       case 'presence.update':
         _presenceUpdate.add(AccordPresence.fromJson(data));
         break;
@@ -853,6 +874,15 @@ class GatewaySocket {
         break;
       case 'emoji.delete':
         _emojiDelete.add(data);
+        break;
+      case 'sticker.create':
+        _stickerCreate.add(AccordSticker.fromJson(data));
+        break;
+      case 'sticker.update':
+        _stickerUpdate.add(AccordSticker.fromJson(data));
+        break;
+      case 'sticker.delete':
+        _stickerDelete.add(data);
         break;
       case 'soundboard.create':
         _soundboardCreate.add(AccordSound.fromJson(data));

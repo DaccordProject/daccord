@@ -155,6 +155,20 @@ void main() {
       expect(AccordChannel.fromJson({'id': '1'}).rateLimitSeconds, 0);
     });
 
+    test('userLimitCount parses voice channel user limits tolerantly', () {
+      int limit(Object? raw) =>
+          AccordChannel.fromJson({'id': '1', 'user_limit': raw}).userLimitCount;
+      expect(limit(null), 0);
+      expect(limit(0), 0);
+      expect(limit(-3), 0);
+      expect(limit(10), 10);
+      expect(limit(4.9), 4);
+      expect(limit(' 25 '), 25);
+      expect(limit('none'), 0);
+      expect(limit(true), 0);
+      expect(AccordChannel.fromJson({'id': '1'}).userLimitCount, 0);
+    });
+
     test('roundtrips recipients', () {
       final c = AccordChannel.fromJson({
         'id': '1',
@@ -211,6 +225,36 @@ void main() {
       expect(j['embeds'], isEmpty);
       expect(j.containsKey('reply_count'), isFalse);
       expect(j.containsKey('thread_participants'), isFalse);
+      expect(j.containsKey('super_reactions'), isFalse);
+    });
+
+    test('parses and serialises super_reactions apart from reactions', () {
+      final m = AccordMessage.fromJson({
+        'id': 'm1',
+        'channel_id': 'c1',
+        'content': 'hi',
+        'reactions': [
+          {'emoji': '🔥', 'count': 1, 'me': false},
+        ],
+        'super_reactions': [
+          {'emoji': '🔥', 'count': 2, 'me': true},
+          {'emoji': 'party:42', 'count': 3, 'me': false},
+        ],
+      });
+      expect(m.reactions!.single.count, 1);
+      expect(m.superReactions.length, 2);
+      expect(m.superReactions[0].emoji, '🔥');
+      expect(m.superReactions[0].count, 2);
+      expect(m.superReactions[0].me, isTrue);
+      expect(m.superReactions[1].emoji, 'party:42');
+      expect(m.superReactions[1].count, 3);
+      expect(m.superReactions[1].me, isFalse);
+
+      final roundTripped = AccordMessage.fromJson(m.toJson());
+      expect(roundTripped.superReactions.length, 2);
+      expect(roundTripped.superReactions[0].emoji, '🔥');
+      expect(roundTripped.superReactions[0].me, isTrue);
+      expect(roundTripped.superReactions[1].emoji, 'party:42');
     });
   });
 
@@ -292,6 +336,29 @@ void main() {
     });
   });
 
+  group('AccordSuperReaction', () {
+    test('parses and serialises emoji, count and me flag', () {
+      final s = AccordSuperReaction.fromJson({
+        'emoji': 'party:42',
+        'count': 4,
+        'me': true,
+      });
+      expect(s.emoji, 'party:42');
+      expect(s.count, 4);
+      expect(s.me, isTrue);
+      expect(s.toJson(), {'emoji': 'party:42', 'count': 4, 'me': true});
+    });
+
+    test('accepts includes_me alias when me is absent', () {
+      final s = AccordSuperReaction.fromJson({
+        'emoji': '🔥',
+        'count': 1,
+        'includes_me': true,
+      });
+      expect(s.me, isTrue);
+    });
+  });
+
   group('AccordSpace', () {
     test('parses roles and emojis', () {
       final s = AccordSpace.fromJson({
@@ -326,6 +393,26 @@ void main() {
       expect(v.livekitUrl, 'wss://lk');
       expect(v.sfuEndpoint, 'sfu');
       expect(v.voiceState!.userId, '9');
+      expect(v.moved, isFalse);
+      expect(v.fromChannelId, isNull);
+      expect(v.toJson().containsKey('moved'), isFalse);
+      expect(v.toJson().containsKey('from_channel_id'), isFalse);
+    });
+
+    test('parses and round-trips moderator move fields', () {
+      final v = AccordVoiceServerUpdate.fromJson({
+        'space_id': '1',
+        'channel_id': 'c2',
+        'from_channel_id': 42,
+        'moved': true,
+        'url': 'wss://lk',
+        'token': 'tok',
+      });
+      expect(v.moved, isTrue);
+      expect(v.fromChannelId, '42');
+      final j = v.toJson();
+      expect(j['moved'], isTrue);
+      expect(j['from_channel_id'], '42');
     });
   });
 
@@ -511,6 +598,35 @@ void main() {
     test('sound volume coercion', () {
       final s = AccordSound.fromJson({'name': 's', 'volume': 1});
       expect(s.volume, 1.0);
+    });
+  });
+
+  group('AccordVoiceState stage fields', () {
+    test('parses suppress and request_to_speak_timestamp and round-trips', () {
+      final vs = AccordVoiceState.fromJson({
+        'user_id': '42',
+        'space_id': '7',
+        'channel_id': '9',
+        'session_id': 'sess-1',
+        'suppress': true,
+        'request_to_speak_timestamp': '2026-10-24T10:00:00Z',
+      });
+      expect(vs.suppress, isTrue);
+      expect(vs.requestToSpeakTimestamp, '2026-10-24T10:00:00Z');
+      final json = vs.toJson();
+      expect(json['suppress'], isTrue);
+      expect(json['request_to_speak_timestamp'], '2026-10-24T10:00:00Z');
+    });
+
+    test('omits request_to_speak_timestamp when unset', () {
+      final vs = AccordVoiceState.fromJson({
+        'user_id': '42',
+        'session_id': 'sess-1',
+        'suppress': true,
+      });
+      expect(vs.suppress, isTrue);
+      expect(vs.requestToSpeakTimestamp, isNull);
+      expect(vs.toJson().containsKey('request_to_speak_timestamp'), isFalse);
     });
   });
 }

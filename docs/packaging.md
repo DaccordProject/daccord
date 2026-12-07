@@ -125,10 +125,15 @@ tap and its ownership must be established before advertising an install command.
 the GitHub repository name. It uses GNOME runtime/SDK 49 and only the published
 x86_64 bundle. The draft builds pinned FFmpeg, libass, libplacebo, and libmpv
 modules, then copies the Flutter bundle without stripping its root directory.
-GNOME supplies GTK and libsecret; no host libmpv is assumed. Dependency pins and
+GNOME supplies GTK and libsecret; no host libmpv is assumed. The Linux system
+tray (`tray_manager`) links against `libayatana-appindicator3-1` (declared in
+`dist/build-deb.sh`, with `--talk-name=org.kde.StatusNotifierWatcher` in the
+Flatpak manifest) and degrades gracefully to normal window close when a desktop
+environment exposes no `StatusNotifierWatcher` tray host. Dependency pins and
 build options need a real sandbox build and ABI audit before submission. In
 particular, inspect every bundled plugin's dynamic dependencies and confirm the
-runtime's compiler, media codec coverage, EGL rendering, and libmpv ABI.
+runtime's compiler, media codec coverage, EGL rendering, AppIndicator, and
+libmpv ABI.
 
 ```sh
 flatpak-builder --user --install-deps-from=flathub --force-clean \

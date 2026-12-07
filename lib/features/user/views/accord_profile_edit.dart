@@ -321,6 +321,8 @@ class _ProfileEditState extends ConsumerState<_ProfileEdit> {
                   child: LoadingView(),
                 )
               else ...[
+                // Scroll only the form fields so Cancel/Save remain anchored
+                // and reachable on short or narrow viewports.
                 Flexible(
                   child: SingleChildScrollView(
                     child: Column(

@@ -124,9 +124,9 @@ void main() {
       expect(container.read(settingsControllerProvider).streamerMode, isTrue);
     });
 
-    testWidgets('toggles streamer mode on wide (desktop) layout under App', (
-      tester,
-    ) async {
+    testWidgets(
+      'toggles streamer mode on wide (desktop) layout under Accessibility',
+      (tester) async {
       tester.view.physicalSize = const Size(1280, 900);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -155,7 +155,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byKey(const ValueKey('settings-sidebar')),
-          matching: find.text('App'),
+          matching: find.text('Accessibility'),
         ),
       );
       await tester.pumpAndSettle();

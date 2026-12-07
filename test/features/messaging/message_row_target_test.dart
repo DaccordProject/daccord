@@ -213,9 +213,16 @@ void main() {
 
     await _menuAction(tester, _row('m1', 'first message'), 'Delete');
 
-    // The confirm dialog is up and nothing has been deleted yet.
+    // The confirm dialog is up with a preview and nothing has been deleted yet.
     expect(
-      find.text('This message will be permanently deleted.'),
+      find.text('Are you sure you want to delete this message?'),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('delete-message-preview')),
+        matching: find.text('first message'),
+      ),
       findsOneWidget,
     );
     expect(harness.requestsFor('m1'), isEmpty);

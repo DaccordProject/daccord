@@ -20,6 +20,7 @@ import 'package:bonfire/features/spaces/controllers/spaces.dart';
 import 'package:bonfire/features/user/controllers/accord_users.dart';
 import 'package:bonfire/features/user/controllers/blocked_users.dart';
 import 'package:bonfire/features/user/views/accord_direct_messages.dart';
+import 'package:bonfire/features/user/views/friend_action_button.dart';
 import 'package:bonfire/features/spaces/views/accord_reports.dart';
 import 'package:bonfire/theme/theme.dart';
 import 'package:collection/collection.dart';
@@ -335,10 +336,11 @@ class _MemberPopoutState extends ConsumerState<_MemberPopout> {
     final cdnUrl = ref.watchCdnUrl();
     final currentUserId = ref.watchUserId();
 
+    final targetUser = member?.user ?? cachedUser;
     final name = member != null
         ? accordMemberName(member)
         : accordUserName(cachedUser, fallback: widget.userId);
-    final username = member?.user?.username ?? cachedUser?.username;
+    final username = targetUser?.username;
     final avatarUrl = member != null
         ? accordMemberAvatarUrl(member, cdnUrl)
         : accordAvatarUrl(cachedUser, cdnUrl);
@@ -512,6 +514,15 @@ class _MemberPopoutState extends ConsumerState<_MemberPopout> {
                     label: const Text('Direct Message'),
                   ),
                 ),
+                if (targetUser != null && !targetUser.bot && !targetUser.system)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: FriendActionButton(
+                      user: targetUser,
+                      enabled: !_busy,
+                      onError: (msg) => setState(() => _error = msg),
+                    ),
+                  ),
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
