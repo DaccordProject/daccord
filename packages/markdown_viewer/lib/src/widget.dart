@@ -30,6 +30,8 @@ class MarkdownViewer extends StatefulWidget {
     this.selectable,
     this.selectionColor,
     this.copyIconBuilder,
+    this.contextMenuBuilder,
+    this.onSelectionChanged,
     super.key,
   });
 
@@ -53,6 +55,14 @@ class MarkdownViewer extends StatefulWidget {
   final Color? selectionColor;
   final bool? selectable;
   final CopyIconBuilder? copyIconBuilder;
+
+  /// The menu a right-click / long-press on selectable text opens; the
+  /// platform's text selection toolbar when null.
+  final SelectableRegionContextMenuBuilder? contextMenuBuilder;
+
+  /// Called when the selected content inside the viewer's [SelectionArea]
+  /// changes.
+  final ValueChanged<SelectedContent?>? onSelectionChanged;
 
   /// A function used to modify the parsed AST nodes.
   ///
@@ -144,6 +154,12 @@ class _MarkdownViewerState extends State<MarkdownViewer> {
       return _buildMarkdown();
     } else {
       return SelectionArea(
+        onSelectionChanged: widget.onSelectionChanged,
+        contextMenuBuilder:
+            widget.contextMenuBuilder ??
+            (context, state) => AdaptiveTextSelectionToolbar.selectableRegion(
+              selectableRegionState: state,
+            ),
         child: Builder(
           builder: (context) => _buildMarkdown(
             selectionRegistrar: SelectionContainer.maybeOf(context),

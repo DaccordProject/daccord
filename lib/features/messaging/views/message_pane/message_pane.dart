@@ -16,6 +16,7 @@ import 'dart:convert';
 import 'package:accordkit/accordkit.dart';
 import 'package:bonfire/features/authentication/models/accord_auth_state.dart';
 import 'package:bonfire/features/authentication/repositories/accord_auth.dart';
+import 'package:bonfire/features/channels/controllers/accord_channels.dart';
 import 'package:bonfire/features/channels/controllers/muted_channels.dart';
 import 'package:bonfire/features/channels/controllers/read_state.dart';
 import 'package:bonfire/features/channels/utils/mark_channel_read.dart';
@@ -39,11 +40,15 @@ import 'package:bonfire/features/messaging/utils/attachment_withdrawal.dart';
 import 'package:bonfire/features/messaging/utils/composer_input.dart';
 import 'package:bonfire/features/messaging/utils/dropped_entity.dart';
 import 'package:bonfire/features/messaging/utils/emoji_catalog.dart';
+import 'package:bonfire/features/messaging/utils/forward_message.dart';
 import 'package:bonfire/features/messaging/views/box/accord_embed_box.dart';
+import 'package:bonfire/features/messaging/views/box/accord_markdown_box.dart'
+    show MessageTextMenuScope;
 import 'package:bonfire/features/messaging/utils/message_display.dart';
 import 'package:bonfire/features/messaging/views/message_body.dart';
 import 'package:bonfire/features/messaging/views/emoji_picker.dart';
 import 'package:bonfire/features/messaging/views/forum_view.dart';
+import 'package:bonfire/features/messaging/views/forward_message_dialog.dart';
 import 'package:bonfire/features/experiences/views/arcade.dart';
 import 'package:bonfire/features/messaging/utils/emoticons.dart';
 import 'package:bonfire/features/messaging/views/image_lightbox.dart';
@@ -53,6 +58,7 @@ import 'package:bonfire/features/messaging/views/message_media_gate.dart';
 import 'package:bonfire/features/messaging/views/message_author_header.dart';
 import 'package:bonfire/features/messaging/views/pinned_messages.dart';
 import 'package:bonfire/features/messaging/views/thread_view.dart';
+import 'package:bonfire/features/messaging/views/voice_message_recorder.dart';
 import 'package:bonfire/features/notifications/services/sound.dart';
 import 'package:bonfire/features/notifications/utils/notification_gate.dart';
 import 'package:bonfire/features/onboarding/models/onboarding_step.dart';
@@ -65,12 +71,14 @@ import 'package:bonfire/features/spaces/controllers/spaces.dart';
 import 'package:bonfire/features/spaces/utils/message_time.dart';
 import 'package:bonfire/features/spaces/views/accord_reports.dart';
 import 'package:bonfire/features/user/controllers/accord_users.dart';
+import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/views/voice_view.dart';
 import 'package:bonfire/shared/components/async_state_views.dart';
 import 'package:bonfire/shared/components/context_menu.dart';
 import 'package:bonfire/shared/components/server_unreachable.dart';
 import 'package:bonfire/shared/utils/client_access.dart';
 import 'package:bonfire/shared/utils/confirm_dialog.dart';
+import 'package:bonfire/shared/utils/in_app_links.dart';
 import 'package:bonfire/shared/utils/platform.dart';
 import 'package:bonfire/shared/utils/rest_result_ext.dart';
 import 'package:bonfire/shared/utils/restore_failed_send.dart';
@@ -213,6 +221,22 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
   AppLifecycleListener? _readLifecycle;
   bool _readScheduled = false;
 
+  /// The read tracker, server key, and channel this pane shows, kept so
+  /// leaving the channel, switching servers, or closing the pane can release
+  /// a "mark unread" hold — `ref` can't be used in [dispose].
+  ReadStateController? _readTracker;
+  String? _readTrackerKey;
+  String? _readTrackerChannel;
+
+  void _releaseReadHold() {
+    if (_readTrackerChannel case final channelId?) {
+      _readTracker?.releaseHold(channelId);
+    }
+    _readTracker = null;
+    _readTrackerKey = null;
+    _readTrackerChannel = null;
+  }
+
   void _scheduleRead() {
     if (_readScheduled) return;
     _readScheduled = true;
@@ -280,6 +304,7 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
     // Clear any pending reply, selection, or jump highlight when switching
     // channels, and pick up any jump already queued for the new channel.
     if (oldWidget.channelId != widget.channelId) {
+      _releaseReadHold();
       if (_replyTo != null) _replyTo = null;
       if (_selecting || _selectedMessageIds.isNotEmpty) {
         _selecting = false;
@@ -362,6 +387,7 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
 
   @override
   void dispose() {
+    _releaseReadHold();
     _jumpGeneration++;
     _highlightTimer?.cancel();
     _rowContexts.clear();
@@ -448,17 +474,20 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
   /// should be, then step a viewport at a time toward it until its row mounts.
   /// Falls back to opening the message in the thread panel when it is not part
   /// of the main channel timeline (e.g. a thread reply).
-  Future<void> _jumpTo(String messageId) async {
+  Future<void> _jumpTo(
+    String messageId, {
+    bool canManageMessages = false,
+  }) async {
     final channelId = widget.channelId;
-    final serverKey = ref.readActiveServerKey();
-    if (channelId == null || serverKey == null || !_isTextTimeline) return;
+    final serverKey = ref.readActiveServerKey() ?? '';
+    if (channelId == null || !_isTextTimeline) return;
 
     final generation = ++_jumpGeneration;
     bool stillActive() =>
         mounted &&
         generation == _jumpGeneration &&
         widget.channelId == channelId &&
-        ref.readActiveServerKey() == serverKey;
+        (ref.readActiveServerKey() ?? '') == serverKey;
 
     final notifier = ref.read(
       accordMessagesControllerProvider(serverKey, channelId).notifier,
@@ -482,6 +511,9 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
             channelId: channelId,
             root: root,
             spaceId: widget.spaceId,
+            canManageMessages: canManageMessages,
+            onUserTap: widget.onUserTap,
+            onUserContextMenu: widget.onUserContextMenu,
           );
         } else {
           showInfoSnack(context, 'That message is unavailable.');
@@ -564,7 +596,10 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
   void _editLastOwnMessage(List<AccordMessage>? messages, String? userId) {
     if (messages == null || userId == null) return;
     final last = messages.lastWhereOrNull(
-      (m) => m.authorId == userId && m.webhookId == null,
+      (m) =>
+          m.authorId == userId &&
+          m.webhookId == null &&
+          !isSystemMessage(m),
     );
     if (last == null) return;
     // Re-notify even when the same message is asked for twice in a row.
@@ -632,6 +667,7 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
     final spaceId = widget.spaceId;
 
     if (channelId == null) {
+      _releaseReadHold();
       return Container(
         color: colors.background,
         alignment: Alignment.center,
@@ -647,6 +683,15 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
     }
 
     final serverKey = ref.watchActiveServerKey();
+    if (_readTrackerChannel != null &&
+        (_readTrackerKey != serverKey || _readTrackerChannel != channelId)) {
+      _releaseReadHold();
+    }
+    if (serverKey != null) {
+      _readTracker = ref.read(readStateControllerProvider(serverKey).notifier);
+      _readTrackerKey = serverKey;
+      _readTrackerChannel = channelId;
+    }
     if (channel?.type == 'arcade' && serverKey != null && spaceId != null) {
       return SpaceArcade(
         key: ValueKey('$serverKey/$spaceId'),
@@ -938,6 +983,10 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
                                         onUserTap: widget.onUserTap,
                                         onUserContextMenu:
                                             widget.onUserContextMenu,
+                                        onJump: (message) => _jumpTo(
+                                          message.id,
+                                          canManageMessages: canManageMessages,
+                                        ),
                                       ),
                                     ),
                                     notifications,
@@ -980,6 +1029,10 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
                                 canManage: canManageMessages,
                                 onUserTap: widget.onUserTap,
                                 onUserContextMenu: widget.onUserContextMenu,
+                                onJump: (message) => _jumpTo(
+                                  message.id,
+                                  canManageMessages: canManageMessages,
+                                ),
                               ),
                               icon: Icon(
                                 Icons.push_pin_outlined,
@@ -1109,6 +1162,10 @@ class _MessagePaneState extends ConsumerState<MessagePane> {
                         editRequest: _editRequest,
                         rowRegistry: _rowContexts,
                         highlighted: _highlightedMessageId == message.id,
+                        onJumpToMessage: (id) => _jumpTo(
+                          id,
+                          canManageMessages: canManageMessages,
+                        ),
                         author: author,
                         authorUser: authorUser,
                         nameColor: colorRole == null
@@ -1232,6 +1289,7 @@ bool _isGrouped({
   required AccordMessage current,
 }) {
   if (previous == null) return false;
+  if (isSystemMessage(previous) || isSystemMessage(current)) return false;
   if (previous.authorId != current.authorId) return false;
   if (current.replyTo != null) return false;
   final t0 = parseServerTimestamp(previous.timestamp);
