@@ -138,6 +138,10 @@ class MobileCallBridge {
         'channelName': label,
         'muted': muted,
       });
+    } on MissingPluginException {
+      _callActive = false;
+      _lastChannelName = null;
+      _lastMuted = null;
     } catch (e) {
       debugPrint('MobileCallBridge.startCall failed: $e');
     }

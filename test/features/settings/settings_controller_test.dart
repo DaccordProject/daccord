@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
+import 'package:bonfire/features/voice/utils/voice_logic.dart';
 import 'package:bonfire/shared/models/server_entity_key.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -100,6 +101,121 @@ void main() {
       final c = makeContainer();
       controllerOf(c).setSfxVolume(0.6);
       expect(stateOf(c).sfxVolume, 0.6);
+    });
+  });
+
+  group('per-user volume', () {
+    test('defaults to 100 % and unmuted', () {
+      final c = makeContainer();
+      expect(stateOf(c).userVolume(server, 'u1'), 100);
+      expect(stateOf(c).isUserLocallyMuted(server, 'u1'), isFalse);
+      expect(stateOf(c).userVolumesFor(server), isEmpty);
+    });
+
+    test('stores, clamps and survives a controller rebuild', () {
+      final c = makeContainer();
+      controllerOf(c)
+        ..setUserVolume(server, 'u1', 150)
+        ..setUserVolume(server, 'u2', 999)
+        ..setUserVolume(server, 'u3', -25);
+      final rebuilt = makeContainer();
+      expect(stateOf(rebuilt).userVolume(server, 'u1'), 150);
+      expect(stateOf(rebuilt).userVolume(server, 'u2'), 200);
+      expect(stateOf(rebuilt).userVolume(server, 'u3'), 0);
+    });
+
+    test('setting 100 % drops the override', () {
+      final c = makeContainer();
+      controllerOf(c)
+        ..setUserVolume(server, 'u1', 40)
+        ..setUserVolume(server, 'u1', 100);
+      expect(stateOf(c).userVolumes, isEmpty);
+    });
+
+    test('mute for me maps to 0 and unmuting restores the volume', () {
+      final c = makeContainer();
+      controllerOf(c)
+        ..setUserVolume(server, 'u1', 70)
+        ..setUserLocallyMuted(server, 'u1', true);
+      expect(stateOf(c).userVolumesFor(server), {'u1': 0});
+      controllerOf(c).setUserLocallyMuted(server, 'u1', false);
+      expect(stateOf(c).userVolumesFor(server), {'u1': 70});
+    });
+
+    test('reset restores 100 % and unmutes', () {
+      final c = makeContainer();
+      controllerOf(c)
+        ..setUserVolume(server, 'u1', 30)
+        ..setUserLocallyMuted(server, 'u1', true)
+        ..resetUserVolume(server, 'u1');
+      expect(stateOf(c).userVolume(server, 'u1'), 100);
+      expect(stateOf(c).isUserLocallyMuted(server, 'u1'), isFalse);
+    });
+
+    test('identical user IDs on two servers keep independent volumes', () {
+      const other = 'account@https://other.example';
+      final c = makeContainer();
+      controllerOf(c)
+        ..setUserVolume(server, 'u1', 50)
+        ..setUserVolume(other, 'u1', 180);
+      expect(stateOf(c).userVolumesFor(server), {'u1': 50});
+      expect(stateOf(c).userVolumesFor(other), {'u1': 180});
+      expect(stateOf(c).userVolumes.keys, contains(key('u1').encoded));
+    });
+
+    test('stream volume is stored and muted apart from voice volume', () {
+      final c = makeContainer();
+      final streamId = streamVolumeId('u1');
+      controllerOf(c)
+        ..setUserVolume(server, 'u1', 120)
+        ..setUserVolume(server, streamId, 45)
+        ..setUserLocallyMuted(server, streamId, true);
+
+      final rebuilt = makeContainer();
+      expect(stateOf(rebuilt).userVolume(server, 'u1'), 120);
+      expect(stateOf(rebuilt).isUserLocallyMuted(server, 'u1'), isFalse);
+      expect(stateOf(rebuilt).userVolume(server, streamId), 45);
+      expect(stateOf(rebuilt).isUserLocallyMuted(server, streamId), isTrue);
+      expect(stateOf(rebuilt).userVolumesFor(server), {
+        'u1': 120,
+        streamId: 0,
+      });
+
+      controllerOf(rebuilt).setUserLocallyMuted(server, streamId, false);
+      expect(stateOf(rebuilt).userVolumesFor(server), {
+        'u1': 120,
+        streamId: 45,
+      });
+    });
+  });
+
+  group('push to talk', () {
+    test('defaults to off on the key left of 1', () {
+      final c = makeContainer();
+      expect(stateOf(c).pushToTalk, isFalse);
+      expect(stateOf(c).pushToTalkKey, AccordSettings.defaultPushToTalkKey);
+      expect(
+        stateOf(c).pushToTalkKeyLabel,
+        AccordSettings.defaultPushToTalkKeyLabel,
+      );
+    });
+
+    test('binding persists across a controller rebuild', () {
+      final c = makeContainer();
+      controllerOf(c)
+        ..setPushToTalk(true)
+        ..setPushToTalkKey(0x00070019, 'V');
+      final rebuilt = makeContainer();
+      expect(stateOf(rebuilt).pushToTalk, isTrue);
+      expect(stateOf(rebuilt).pushToTalkKey, 0x00070019);
+      expect(stateOf(rebuilt).pushToTalkKeyLabel, 'V');
+    });
+
+    test('blank key label falls back to question mark', () {
+      final c = makeContainer();
+      controllerOf(c).setPushToTalkKey(0x00070042, '   ');
+      expect(stateOf(c).pushToTalkKey, 0x00070042);
+      expect(stateOf(c).pushToTalkKeyLabel, '?');
     });
   });
 
@@ -260,6 +376,64 @@ void main() {
     });
   });
 
+  group('accessibility settings', () {
+    test('reduced motion, UI scale, and saturation persist across rebuild', () {
+      final c1 = makeContainer();
+      controllerOf(c1)
+        ..setReducedMotion(true)
+        ..setUiScale(1.3)
+        ..setUiSaturation(0.5);
+
+      final restored = stateOf(makeContainer());
+      expect(restored.reducedMotion, isTrue);
+      expect(restored.uiScale, 1.3);
+      expect(restored.uiSaturation, 0.5);
+    });
+
+    test('setUiScale and setUiSaturation clamp out-of-range values', () {
+      final c = makeContainer();
+      controllerOf(c)
+        ..setUiScale(9.0)
+        ..setUiSaturation(2.5);
+      expect(stateOf(c).uiScale, AccordSettings.maxUiScale);
+      expect(stateOf(c).uiSaturation, 1.0);
+
+      controllerOf(c)
+        ..setUiScale(0.1)
+        ..setUiSaturation(-1.0);
+      expect(stateOf(c).uiScale, AccordSettings.minUiScale);
+      expect(stateOf(c).uiSaturation, 0.0);
+
+      final restored = stateOf(makeContainer());
+      expect(restored.uiScale, AccordSettings.minUiScale);
+      expect(restored.uiSaturation, 0.0);
+    });
+  });
+
+  group('setSoundEnabled', () {
+    test('disables individual sounds, keeps list sorted, and persists', () {
+      final c1 = makeContainer();
+      controllerOf(c1)
+        ..setSoundEnabled('ringtone', false)
+        ..setSoundEnabled('message_sent', false)
+        ..setSoundEnabled('ringtone', false);
+
+      expect(stateOf(c1).disabledSounds, ['message_sent', 'ringtone']);
+      expect(stateOf(c1).isSoundEnabled('ringtone'), isFalse);
+      expect(stateOf(c1).isSoundEnabled('message_received'), isTrue);
+
+      final c2 = makeContainer();
+      expect(stateOf(c2).disabledSounds, ['message_sent', 'ringtone']);
+
+      controllerOf(c2).setSoundEnabled('ringtone', true);
+      expect(stateOf(c2).disabledSounds, ['message_sent']);
+      expect(stateOf(c2).isSoundEnabled('ringtone'), isTrue);
+
+      final c3 = makeContainer();
+      expect(stateOf(c3).disabledSounds, ['message_sent']);
+    });
+  });
+
   group('voice settings', () {
     test('input/output volume clamps to 0–200', () {
       final c = makeContainer();
@@ -355,14 +529,16 @@ void main() {
     test('the selection survives a controller rebuild', () {
       final c1 = makeContainer();
       controllerOf(c1)
-        ..setScreenShareResolution(1)
+        ..setScreenShareResolution(2)
         ..setScreenShareFps(30)
-        ..setScreenShareMotionPriority(false);
+        ..setScreenShareMotionPriority(false)
+        ..setScreenShareAudio(false);
 
       final s = stateOf(makeContainer());
-      expect(s.screenShareResolution, 1);
+      expect(s.screenShareResolution, 2);
       expect(s.screenShareFps, 30);
       expect(s.screenShareMotionPriority, isFalse);
+      expect(s.screenShareAudio, isFalse);
     });
 
     test('changing screen-share quality leaves the camera alone', () {
@@ -370,7 +546,7 @@ void main() {
       controllerOf(c)
         ..setVideoResolution(2)
         ..setVideoFps(30)
-        ..setScreenShareResolution(0)
+        ..setScreenShareResolution(1)
         ..setScreenShareFps(60);
       final s = stateOf(c);
       expect(s.videoResolution, 2);
@@ -601,6 +777,28 @@ void main() {
       expect(stateOf(c).developerMode, isFalse);
       expect(stateOf(c).mcpEnabled, isFalse);
       expect(stateOf(c).mcpToken, localToken);
+    });
+  });
+
+  group('voice audio options persistence', () {
+    test('NS/AEC/AGC and high quality audio setters persist across rebuilds', () {
+      final c1 = makeContainer();
+      controllerOf(c1)
+        ..setVoiceNoiseSuppression(false)
+        ..setVoiceEchoCancellation(false)
+        ..setVoiceAutoGainControl(false)
+        ..setVoiceHighQualityAudio(true);
+
+      expect(stateOf(c1).voiceNoiseSuppression, isFalse);
+      expect(stateOf(c1).voiceEchoCancellation, isFalse);
+      expect(stateOf(c1).voiceAutoGainControl, isFalse);
+      expect(stateOf(c1).voiceHighQualityAudio, isTrue);
+
+      final c2 = makeContainer();
+      expect(stateOf(c2).voiceNoiseSuppression, isFalse);
+      expect(stateOf(c2).voiceEchoCancellation, isFalse);
+      expect(stateOf(c2).voiceAutoGainControl, isFalse);
+      expect(stateOf(c2).voiceHighQualityAudio, isTrue);
     });
   });
 }

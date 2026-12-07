@@ -130,4 +130,88 @@ void main() {
     expect(snapshot().isUnread(channel), isFalse);
     expect(acks, isEmpty);
   });
+
+  test('manual read_state.update syncs mark unread across sessions', () async {
+    active = false;
+    accordVisibleChannel = null;
+    message('10');
+    message('11');
+    await settle();
+    client.reads.add({'channel_id': channel, 'last_read_message_id': '11'});
+    await settle();
+    expect(snapshot().isUnread(channel), isFalse);
+
+    // Another session marks message 11 unread (cursor back to 10).
+    client.reads.add({
+      'channel_id': channel,
+      'space_id': 'space',
+      'last_read_message_id': '10',
+      'manual': true,
+    });
+    await settle();
+    expect(snapshot().isUnread(channel), isTrue);
+    expect(snapshot().entries[channel]?.spaceId, 'space');
+    expect(
+      container.read(readStateControllerProvider(key).notifier).isHeld(channel),
+      isFalse,
+    );
+  });
+
+  test(
+    'manual read_state.update holds visible channel and keeps live incoming messages unread',
+    () async {
+      message('10');
+      message('11');
+      await settle();
+      expect(acks, ['10', '11']);
+      expect(snapshot().isUnread(channel), isFalse);
+
+      // Another session marks the currently viewed channel unread.
+      client.reads.add({
+        'channel_id': channel,
+        'last_read_message_id': '10',
+        'manual': true,
+      });
+      await settle();
+      expect(snapshot().isUnread(channel), isTrue);
+      expect(
+        container
+            .read(readStateControllerProvider(key).notifier)
+            .isHeld(channel),
+        isTrue,
+      );
+
+      // A new mention arriving while held stays unread and does not ack.
+      message('12');
+      await settle();
+      expect(acks, ['10', '11']);
+      expect(snapshot().isUnread(channel), isTrue);
+      expect(snapshot().mentionCount(channel), 1);
+    },
+  );
+
+  test('older server read_state.update without manual degrades gracefully', () async {
+    active = false;
+    message('10');
+    message('11');
+    await settle();
+
+    // Local manual mark-unread rewinds to 10; an older server ignoring
+    // `manual: true` may echo either the old forward cursor (11) or the
+    // submitted cursor (10) without the `manual` flag.
+    await container
+        .read(readStateControllerProvider(key).notifier)
+        .markUnreadFrom(client, channel, '10');
+    expect(snapshot().isUnread(channel), isTrue);
+
+    // Echoing 10 without manual preserves newer message 11 as unread.
+    client.reads.add({'channel_id': channel, 'last_read_message_id': '10'});
+    await settle();
+    expect(snapshot().isUnread(channel), isTrue);
+
+    // Echoing the server's unchanged cursor 11 clears the local badge.
+    client.reads.add({'channel_id': channel, 'last_read_message_id': '11'});
+    await settle();
+    expect(snapshot().isUnread(channel), isFalse);
+  });
 }
