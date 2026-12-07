@@ -128,6 +128,7 @@ class _HoverActions extends StatelessWidget {
     this.onCopyLink,
     required this.onEdit,
     required this.onDelete,
+    this.onEndPoll,
     this.onBlock,
     required this.onTogglePin,
     required this.onMarkUnread,
@@ -148,6 +149,7 @@ class _HoverActions extends StatelessWidget {
   final VoidCallback? onCopyLink;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final VoidCallback? onEndPoll;
   final VoidCallback? onBlock;
   final VoidCallback onTogglePin;
   final VoidCallback onMarkUnread;
@@ -186,6 +188,7 @@ class _HoverActions extends StatelessWidget {
             onCopyLink: onCopyLink,
             onEdit: onEdit,
             onDelete: onDelete,
+            onEndPoll: onEndPoll,
             onBlock: onBlock,
             onTogglePin: onTogglePin,
             onMarkUnread: onMarkUnread,
@@ -209,6 +212,7 @@ class _MessageActions extends StatelessWidget {
     this.onCopyLink,
     required this.onEdit,
     required this.onDelete,
+    this.onEndPoll,
     this.onBlock,
     required this.onTogglePin,
     required this.onMarkUnread,
@@ -225,6 +229,7 @@ class _MessageActions extends StatelessWidget {
   final VoidCallback? onCopyLink;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final VoidCallback? onEndPoll;
   final VoidCallback? onBlock;
   final VoidCallback onTogglePin;
   final VoidCallback onMarkUnread;
@@ -252,6 +257,8 @@ class _MessageActions extends StatelessWidget {
             onCopyLink?.call();
           case 'edit':
             onEdit();
+          case 'end_poll':
+            onEndPoll?.call();
           case 'block':
             onBlock?.call();
           case 'delete':
@@ -276,6 +283,8 @@ class _MessageActions extends StatelessWidget {
           PopupMenuItem(value: 'pin', child: Text(pinned ? 'Unpin' : 'Pin')),
         const PopupMenuItem(value: 'mark_unread', child: Text('Mark unread')),
         if (canEdit) const PopupMenuItem(value: 'edit', child: Text('Edit')),
+        if (onEndPoll != null)
+          const PopupMenuItem(value: 'end_poll', child: Text('End poll')),
         if (onBlock != null)
           const PopupMenuItem(
             value: 'block',

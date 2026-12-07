@@ -759,6 +759,33 @@ class _ComposerState extends ConsumerState<_Composer> {
     setState(() => _attachments.remove(file));
   }
 
+  void _createPoll() {
+    final client = ref.accordClient;
+    if (client == null) return;
+    final controller = ref.read(
+      accordMessagesControllerProvider(
+        ref.readActiveServerKey() ?? '',
+        widget.channelId,
+      ).notifier,
+    );
+    showCreatePollDialog(
+      context,
+      create:
+          ({
+            required question,
+            required answers,
+            required allowMultiselect,
+            required durationHours,
+          }) => controller.createPoll(
+            client,
+            question: question,
+            answers: answers,
+            allowMultiselect: allowMultiselect,
+            durationHours: durationHours,
+          ),
+    );
+  }
+
   Future<void> _pickEmoji() async {
     final pick = await showAccordEmojiPicker(context, spaceId: widget.spaceId);
     if (pick == null || !mounted) return;
@@ -1105,6 +1132,20 @@ class _ComposerState extends ConsumerState<_Composer> {
                             : colors.dirtyWhite,
                       ),
                     ),
+                    if (widget.spaceId != null)
+                      IconButton(
+                        key: const Key('poll-create'),
+                        tooltip: 'Create a poll',
+                        visualDensity: shouldUseDesktopLayout(context)
+                            ? null
+                            : VisualDensity.compact,
+                        onPressed: _sending || sendBlocked ? null : _createPoll,
+                        icon: Icon(
+                          Icons.poll_outlined,
+                          size: 20,
+                          color: sendBlocked ? colors.gray : colors.dirtyWhite,
+                        ),
+                      ),
                     Expanded(
                       child: TextField(
                         controller: _controller,
