@@ -87,6 +87,10 @@ class AccordSettings {
     this.voiceAfkAutoMove = true,
     this.voiceRelayOnly = false,
     this.screenShareAudio = true,
+    this.voiceNoiseSuppression = true,
+    this.voiceEchoCancellation = true,
+    this.voiceAutoGainControl = true,
+    this.voiceHighQualityAudio = false,
     this.recentEmoji = const [],
     this.masterServerUrl = defaultMasterServerUrl,
     this.channelNotifications = const <String, String>{},
@@ -108,6 +112,8 @@ class AccordSettings {
     this.showEmbeds = true,
     this.convertEmoticons = true,
     this.reducedMotion = false,
+    this.uiSaturation = 1.0,
+    this.disabledSounds = const <String>[],
     this.uiScale = 1.0,
     this.spaceOrder = const <String>[],
     this.spaceFolders = const <SpaceFolder>[],
@@ -213,6 +219,19 @@ class AccordSettings {
   /// the platform supports capturing it (desktop browsers).
   final bool screenShareAudio;
 
+  /// Ask the platform to filter background noise from the microphone.
+  final bool voiceNoiseSuppression;
+
+  /// Ask the platform to cancel speaker echo picked up by the microphone.
+  final bool voiceEchoCancellation;
+
+  /// Ask the platform to level the microphone volume automatically.
+  final bool voiceAutoGainControl;
+
+  /// Publish the microphone at 128 kbps mono Opus instead of 96 kbps
+  /// (music, instruments).
+  final bool voiceHighQualityAudio;
+
   /// Most-recently-used emoji tokens (unicode chars or `name:id` custom refs),
   /// most-recent first.
   final List<String> recentEmoji;
@@ -295,6 +314,13 @@ class AccordSettings {
   /// `accessibility.reduced_motion`.
   final bool reducedMotion;
 
+  /// Colour saturation of the whole UI, 0.0 (greyscale) – 1.0 (normal).
+  final double uiSaturation;
+
+  /// Sound names (see `SoundManager.userSounds`) the user switched off one by
+  /// one, while sounds as a whole stay on.
+  final List<String> disabledSounds;
+
   /// App-wide text scale factor, clamped to [minUiScale]–[maxUiScale]. Mirrors
   /// `accessibility.ui_scale`.
   final double uiScale;
@@ -344,6 +370,10 @@ class AccordSettings {
     bool? voiceAfkAutoMove,
     bool? voiceRelayOnly,
     bool? screenShareAudio,
+    bool? voiceNoiseSuppression,
+    bool? voiceEchoCancellation,
+    bool? voiceAutoGainControl,
+    bool? voiceHighQualityAudio,
     List<String>? recentEmoji,
     String? masterServerUrl,
     Map<String, String>? channelNotifications,
@@ -365,6 +395,8 @@ class AccordSettings {
     bool? showEmbeds,
     bool? convertEmoticons,
     bool? reducedMotion,
+    double? uiSaturation,
+    List<String>? disabledSounds,
     double? uiScale,
     List<String>? spaceOrder,
     List<SpaceFolder>? spaceFolders,
@@ -398,6 +430,13 @@ class AccordSettings {
       voiceAfkAutoMove: voiceAfkAutoMove ?? this.voiceAfkAutoMove,
       voiceRelayOnly: voiceRelayOnly ?? this.voiceRelayOnly,
       screenShareAudio: screenShareAudio ?? this.screenShareAudio,
+      voiceNoiseSuppression:
+          voiceNoiseSuppression ?? this.voiceNoiseSuppression,
+      voiceEchoCancellation:
+          voiceEchoCancellation ?? this.voiceEchoCancellation,
+      voiceAutoGainControl: voiceAutoGainControl ?? this.voiceAutoGainControl,
+      voiceHighQualityAudio:
+          voiceHighQualityAudio ?? this.voiceHighQualityAudio,
       recentEmoji: recentEmoji ?? this.recentEmoji,
       masterServerUrl: masterServerUrl ?? this.masterServerUrl,
       channelNotifications: channelNotifications ?? this.channelNotifications,
@@ -420,6 +459,8 @@ class AccordSettings {
       showEmbeds: showEmbeds ?? this.showEmbeds,
       convertEmoticons: convertEmoticons ?? this.convertEmoticons,
       reducedMotion: reducedMotion ?? this.reducedMotion,
+      uiSaturation: uiSaturation ?? this.uiSaturation,
+      disabledSounds: disabledSounds ?? this.disabledSounds,
       uiScale: uiScale ?? this.uiScale,
       spaceOrder: spaceOrder ?? this.spaceOrder,
       spaceFolders: spaceFolders ?? this.spaceFolders,
@@ -428,6 +469,10 @@ class AccordSettings {
       channelListWidth: channelListWidth ?? this.channelListWidth,
     );
   }
+
+  /// Whether the named sound (see `SoundManager.userSounds`) is enabled
+  /// individually (independent of the master [soundsEnabled] toggle).
+  bool isSoundEnabled(String name) => !disabledSounds.contains(name);
 
   /// Whether [spaceId]'s notifications are muted.
   bool isSpaceMuted(String serverKey, String spaceId) =>
@@ -576,6 +621,10 @@ class AccordSettings {
     'voiceAfkAutoMove': voiceAfkAutoMove,
     'voiceRelayOnly': voiceRelayOnly,
     'screenShareAudio': screenShareAudio,
+    'voiceNoiseSuppression': voiceNoiseSuppression,
+    'voiceEchoCancellation': voiceEchoCancellation,
+    'voiceAutoGainControl': voiceAutoGainControl,
+    'voiceHighQualityAudio': voiceHighQualityAudio,
     'recentEmoji': recentEmoji,
     'masterServerUrl': masterServerUrl,
     'channelNotifications': channelNotifications,
@@ -597,6 +646,8 @@ class AccordSettings {
     'showEmbeds': showEmbeds,
     'convertEmoticons': convertEmoticons,
     'reducedMotion': reducedMotion,
+    'uiSaturation': uiSaturation,
+    'disabledSounds': disabledSounds,
     'uiScale': uiScale,
     'spaceOrder': spaceOrder,
     'spaceFolders': [for (final f in spaceFolders) f.toJson()],
@@ -640,6 +691,10 @@ class AccordSettings {
       voiceAfkAutoMove: json['voiceAfkAutoMove'] as bool? ?? true,
       voiceRelayOnly: json['voiceRelayOnly'] as bool? ?? false,
       screenShareAudio: json['screenShareAudio'] as bool? ?? true,
+      voiceNoiseSuppression: json['voiceNoiseSuppression'] as bool? ?? true,
+      voiceEchoCancellation: json['voiceEchoCancellation'] as bool? ?? true,
+      voiceAutoGainControl: json['voiceAutoGainControl'] as bool? ?? true,
+      voiceHighQualityAudio: json['voiceHighQualityAudio'] as bool? ?? false,
       recentEmoji: [
         for (final e in (json['recentEmoji'] as List? ?? const []))
           e.toString(),
@@ -690,6 +745,12 @@ class AccordSettings {
       showEmbeds: json['showEmbeds'] as bool? ?? true,
       convertEmoticons: json['convertEmoticons'] as bool? ?? true,
       reducedMotion: json['reducedMotion'] as bool? ?? false,
+      uiSaturation:
+          (json['uiSaturation'] as num?)?.toDouble().clamp(0.0, 1.0) ?? 1.0,
+      disabledSounds: [
+        for (final v in json['disabledSounds'] as List? ?? const [])
+          if (v is String) v,
+      ],
       uiScale:
           (json['uiScale'] as num?)?.toDouble().clamp(minUiScale, maxUiScale) ??
           1.0,

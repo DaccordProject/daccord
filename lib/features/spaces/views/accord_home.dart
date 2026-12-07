@@ -73,6 +73,8 @@ import 'package:bonfire/features/voice/utils/voice_logic.dart'
 import 'package:bonfire/features/voice/views/voice_bar.dart';
 import 'package:bonfire/features/voice/views/voice_participants.dart';
 import 'package:bonfire/features/voice/views/voice_pip_overlay.dart';
+import 'package:bonfire/features/voice/views/voice_view.dart'
+    show setVoiceViewExpanded, voiceViewExpanded;
 import 'package:bonfire/theme/theme.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -129,6 +131,11 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
   // Member-list visibility, toggled by the user and by the MCP `navigate` group.
   bool _memberListVisible = true;
 
+  /// The layout in force when the voice view went full screen, kept while it
+  /// stays so: the screen getting wider must not switch layouts, which would
+  /// rebuild the voice view (and its video renderers) from scratch.
+  HomeLayout? _expandedLayout;
+
   // Live channel-list width while the user drags the divider; null when not
   // dragging (the persisted [AccordSettings.channelListWidth] is used instead).
   // Kept local so each drag frame doesn't write to Hive — the final width is
@@ -147,6 +154,15 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
     _pendingChannelName = widget.initialChannelName;
     _pendingMessageId = widget.initialMessageId;
     mcpHomeBridge.registerAll(_mcpNavHandlers());
+    // Landing here directly — a web reload or a shared `/spaces?channel=…`
+    // link — skips the sign-in screen, which is where the saved session is
+    // normally restored. Restore it here, or hand over to sign-in; the auth
+    // listener in [build] only reacts to *changes*, so an initial logged-out
+    // state would otherwise leave an empty shell saying the server is
+    // unreachable.
+    if (ref.read(accordAuthProvider) is! AccordAuthLoggedIn) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _restoreOrRedirect());
+    }
     // Passive, throttled startup update check (gated on the setting).
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -176,6 +192,36 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
     mcpHomeBridge.clear();
     accordVisibleChannel = null;
     super.dispose();
+  }
+
+  /// Restores a saved session when landing directly on `/spaces` without an
+  /// active login, or sends the user to sign-in when nothing can be restored.
+  Future<void> _restoreOrRedirect() async {
+    if (!mounted) return;
+    final notifier = ref.read(accordAuthProvider.notifier);
+    AccordAuthState restored;
+    try {
+      restored = await notifier.restoreSession();
+    } catch (e, st) {
+      debugPrint('Session restore from /spaces failed: $e\n$st');
+      restored = ref.read(accordAuthProvider);
+    }
+    if (!mounted) return;
+    if (restored is! AccordAuthLoggedIn &&
+        ref.read(accordAuthProvider) is! AccordAuthLoggedIn) {
+      _goToSignInIfOnAppRoute();
+    }
+  }
+
+  /// Navigates to `/` unless the router has already moved onto a sign-in route
+  /// (e.g. a `?connect=` web entry link routing straight to `/login`).
+  void _goToSignInIfOnAppRoute() {
+    if (!mounted) return;
+    final router = GoRouter.maybeOf(context);
+    if (router == null) return;
+    final path = router.routeInformationProvider.value.uri.path;
+    if (path == '/' || path == '/login' || path == '/register') return;
+    router.go('/');
   }
 
   /// Navigation handlers the local MCP server's `navigate` tools delegate to.
@@ -462,9 +508,9 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
   Widget build(BuildContext context) {
     ref.listen(accordAuthProvider, (previous, next) {
       if (next is! AccordAuthLoggedIn) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) context.go('/');
-        });
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _goToSignInIfOnAppRoute(),
+        );
       }
     });
 
@@ -497,6 +543,15 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
         }
       },
     );
+
+    final colors = BonfireThemeExtension.of(context);
+    final auth = ref.watch(accordAuthProvider);
+    if (auth is! AccordAuthLoggedIn) {
+      return ColoredBox(
+        color: colors.background,
+        child: const LoadingView(),
+      );
+    }
 
     final spaces = ref.watch(spacesControllerProvider);
     final activeKey = ref.watch(
@@ -599,7 +654,6 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
     );
 
     final shownSpaceId = effectiveSpaceId;
-    final colors = BonfireThemeExtension.of(context);
 
     Future<void> logout() async {
       if (!await confirmLogout(context)) return;
@@ -654,28 +708,39 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
     // [membersButton] is the escape hatch for the medium layout, where the
     // roster has been pushed into the end drawer to keep the message column
     // readable; the wide layout keeps it inline and passes false.
-    Widget messageArea({required bool membersButton}) => Column(
-      children: [
-        Row(
+    Widget messageArea({required bool membersButton, bool expanded = false}) =>
+        Column(
           children: [
-            Expanded(child: _TabStrip(onSelect: _selectTab)),
-            if (membersButton)
-              IconButton(
-                tooltip: 'Members',
-                icon: Icon(Icons.people_alt_outlined, color: colors.dirtyWhite),
-                onPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+            if (expanded)
+              const SizedBox.shrink()
+            else
+              Row(
+                children: [
+                  Expanded(child: _TabStrip(onSelect: _selectTab)),
+                  if (membersButton)
+                    IconButton(
+                      tooltip: 'Members',
+                      icon: Icon(
+                        Icons.people_alt_outlined,
+                        color: colors.dirtyWhite,
+                      ),
+                      onPressed: () =>
+                          _scaffoldKey.currentState?.openEndDrawer(),
+                    ),
+                ],
               ),
+            Expanded(
+              key: const ValueKey('home-message-pane'),
+              child: MessagePane(
+                channel: channels?.firstWhereOrNull(
+                  (c) => c.id == shownChannelId,
+                ),
+                channelId: shownChannelId,
+                spaceId: effectiveSpaceId,
+              ),
+            ),
           ],
-        ),
-        Expanded(
-          child: MessagePane(
-            channel: channels?.firstWhereOrNull((c) => c.id == shownChannelId),
-            channelId: shownChannelId,
-            spaceId: effectiveSpaceId,
-          ),
-        ),
-      ],
-    );
+        );
 
     final pip = VoicePipOverlay(
       shownChannelId: shownChannelId,
@@ -694,167 +759,201 @@ class _AccordHomeScreenState extends ConsumerState<AccordHomeScreen> {
           )
         : null;
 
-    final body = LayoutBuilder(
-      builder: (context, constraints) {
-        // Panes are kept or dropped by the width they'd leave the message
-        // column, not by a device breakpoint — see [resolveHomeLayout].
-        final savedWidth = ref.watch(
-          settingsControllerProvider.select((s) => s.channelListWidth),
-        );
-        final layout = resolveHomeLayout(
-          width: constraints.maxWidth,
-          preferredChannelListWidth: _dragChannelWidth ?? savedWidth,
-        );
-        if (layout.showsSidebarInline) {
-          final channelWidth = layout.channelListWidth;
-          final panes = Stack(
-            children: [
-              Row(
-                children: [
-                  rail,
-                  SizedBox(
-                    width: channelWidth,
-                    child: channelList(inDrawer: false),
-                  ),
-                  _ChannelListResizeHandle(
-                    onDragDelta: (dx) => setState(() {
-                      _dragChannelWidth = (channelWidth + dx).clamp(
-                        AccordSettings.minChannelListWidth,
-                        AccordSettings.maxChannelListWidth,
-                      );
-                    }),
-                    onDragEnd: () {
-                      final width = _dragChannelWidth;
-                      if (width != null) {
-                        ref
-                            .read(settingsControllerProvider.notifier)
-                            .setChannelListWidth(width);
-                      }
-                      setState(() => _dragChannelWidth = null);
-                    },
-                  ),
-                  Expanded(
-                    child: messageArea(
-                      membersButton:
-                          hasMembers && !layout.showsMemberListInline,
-                    ),
-                  ),
-                  if (layout.showsMemberListInline &&
-                      hasMembers &&
-                      _memberListVisible)
-                    AccordMemberList(spaceId: effectiveSpaceId),
-                ],
-              ),
-              pip,
-            ],
+    final savedWidth = ref.watch(
+      settingsControllerProvider.select((s) => s.channelListWidth),
+    );
+
+    final body = ValueListenableBuilder<bool>(
+      valueListenable: voiceViewExpanded,
+      builder: (context, expanded, _) => LayoutBuilder(
+        builder: (context, constraints) {
+          // Panes are kept or dropped by the width they'd leave the message
+          // column, not by a device breakpoint — see [resolveHomeLayout].
+          final resolved = resolveHomeLayout(
+            width: constraints.maxWidth,
+            preferredChannelListWidth: _dragChannelWidth ?? savedWidth,
           );
-          if (layout.showsMemberListInline) return panes;
-          // Medium: the roster is an end drawer, so this half of the tree needs
-          // its own Scaffold to host it.
-          return Scaffold(
-            key: _scaffoldKey,
-            backgroundColor: colors.background,
-            endDrawer: memberEndDrawer(),
-            body: panes,
-          );
-        }
-        // Narrow: rail + channel list move into a drawer, members into an
-        // end-drawer, so the message pane keeps full width instead of
-        // overflowing.
-        //
-        // Wrap in [PopScope] so Android's left-edge back swipe (which shares the
-        // same edge as the swipe-to-open-sidebar gesture) steps through / opens
-        // the drawers instead of popping the route (#125).
-        return PopScope(
-          canPop: false,
-          onPopInvokedWithResult: (didPop, _) {
-            if (didPop) return;
-            final scaffold = _scaffoldKey.currentState;
-            if (scaffold == null) return;
-            if (scaffold.isEndDrawerOpen) {
-              scaffold.closeEndDrawer();
-            } else if (scaffold.isDrawerOpen) {
-              scaffold.closeDrawer();
-            } else {
-              scaffold.openDrawer();
-            }
-          },
-          child: Scaffold(
-            key: _scaffoldKey,
-            backgroundColor: colors.background,
-            drawerEdgeDragWidth: 48,
-            drawer: Drawer(
-              width: 292,
-              backgroundColor: colors.background,
-              child: SafeArea(
-                child: Row(
-                  children: [
-                    rail,
-                    Expanded(child: channelList(inDrawer: true)),
-                  ],
-                ),
-              ),
-            ),
-            endDrawer: memberEndDrawer(),
-            body: Stack(
+          // Full-screen voice: freeze the layout and hide everything around
+          // the message pane, keeping every widget in its place.
+          if (expanded) {
+            _expandedLayout ??= resolved;
+          } else {
+            _expandedLayout = null;
+          }
+          final layout = _expandedLayout ?? resolved;
+          if (layout.showsSidebarInline) {
+            final channelWidth = layout.channelListWidth;
+            final panes = Stack(
               children: [
-                // Inset the mobile chrome below the OS status bar / nav bar.
-                // The pip overlay stays outside so it can use the full screen.
-                //
-                // [DrawerSwipeArea] extends swipe-to-open past the edge strip
-                // `drawerEdgeDragWidth` covers, without stealing horizontal
-                // drags from the tab strip or the voice rails (#125).
-                DrawerSwipeArea(
-                  scaffoldKey: _scaffoldKey,
-                  child: SafeArea(
-                    child: Column(
-                      children: [
-                        Row(
-                          children: [
-                            OnboardingAnchor(
-                              anchor: OnboardingAnchorId.navMenu,
-                              child: IconButton(
-                                tooltip: 'Channels',
-                                icon: Icon(
-                                  Icons.menu,
-                                  color: colors.dirtyWhite,
-                                ),
-                                onPressed: () =>
-                                    _scaffoldKey.currentState?.openDrawer(),
-                              ),
-                            ),
-                            Expanded(child: _TabStrip(onSelect: _selectTab)),
-                            if (hasMembers)
-                              IconButton(
-                                tooltip: 'Members',
-                                icon: Icon(
-                                  Icons.people_alt_outlined,
-                                  color: colors.dirtyWhite,
-                                ),
-                                onPressed: () =>
-                                    _scaffoldKey.currentState?.openEndDrawer(),
-                              ),
-                          ],
-                        ),
-                        Expanded(
-                          child: MessagePane(
-                            channel: channels?.firstWhereOrNull(
-                              (c) => c.id == shownChannelId,
-                            ),
-                            channelId: shownChannelId,
-                            spaceId: effectiveSpaceId,
-                          ),
-                        ),
-                      ],
+                Row(
+                  children: [
+                    if (expanded) const SizedBox.shrink() else rail,
+                    SizedBox(
+                      width: expanded ? 0 : channelWidth,
+                      child: expanded
+                          ? const SizedBox.shrink()
+                          : channelList(inDrawer: false),
                     ),
-                  ),
+                    if (expanded)
+                      const SizedBox.shrink()
+                    else
+                      _ChannelListResizeHandle(
+                        onDragDelta: (dx) => setState(() {
+                          _dragChannelWidth = (channelWidth + dx).clamp(
+                            AccordSettings.minChannelListWidth,
+                            AccordSettings.maxChannelListWidth,
+                          );
+                        }),
+                        onDragEnd: () {
+                          final width = _dragChannelWidth;
+                          if (width != null) {
+                            ref
+                                .read(settingsControllerProvider.notifier)
+                                .setChannelListWidth(width);
+                          }
+                          setState(() => _dragChannelWidth = null);
+                        },
+                      ),
+                    // Keyed: going full screen swaps the panes on both sides,
+                    // and an unkeyed child between changed siblings is
+                    // rebuilt — disposing the voice view, which leaves full
+                    // screen again.
+                    Expanded(
+                      key: const ValueKey('home-message-area'),
+                      child: messageArea(
+                        membersButton:
+                            hasMembers && !layout.showsMemberListInline,
+                        expanded: expanded,
+                      ),
+                    ),
+                    if (!expanded &&
+                        layout.showsMemberListInline &&
+                        hasMembers &&
+                        _memberListVisible)
+                      AccordMemberList(spaceId: effectiveSpaceId),
+                  ],
                 ),
                 pip,
               ],
+            );
+            if (layout.showsMemberListInline) return panes;
+            // Medium: the roster is an end drawer, so this half of the tree
+            // needs its own Scaffold to host it.
+            return Scaffold(
+              key: _scaffoldKey,
+              backgroundColor: colors.background,
+              endDrawer: memberEndDrawer(),
+              body: panes,
+            );
+          }
+          // Narrow: rail + channel list move into a drawer, members into an
+          // end-drawer, so the message pane keeps full width instead of
+          // overflowing.
+          //
+          // Wrap in [PopScope] so Android's left-edge back swipe (which shares
+          // the same edge as the swipe-to-open-sidebar gesture) steps through
+          // / opens the drawers instead of popping the route (#125).
+          return PopScope(
+            canPop: false,
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop) return;
+              if (voiceViewExpanded.value) {
+                unawaited(setVoiceViewExpanded(false));
+                return;
+              }
+              final scaffold = _scaffoldKey.currentState;
+              if (scaffold == null) return;
+              if (scaffold.isEndDrawerOpen) {
+                scaffold.closeEndDrawer();
+              } else if (scaffold.isDrawerOpen) {
+                scaffold.closeDrawer();
+              } else {
+                scaffold.openDrawer();
+              }
+            },
+            child: Scaffold(
+              key: _scaffoldKey,
+              backgroundColor: colors.background,
+              drawerEdgeDragWidth: 48,
+              drawer: Drawer(
+                width: 292,
+                backgroundColor: colors.background,
+                child: SafeArea(
+                  child: Row(
+                    children: [
+                      rail,
+                      Expanded(child: channelList(inDrawer: true)),
+                    ],
+                  ),
+                ),
+              ),
+              endDrawer: memberEndDrawer(),
+              body: Stack(
+                children: [
+                  // Inset the mobile chrome below the OS status bar / nav bar.
+                  // The pip overlay stays outside so it can use the full
+                  // screen.
+                  //
+                  // [DrawerSwipeArea] extends swipe-to-open past the edge
+                  // strip `drawerEdgeDragWidth` covers, without stealing
+                  // horizontal drags from the tab strip or the voice rails
+                  // (#125).
+                  DrawerSwipeArea(
+                    scaffoldKey: _scaffoldKey,
+                    child: SafeArea(
+                      child: Column(
+                        children: [
+                          if (expanded)
+                            const SizedBox.shrink()
+                          else
+                            Row(
+                              children: [
+                                OnboardingAnchor(
+                                  anchor: OnboardingAnchorId.navMenu,
+                                  child: IconButton(
+                                    tooltip: 'Channels',
+                                    icon: Icon(
+                                      Icons.menu,
+                                      color: colors.dirtyWhite,
+                                    ),
+                                    onPressed: () =>
+                                        _scaffoldKey.currentState?.openDrawer(),
+                                  ),
+                                ),
+                                Expanded(child: _TabStrip(onSelect: _selectTab)),
+                                if (hasMembers)
+                                  IconButton(
+                                    tooltip: 'Members',
+                                    icon: Icon(
+                                      Icons.people_alt_outlined,
+                                      color: colors.dirtyWhite,
+                                    ),
+                                    onPressed: () => _scaffoldKey.currentState
+                                        ?.openEndDrawer(),
+                                  ),
+                              ],
+                            ),
+                          Expanded(
+                            key: const ValueKey('home-message-pane'),
+                            child: MessagePane(
+                              channel: channels?.firstWhereOrNull(
+                                (c) => c.id == shownChannelId,
+                              ),
+                              channelId: shownChannelId,
+                              spaceId: effectiveSpaceId,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  pip,
+                ],
+              ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
 
     return Column(

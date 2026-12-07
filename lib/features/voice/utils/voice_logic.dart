@@ -2,10 +2,12 @@
 /// without a native LiveKit `Room`.
 library;
 
+import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart'
     show VoiceSessionState;
+import 'package:flutter/foundation.dart' show immutable;
 import 'package:livekit_client/livekit_client.dart'
-    show AudioEncoding, AudioPublishOptions;
+    show AudioCaptureOptions, AudioEncoding, AudioPublishOptions;
 
 /// Converts a 0–200% volume preference into a WebRTC gain multiplier (0.0–2.0),
 /// clamping out-of-range input. LiveKit has no per-track volume, so gain is
@@ -21,11 +23,121 @@ const AudioPublishOptions screenShareAudioPublishOptions = AudioPublishOptions(
   dtx: false,
 );
 
+/// Microphone processing and quality preferences for a voice session. The
+/// processing flags ask the platform's WebRTC stack (where supported) to clean
+/// up the capture; [highQuality] raises the mono Opus bitrate from 96 kbps to
+/// 128 kbps for music or instruments.
+@immutable
+class VoiceAudioOptions {
+  const VoiceAudioOptions({
+    this.noiseSuppression = true,
+    this.echoCancellation = true,
+    this.autoGainControl = true,
+    this.highQuality = false,
+  });
+
+  final bool noiseSuppression;
+  final bool echoCancellation;
+  final bool autoGainControl;
+  final bool highQuality;
+
+  /// Bitrate for ordinary voice: 96 kbps Opus (full band). LiveKit's own
+  /// default speech preset (24–32 kbps) sounds noticeably muffled.
+  static const AudioEncoding voiceEncoding = AudioEncoding(maxBitrate: 96000);
+
+  /// Bitrate when [highQuality] is on: 128 kbps mono Opus. A microphone is one
+  /// channel; LiveKit's stereo preset would split half its bits on a duplicate.
+  static const AudioEncoding highQualityEncoding = AudioEncoding(
+    maxBitrate: 128000,
+  );
+
+  /// Capture options for the microphone [deviceId] (null = system default).
+  AudioCaptureOptions captureOptions(String? deviceId) => AudioCaptureOptions(
+    deviceId: normalizeDeviceId(deviceId),
+    noiseSuppression: noiseSuppression,
+    echoCancellation: echoCancellation,
+    autoGainControl: autoGainControl,
+    // Voice isolation and high-pass filtering are noise-shaping filters; keep
+    // them tied to noise suppression so turning it off passes unprocessed audio.
+    voiceIsolation: noiseSuppression,
+    highPassFilter: noiseSuppression,
+    // WebRTC's typing-noise detection ducks and chops speech on keystrokes.
+    typingNoiseDetection: false,
+  );
+
+  /// Publish options for the microphone track. DTX is off so discontinuous
+  /// transmission does not mute between words and clip the first syllable
+  /// after pauses; RED resends audio redundantly to cover packet loss.
+  AudioPublishOptions get publishOptions => highQuality
+      ? const AudioPublishOptions(
+          encoding: highQualityEncoding,
+          dtx: false,
+          red: true,
+        )
+      : const AudioPublishOptions(
+          encoding: voiceEncoding,
+          dtx: false,
+          red: true,
+        );
+
+  /// Whether any capture-time filter differs from [other] (requiring a capture
+  /// restart rather than only a live sender bitrate update).
+  bool captureDiffersFrom(VoiceAudioOptions other) =>
+      noiseSuppression != other.noiseSuppression ||
+      echoCancellation != other.echoCancellation ||
+      autoGainControl != other.autoGainControl;
+
+  @override
+  bool operator ==(Object other) =>
+      other is VoiceAudioOptions &&
+      other.noiseSuppression == noiseSuppression &&
+      other.echoCancellation == echoCancellation &&
+      other.autoGainControl == autoGainControl &&
+      other.highQuality == highQuality;
+
+  @override
+  int get hashCode => Object.hash(
+    noiseSuppression,
+    echoCancellation,
+    autoGainControl,
+    highQuality,
+  );
+
+  @override
+  String toString() =>
+      'VoiceAudioOptions(ns: $noiseSuppression, aec: $echoCancellation, '
+      'agc: $autoGainControl, highQuality: $highQuality)';
+}
+
+/// The microphone preferences stored in [settings].
+VoiceAudioOptions voiceAudioOptionsOf(AccordSettings settings) =>
+    VoiceAudioOptions(
+      noiseSuppression: settings.voiceNoiseSuppression,
+      echoCancellation: settings.voiceEchoCancellation,
+      autoGainControl: settings.voiceAutoGainControl,
+      highQuality: settings.voiceHighQualityAudio,
+    );
+
 /// Normalises a selected audio/video device id: a null or empty id means
 /// "system default" and is represented as null (what the capture options
 /// expect).
 String? normalizeDeviceId(String? deviceId) =>
     (deviceId == null || deviceId.isEmpty) ? null : deviceId;
+
+/// Microphone capture options shared across initial join, unmute, and device
+/// switching.
+///
+/// Enables the high-pass filter to trim sub-voice rumble and disables
+/// WebRTC's typing-noise detection, which ducks and chops speech on keystrokes
+/// while the noise suppressor already handles key clicks. Both map to optional
+/// WebRTC constraints, so platforms that do not expose them ignore them
+/// cleanly.
+AudioCaptureOptions voiceAudioCaptureOptions({String? deviceId}) =>
+    AudioCaptureOptions(
+      deviceId: normalizeDeviceId(deviceId),
+      highPassFilter: true,
+      typingNoiseDetection: false,
+    );
 
 /// Frame rate used for a screen share when the caller doesn't pass one.
 /// Matches `AccordSettings.defaultScreenShareFps`.
@@ -103,4 +215,30 @@ String describeMicFailure(Object error) {
   return reason.isEmpty
       ? 'Microphone unavailable'
       : 'Microphone unavailable: $reason';
+}
+
+/// Identifies a tile in the voice video grid by participant and track kind
+/// (`isScreen: false` for camera/avatar, `isScreen: true` for screen share),
+/// because one user can have both tiles visible simultaneously.
+typedef SpotlightKey = ({String userId, bool isScreen});
+
+/// Returns the index in [tiles] that should be spotlighted, or `-1` when no
+/// tile should be spotlighted (so the plain grid is used).
+///
+/// When [spotlight] is set, matches both `userId` and `isScreen` so selecting a
+/// participant's screen share does not match their camera/avatar tile. When
+/// [spotlight] is null, prioritizes a remote participant's screen share
+/// (`userId != myId`) over [myId]'s own screen share.
+int resolveSpotlightIndex(
+  List<SpotlightKey> tiles, {
+  SpotlightKey? spotlight,
+  String? myId,
+}) {
+  if (spotlight != null) {
+    return tiles.indexWhere((t) => t == spotlight);
+  }
+  final remoteScreen = tiles.indexWhere((t) => t.isScreen && t.userId != myId);
+  return remoteScreen >= 0
+      ? remoteScreen
+      : tiles.indexWhere((t) => t.isScreen);
 }

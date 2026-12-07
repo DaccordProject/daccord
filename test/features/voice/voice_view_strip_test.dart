@@ -26,10 +26,15 @@ class _FakeSettingsController extends SettingsController {
   AccordSettings build() => const AccordSettings();
 }
 
+class _WatchingVoiceSession extends VoiceSession {
+  @override
+  bool isWatchingStream(String userId) => userId == 'u2';
+}
+
 class _ConnectedVoiceController extends VoiceController {
   @override
   VoiceConnection build() {
-    debugSession = VoiceSession();
+    debugSession = _WatchingVoiceSession();
     return const VoiceConnection(
       channelId: _channelId,
       spaceId: _spaceId,

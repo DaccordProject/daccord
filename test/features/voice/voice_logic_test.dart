@@ -1,7 +1,9 @@
+import 'package:bonfire/features/settings/models/accord_settings.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart'
-    show VoiceSessionState;
+    show VoiceSessionState, applyAudioBitrateParameters;
 import 'package:bonfire/features/voice/utils/voice_logic.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 
 void main() {
   group('voiceGain', () {
@@ -18,6 +20,99 @@ void main() {
     });
   });
 
+  group('VoiceAudioOptions', () {
+    test('defaults keep every platform filter on at 96 kbps, no DTX, RED', () {
+      const audio = VoiceAudioOptions();
+      final capture = audio.captureOptions(null);
+      expect(capture.noiseSuppression, isTrue);
+      expect(capture.echoCancellation, isTrue);
+      expect(capture.autoGainControl, isTrue);
+      expect(capture.voiceIsolation, isTrue);
+      expect(capture.deviceId, isNull);
+      expect(audio.publishOptions.encoding?.maxBitrate, 96000);
+      expect(audio.publishOptions.dtx, isFalse);
+      expect(audio.publishOptions.red, isTrue);
+    });
+
+    test('turning noise suppression off also drops voice isolation', () {
+      const audio = VoiceAudioOptions(noiseSuppression: false);
+      final capture = audio.captureOptions('mic-1');
+      expect(capture.noiseSuppression, isFalse);
+      expect(capture.voiceIsolation, isFalse);
+      expect(capture.echoCancellation, isTrue);
+      expect(capture.autoGainControl, isTrue);
+      expect(capture.deviceId, 'mic-1');
+    });
+
+    test('high quality raises the bitrate to 128 kbps mono with RED and no DTX', () {
+      const audio = VoiceAudioOptions(highQuality: true);
+      expect(audio.publishOptions.encoding?.maxBitrate, 128000);
+      expect(audio.publishOptions.dtx, isFalse);
+      expect(audio.publishOptions.red, isTrue);
+    });
+
+    test('captureDiffersFrom ignores bitrate-only changes', () {
+      const standard = VoiceAudioOptions();
+      const hq = VoiceAudioOptions(highQuality: true);
+      const noNs = VoiceAudioOptions(noiseSuppression: false);
+      const noAec = VoiceAudioOptions(echoCancellation: false);
+      const noAgc = VoiceAudioOptions(autoGainControl: false);
+
+      expect(hq.captureDiffersFrom(standard), isFalse);
+      expect(noNs.captureDiffersFrom(standard), isTrue);
+      expect(noAec.captureDiffersFrom(standard), isTrue);
+      expect(noAgc.captureDiffersFrom(standard), isTrue);
+    });
+
+    test('maps from settings and compares by value', () {
+      const settings = AccordSettings(
+        voiceNoiseSuppression: false,
+        voiceEchoCancellation: false,
+        voiceAutoGainControl: false,
+        voiceHighQualityAudio: true,
+      );
+      const expected = VoiceAudioOptions(
+        noiseSuppression: false,
+        echoCancellation: false,
+        autoGainControl: false,
+        highQuality: true,
+      );
+      expect(voiceAudioOptionsOf(settings), expected);
+      expect(voiceAudioOptionsOf(settings).hashCode, expected.hashCode);
+      expect(
+        voiceAudioOptionsOf(const AccordSettings()),
+        const VoiceAudioOptions(),
+      );
+    });
+  });
+
+  group('applyAudioBitrateParameters', () {
+    test('updates every existing RTP encoding maxBitrate in place', () {
+      final params = rtc.RTCRtpParameters(
+        encodings: [
+          rtc.RTCRtpEncoding(rid: 'a', active: true, maxBitrate: 96000),
+        ],
+      );
+      applyAudioBitrateParameters(params, 128000);
+      expect(params.encodings, hasLength(1));
+      expect(params.encodings!.first.rid, 'a');
+      expect(params.encodings!.first.active, isTrue);
+      expect(params.encodings!.first.maxBitrate, 128000);
+    });
+
+    test('seeds a single encoding when encodings are null or empty', () {
+      final empty = rtc.RTCRtpParameters(encodings: []);
+      applyAudioBitrateParameters(empty, 128000);
+      expect(empty.encodings, hasLength(1));
+      expect(empty.encodings!.first.maxBitrate, 128000);
+
+      final missing = rtc.RTCRtpParameters();
+      applyAudioBitrateParameters(missing, 96000);
+      expect(missing.encodings, hasLength(1));
+      expect(missing.encodings!.first.maxBitrate, 96000);
+    });
+  });
+
   group('normalizeDeviceId', () {
     test('empty / null becomes null (system default)', () {
       expect(normalizeDeviceId(null), isNull);
@@ -26,6 +121,32 @@ void main() {
 
     test('a real id passes through', () {
       expect(normalizeDeviceId('mic-1'), 'mic-1');
+    });
+  });
+
+  group('voiceAudioCaptureOptions', () {
+    test('enables high-pass filter and disables typing-noise detection', () {
+      final options = voiceAudioCaptureOptions(deviceId: 'mic-1');
+      expect(options.deviceId, 'mic-1');
+      expect(options.highPassFilter, isTrue);
+      expect(options.typingNoiseDetection, isFalse);
+
+      final defaultOptions = voiceAudioCaptureOptions(deviceId: '');
+      expect(defaultOptions.deviceId, isNull);
+      expect(defaultOptions.highPassFilter, isTrue);
+      expect(defaultOptions.typingNoiseDetection, isFalse);
+
+      final optional =
+          defaultOptions.toMediaConstraintsMap()['optional']
+              as List<Map<String, dynamic>>;
+      expect(
+        optional.any((m) => m['googHighpassFilter'] == true),
+        isTrue,
+      );
+      expect(
+        optional.any((m) => m['googTypingNoiseDetection'] == false),
+        isTrue,
+      );
     });
   });
 
@@ -169,6 +290,79 @@ void main() {
 
     test('an empty reason still reads as a mic failure', () {
       expect(describeMicFailure(''), 'Microphone unavailable');
+    });
+  });
+
+  group('resolveSpotlightIndex', () {
+    test('keys selection by (userId, isScreen) rather than userId alone', () {
+      final tiles = <SpotlightKey>[
+        (userId: 'u1', isScreen: false),
+        (userId: 'u2', isScreen: false),
+        (userId: 'u2', isScreen: true),
+      ];
+
+      expect(
+        resolveSpotlightIndex(
+          tiles,
+          spotlight: (userId: 'u2', isScreen: true),
+          myId: 'u1',
+        ),
+        2,
+      );
+      expect(
+        resolveSpotlightIndex(
+          tiles,
+          spotlight: (userId: 'u2', isScreen: false),
+          myId: 'u1',
+        ),
+        1,
+      );
+    });
+
+    test('pinned screen share does not fall back to that user\'s camera', () {
+      final tiles = <SpotlightKey>[
+        (userId: 'u1', isScreen: false),
+        (userId: 'u2', isScreen: false),
+      ];
+
+      expect(
+        resolveSpotlightIndex(
+          tiles,
+          spotlight: (userId: 'u2', isScreen: true),
+          myId: 'u1',
+        ),
+        -1,
+      );
+    });
+
+    test('prioritizes remote screen shares over the local user\'s own', () {
+      final tiles = <SpotlightKey>[
+        (userId: 'me', isScreen: false),
+        (userId: 'me', isScreen: true),
+        (userId: 'peer', isScreen: false),
+        (userId: 'peer', isScreen: true),
+      ];
+
+      expect(resolveSpotlightIndex(tiles, myId: 'me'), 3);
+    });
+
+    test('falls back to local screen share when no remote user shares', () {
+      final tiles = <SpotlightKey>[
+        (userId: 'me', isScreen: false),
+        (userId: 'me', isScreen: true),
+        (userId: 'peer', isScreen: false),
+      ];
+
+      expect(resolveSpotlightIndex(tiles, myId: 'me'), 1);
+    });
+
+    test('returns -1 when no screen share is active and nothing is pinned', () {
+      final tiles = <SpotlightKey>[
+        (userId: 'me', isScreen: false),
+        (userId: 'peer', isScreen: false),
+      ];
+
+      expect(resolveSpotlightIndex(tiles, myId: 'me'), -1);
     });
   });
 }

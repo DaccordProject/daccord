@@ -20,6 +20,22 @@ class _MemorySettingsController extends SettingsController {
   @override
   void setScreenShareAudio(bool enabled) =>
       state = state.copyWith(screenShareAudio: enabled);
+
+  @override
+  void setVoiceNoiseSuppression(bool enabled) =>
+      state = state.copyWith(voiceNoiseSuppression: enabled);
+
+  @override
+  void setVoiceEchoCancellation(bool enabled) =>
+      state = state.copyWith(voiceEchoCancellation: enabled);
+
+  @override
+  void setVoiceAutoGainControl(bool enabled) =>
+      state = state.copyWith(voiceAutoGainControl: enabled);
+
+  @override
+  void setVoiceHighQualityAudio(bool enabled) =>
+      state = state.copyWith(voiceHighQualityAudio: enabled);
 }
 
 /// Never joined, so the page renders its disconnected mic-test copy.
@@ -140,6 +156,52 @@ void main() {
         find.byKey(const Key('screen-share-motion-switch')),
         findsOneWidget,
       );
+    });
+  });
+
+  group('voice processing & high quality toggles (#480)', () {
+    const nsSwitch = Key('noise-suppression-switch');
+    const aecSwitch = Key('echo-cancellation-switch');
+    const agcSwitch = Key('auto-gain-switch');
+    const hqSwitch = Key('high-quality-audio-switch');
+
+    testWidgets('shows defaults and toggles each setting', (tester) async {
+      await _pumpTall(tester);
+
+      expect(find.text('VOICE PROCESSING'), findsOneWidget);
+      expect(tester.widget<SwitchListTile>(find.byKey(nsSwitch)).value, isTrue);
+      expect(
+        tester.widget<SwitchListTile>(find.byKey(aecSwitch)).value,
+        isTrue,
+      );
+      expect(
+        tester.widget<SwitchListTile>(find.byKey(agcSwitch)).value,
+        isTrue,
+      );
+      expect(
+        tester.widget<SwitchListTile>(find.byKey(hqSwitch)).value,
+        isFalse,
+      );
+
+      await tester.tap(find.byKey(nsSwitch));
+      await tester.tap(find.byKey(aecSwitch));
+      await tester.tap(find.byKey(agcSwitch));
+      await tester.tap(find.byKey(hqSwitch));
+      await tester.pump();
+
+      expect(
+        tester.widget<SwitchListTile>(find.byKey(nsSwitch)).value,
+        isFalse,
+      );
+      expect(
+        tester.widget<SwitchListTile>(find.byKey(aecSwitch)).value,
+        isFalse,
+      );
+      expect(
+        tester.widget<SwitchListTile>(find.byKey(agcSwitch)).value,
+        isFalse,
+      );
+      expect(tester.widget<SwitchListTile>(find.byKey(hqSwitch)).value, isTrue);
     });
   });
 }

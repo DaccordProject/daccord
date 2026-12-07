@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:bonfire/features/voice/utils/voice_logic.dart';
+import 'package:bonfire/features/voice/utils/voice_stats.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 import 'package:livekit_client/livekit_client.dart';
@@ -42,6 +43,21 @@ class VoiceSession {
   /// platform honours setting volume on a capture track.
   double _inputGain = 1;
 
+  /// Microphone processing/quality preferences, applied to every capture.
+  VoiceAudioOptions _audio = const VoiceAudioOptions();
+
+  /// The selected microphone (null = system default), kept so a processing
+  /// change restarts the capture on the same device.
+  String? _inputDeviceId;
+
+  /// Set when capture options change while muted so platforms that do not
+  /// recreate the stream on unmute (e.g. Firefox) still restart capture.
+  bool _captureOptionsDirty = false;
+
+  /// Set when transmit bitrate changes before the RTP sender is ready so it
+  /// can be applied once the mic track is active.
+  bool _bitrateDirty = false;
+
   /// Local mic level (0–1) polled from the track's WebRTC `media-source`
   /// stats. [Participant.audioLevel] only updates from throttled server
   /// active-speaker reports, so the meter would lag on quiet input.
@@ -56,6 +72,14 @@ class VoiceSession {
   /// Fires only when the renderable track/participant set changes, so the video
   /// grid rebuilds on structural changes rather than on every speaker report.
   VoidCallback? onTracksChanged;
+
+  /// Fires when a peer starts ([started]) or stops sharing their screen.
+  void Function(String userId, {required bool started})? onRemoteStreamChanged;
+
+  /// Peers whose screen share we chose to watch. Every other share stays
+  /// unsubscribed — a tile says they are live, nothing downloads — until the
+  /// user chooses to watch.
+  final Set<String> _watchedStreams = {};
 
   /// Fires when the session transitions to a new lifecycle [state].
   void Function(VoiceSessionState state)? onStateChanged;
@@ -86,9 +110,130 @@ class VoiceSession {
       _videoTrackOf(_remoteByIdentity(userId), TrackSource.camera);
 
   /// A remote participant's screen-share track, or null when they aren't
-  /// sharing (or it hasn't been subscribed yet).
+  /// sharing (or we aren't watching it, see [setWatchingStream]).
   VideoTrack? remoteScreenTrack(String userId) =>
-      _videoTrackOf(_remoteByIdentity(userId), TrackSource.screenShareVideo);
+      _watchedStreams.contains(userId)
+      ? _videoTrackOf(_remoteByIdentity(userId), TrackSource.screenShareVideo)
+      : null;
+
+  /// Whether [userId] has a screen share published, watched or not.
+  bool remoteIsStreaming(String userId) =>
+      _remoteByIdentity(userId)?.videoTrackPublications.any(
+        (pub) => pub.source == TrackSource.screenShareVideo,
+      ) ??
+      false;
+
+  /// Whether we have opted in to receiving [userId]'s screen share.
+  bool isWatchingStream(String userId) => _watchedStreams.contains(userId);
+
+  /// Starts or stops receiving [userId]'s screen share (video and its audio).
+  Future<void> setWatchingStream(String userId, bool watch) async {
+    if (watch) {
+      _watchedStreams.add(userId);
+    } else {
+      _watchedStreams.remove(userId);
+    }
+    final participant = _remoteByIdentity(userId);
+    if (participant is RemoteParticipant) {
+      await syncScreenSharePublications(
+        userId,
+        participant.trackPublications.values,
+      );
+    }
+    onTracksChanged?.call();
+  }
+
+  /// Applies the current watch state for [userId] to that peer's screen-share
+  /// publications (video and audio), leaving non-screen-share tracks alone.
+  @visibleForTesting
+  Future<void> syncScreenSharePublications(
+    String userId,
+    Iterable<RemoteTrackPublication> publications,
+  ) async {
+    final watching = _watchedStreams.contains(userId);
+    for (final pub in publications) {
+      if (!isScreenShareSource(pub.source)) continue;
+      await reconcilePublicationSubscription(pub, watchingStream: watching);
+    }
+  }
+
+  /// Reconciles subscription state for all of [userId]'s [publications]:
+  /// subscribes to non-screen-share tracks and watched screen shares, and
+  /// unsubscribes from unwatched screen shares.
+  @visibleForTesting
+  Future<void> syncRemotePublications(
+    String userId,
+    Iterable<RemoteTrackPublication> publications,
+  ) async {
+    final watching = _watchedStreams.contains(userId);
+    for (final pub in publications) {
+      await reconcilePublicationSubscription(pub, watchingStream: watching);
+    }
+  }
+
+  /// Ensures [pub] matches our selective-subscription policy: subscribed iff
+  /// [shouldSubscribeToTrack] is true. Uses LiveKit's pure-signaling
+  /// `subscribe()` / `unsubscribe()`, so behavior is identical on native and
+  /// web.
+  @visibleForTesting
+  Future<void> reconcilePublicationSubscription(
+    RemoteTrackPublication pub, {
+    required bool watchingStream,
+  }) async {
+    final want = shouldSubscribeToTrack(
+      source: pub.source,
+      watchingStream: watchingStream,
+    );
+    if (want) {
+      if (!pub.subscribed) {
+        await _guardMedia('subscribe track', pub.subscribe);
+      }
+    } else {
+      if (pub.subscribed) {
+        await _guardMedia('unsubscribe stream', pub.unsubscribe);
+      }
+    }
+  }
+
+  /// Handles a peer's newly published track: subscribes immediately to non-
+  /// screen-share tracks (and already-watched screen shares), leaves unwatched
+  /// screen shares unsubscribed, and announces stream starts.
+  @visibleForTesting
+  Future<void> handleTrackPublished(
+    String userId,
+    RemoteTrackPublication pub,
+  ) async {
+    await reconcilePublicationSubscription(
+      pub,
+      watchingStream: _watchedStreams.contains(userId),
+    );
+    if (pub.source == TrackSource.screenShareVideo) {
+      onRemoteStreamChanged?.call(userId, started: true);
+    }
+    onTracksChanged?.call();
+  }
+
+  /// Handles a peer's unpublished track: drops any watch state for a finished
+  /// screen share so their next stream waits for an explicit click again.
+  @visibleForTesting
+  void handleTrackUnpublished(String userId, TrackSource source) {
+    if (source == TrackSource.screenShareVideo) {
+      _watchedStreams.remove(userId);
+      onRemoteStreamChanged?.call(userId, started: false);
+    }
+    onTracksChanged?.call();
+  }
+
+  Future<void> _syncAllSubscriptions() async {
+    final room = _room;
+    if (room == null) return;
+    for (final participant in room.remoteParticipants.values) {
+      await syncRemotePublications(
+        participant.identity,
+        participant.trackPublications.values,
+      );
+    }
+  }
 
   Participant? _remoteByIdentity(String userId) {
     final room = _room;
@@ -99,16 +244,8 @@ class VoiceSession {
     return null;
   }
 
-  VideoTrack? _videoTrackOf(Participant? participant, TrackSource source) {
-    if (participant == null) return null;
-    for (final pub in participant.videoTrackPublications) {
-      if (pub.source == source) {
-        final track = pub.track;
-        if (track is VideoTrack) return track;
-      }
-    }
-    return null;
-  }
+  VideoTrack? _videoTrackOf(Participant? participant, TrackSource source) =>
+      activeVideoTrackOf(participant, source);
 
   /// User IDs (participant identities) currently speaking.
   Set<String> get speakingUserIds {
@@ -148,12 +285,18 @@ class VoiceSession {
     String? audioOutputDeviceId,
     int outputVolume = 100,
     int inputVolume = 100,
+    VoiceAudioOptions? audio,
   }) async {
     _deafened = selfDeaf;
     _outputGain = voiceGain(outputVolume);
     _inputGain = voiceGain(inputVolume);
+    if (audio != null) _audio = audio;
+    _watchedStreams.clear();
 
     final captureDeviceId = normalizeDeviceId(audioInputDeviceId);
+    _inputDeviceId = captureDeviceId;
+    _captureOptionsDirty = false;
+    _bitrateDirty = false;
     final room = _ensureRoom();
 
     // `_intentionalDisconnect` stays set until the new connection is up, so the
@@ -180,7 +323,7 @@ class VoiceSession {
     if (!selfMute) {
       try {
         micTrack = await LocalAudioTrack.create(
-          AudioCaptureOptions(deviceId: captureDeviceId),
+          _audio.captureOptions(captureDeviceId),
         );
       } catch (e) {
         _micError = describeMicFailure(e);
@@ -227,7 +370,10 @@ class VoiceSession {
   Future<void> _publishMic(Room room, LocalAudioTrack track) async {
     try {
       final participant = await _awaitLocalParticipant(room);
-      await participant.publishAudioTrack(track);
+      await participant.publishAudioTrack(
+        track,
+        publishOptions: _audio.publishOptions,
+      );
     } catch (e) {
       _micError = describeMicFailure(e);
       debugPrint('LiveKit mic publish failed: $e');
@@ -271,7 +417,11 @@ class VoiceSession {
   Room _ensureRoom() {
     var room = _room;
     if (room != null) return room;
-    room = Room();
+    room = Room(
+      roomOptions: RoomOptions(
+        defaultAudioCaptureOptions: voiceAudioCaptureOptions(),
+      ),
+    );
     _room = room;
     room.addListener(_onRoomChanged);
     final listener = room.createListener();
@@ -300,9 +450,12 @@ class VoiceSession {
   /// Leaves the channel (local intent — no auto-reconnect) but keeps the
   /// [Room] alive for reuse.
   Future<void> disconnect() async {
+    _watchedStreams.clear();
     final room = _room;
     if (room == null) return;
     _intentionalDisconnect = true;
+    _captureOptionsDirty = false;
+    _bitrateDirty = false;
     _stopLevelPolling();
     await _stopLocalMedia();
     try {
@@ -321,7 +474,48 @@ class VoiceSession {
     final participant = _room?.localParticipant;
     if (participant == null) return null;
     try {
-      await participant.setMicrophoneEnabled(enabled);
+      final hasMic =
+          participant.getTrackPublicationBySource(TrackSource.microphone) !=
+          null;
+      if (enabled && !hasMic) {
+        // First unmute of a call joined muted: publish it ourselves so the
+        // processing and quality preferences apply (the SDK helper would use
+        // its defaults).
+        final track = await LocalAudioTrack.create(
+          _audio.captureOptions(_inputDeviceId),
+        );
+        try {
+          await participant.publishAudioTrack(
+            track,
+            publishOptions: _audio.publishOptions,
+          );
+        } catch (_) {
+          await _releaseTrack(track);
+          rethrow;
+        }
+        _captureOptionsDirty = false;
+        _bitrateDirty = false;
+      } else {
+        final track = _localMicTrack;
+        String? prevTrackId;
+        if (enabled && track is LocalAudioTrack) {
+          track.currentOptions = _audio.captureOptions(_inputDeviceId);
+          prevTrackId = track.mediaStreamTrack.id;
+        }
+        await participant.setMicrophoneEnabled(
+          enabled,
+          audioCaptureOptions: _audio.captureOptions(_inputDeviceId),
+        );
+        if (enabled && track is LocalAudioTrack) {
+          if (_captureOptionsDirty && track.mediaStreamTrack.id == prevTrackId) {
+            await track.restartTrack(_audio.captureOptions(_inputDeviceId));
+          }
+          _captureOptionsDirty = false;
+          if (_bitrateDirty) {
+            await _applyPublishBitrate(track);
+          }
+        }
+      }
       if (enabled) {
         _micError = null;
         // Unmuting restarts the capture track, which drops the applied gain.
@@ -530,21 +724,36 @@ class VoiceSession {
   }
 
   /// Switches the active microphone to [deviceId] (empty = system default),
-  /// republishing the mic track so it takes effect mid-call.
+  /// restarting the live mic capture so it takes effect mid-call while keeping
+  /// the active processing options.
   Future<void> setAudioInputDevice(String deviceId) async {
     final participant = _room?.localParticipant;
     if (participant == null) return;
     await _guardMedia('input device', () async {
       if (deviceId.isNotEmpty) await rtc.Helper.selectAudioInput(deviceId);
+      _inputDeviceId = normalizeDeviceId(deviceId);
       final wasEnabled = participant.isMicrophoneEnabled();
-      await participant.setMicrophoneEnabled(false);
-      await participant.setMicrophoneEnabled(
-        wasEnabled,
-        audioCaptureOptions: AudioCaptureOptions(
-          deviceId: normalizeDeviceId(deviceId),
-        ),
-      );
-      await _applyInputGain();
+      final captureOptions = _audio.captureOptions(_inputDeviceId);
+      final track = _localMicTrack;
+      if (track is LocalAudioTrack) {
+        track.currentOptions = captureOptions;
+        if (wasEnabled) {
+          await track.restartTrack(captureOptions);
+          _captureOptionsDirty = false;
+          await _applyInputGain();
+        } else {
+          _captureOptionsDirty = true;
+        }
+        return;
+      }
+      if (wasEnabled) {
+        await participant.setMicrophoneEnabled(false);
+        await participant.setMicrophoneEnabled(
+          true,
+          audioCaptureOptions: captureOptions,
+        );
+        await _applyInputGain();
+      }
     });
   }
 
@@ -553,6 +762,60 @@ class VoiceSession {
   /// web, which is where the settings page offers the picker.
   Future<void> setAudioOutputDevice(String deviceId) =>
       _applyOutputDevice(deviceId);
+
+  /// Applies new microphone processing and quality preferences. Processing
+  /// changes restart an active capture immediately (or defer until unmute
+  /// while muted); bitrate changes update the active RTP sender live without
+  /// tearing down the publication.
+  Future<void> setAudioOptions(VoiceAudioOptions audio) async {
+    if (audio == _audio) return;
+    final prev = _audio;
+    _audio = audio;
+    final track = _localMicTrack;
+    if (track is! LocalAudioTrack) return;
+
+    if (audio.captureDiffersFrom(prev)) {
+      final captureOptions = audio.captureOptions(_inputDeviceId);
+      track.currentOptions = captureOptions;
+      if (!track.muted) {
+        await _guardMedia(
+          'audio processing',
+          () => track.restartTrack(captureOptions),
+        );
+        _captureOptionsDirty = false;
+        await _applyInputGain();
+      } else {
+        _captureOptionsDirty = true;
+      }
+    }
+
+    if (audio.highQuality != prev.highQuality) {
+      await _applyPublishBitrate(track);
+    }
+  }
+
+  /// Updates the active microphone RTP sender's max bitrate live so toggling
+  /// high-quality audio takes effect immediately without unpublishing the
+  /// track (which on Linux would leak a native sender under
+  /// `kLiveKitSkipNativeRelease`).
+  Future<void> _applyPublishBitrate(LocalAudioTrack track) async {
+    final sender = track.sender;
+    final maxBitrate = _audio.publishOptions.encoding?.maxBitrate;
+    if (sender == null || maxBitrate == null) {
+      _bitrateDirty = true;
+      return;
+    }
+    final applied = await _guardMedia('audio bitrate', () async {
+      final params = sender.parameters;
+      applyAudioBitrateParameters(params, maxBitrate);
+      final ok = await sender.setParameters(params);
+      if (!ok) {
+        throw StateError('RTCRtpSender.setParameters returned false');
+      }
+      track.lastPublishOptions = _audio.publishOptions;
+    });
+    _bitrateDirty = !applied;
+  }
 
   /// Sets the remote-audio output volume from a 0–200 percentage.
   Future<void> setOutputVolume(int percent) async {
@@ -627,6 +890,65 @@ class VoiceSession {
     }
   }
 
+  /// One poll of the link's WebRTC counters for the connection-info panel:
+  /// our microphone's outbound stream and every participant's inbound audio
+  /// (keyed by user ID). Streams whose stats aren't available yet are left
+  /// out; failures yield an empty snapshot rather than an error.
+  Future<VoiceLinkSnapshot> collectStats() async {
+    final room = _room;
+    if (room == null) return const VoiceLinkSnapshot();
+    VoiceStreamSample? outgoing;
+    final mic = _localMicTrack;
+    if (mic is LocalAudioTrack) {
+      try {
+        final s = await mic.getSenderStats();
+        if (s != null) {
+          outgoing = VoiceStreamSample(
+            timestampMs: webRtcStatsTimestampToMs(s.timestamp, isWeb: kIsWeb),
+            bytes: s.bytesSent ?? 0,
+            packets: s.packetsSent ?? 0,
+            packetsLost: s.packetsLost,
+            jitterSeconds: s.jitter,
+            roundTripSeconds: s.roundTripTime,
+            codec: s.mimeType,
+            channels: s.channels,
+            clockRate: s.clockRate,
+          );
+        }
+      } catch (_) {}
+    }
+    final incoming = <String, VoiceStreamSample>{};
+    for (final participant in room.remoteParticipants.values) {
+      if (participant.identity.isEmpty) continue;
+      for (final pub in participant.audioTrackPublications) {
+        if (pub.source != TrackSource.microphone) continue;
+        final track = pub.track;
+        if (track is! RemoteAudioTrack) continue;
+        try {
+          final s = await track.getReceiverStats();
+          if (s == null) continue;
+          incoming[participant.identity] = VoiceStreamSample(
+            timestampMs: webRtcStatsTimestampToMs(s.timestamp, isWeb: kIsWeb),
+            bytes: s.bytesReceived ?? 0,
+            packets: s.packetsReceived ?? 0,
+            packetsLost: s.packetsLost,
+            jitterSeconds: s.jitter,
+            concealedSamples: s.concealedSamples,
+            totalSamplesDuration: s.totalSamplesDuration,
+            codec: s.mimeType,
+            channels: s.channels,
+            clockRate: s.clockRate,
+          );
+        } catch (_) {}
+      }
+    }
+    return VoiceLinkSnapshot(
+      outgoing: outgoing,
+      incoming: incoming,
+      quality: room.localParticipant?.connectionQuality.name ?? 'unknown',
+    );
+  }
+
   AudioTrack? get _localMicTrack {
     final participant = _room?.localParticipant;
     if (participant == null) return null;
@@ -661,6 +983,7 @@ class VoiceSession {
     if (room == null) return;
     for (final participant in room.remoteParticipants.values) {
       for (final pub in participant.audioTrackPublications) {
+        if (!pub.subscribed) continue;
         if (deafened) {
           await pub.disable();
         } else {
@@ -672,7 +995,18 @@ class VoiceSession {
 
   void _wireListener(EventsListener<RoomEvent> listener) {
     listener
+      ..on<RoomConnectedEvent>((_) {
+        unawaited(_syncAllSubscriptions());
+        onTracksChanged?.call();
+      })
       ..on<TrackSubscribedEvent>((e) async {
+        if (!shouldSubscribeToTrack(
+          source: e.publication.source,
+          watchingStream: _watchedStreams.contains(e.participant.identity),
+        )) {
+          await _guardMedia('unsubscribe stream', e.publication.unsubscribe);
+          return;
+        }
         if (e.publication.kind == TrackType.AUDIO) {
           // Keep new remote audio muted while deafened, else apply our gain.
           if (_deafened) {
@@ -687,10 +1021,25 @@ class VoiceSession {
         onTracksChanged?.call();
       })
       ..on<TrackUnsubscribedEvent>((_) => onTracksChanged?.call())
+      // A camera turned off and back on is muted/unmuted, not re-subscribed;
+      // without these the tile kept showing the avatar until something else
+      // changed.
+      ..on<TrackMutedEvent>((_) => onTracksChanged?.call())
+      ..on<TrackUnmutedEvent>((_) => onTracksChanged?.call())
+      ..on<TrackPublishedEvent>((e) {
+        unawaited(handleTrackPublished(e.participant.identity, e.publication));
+      })
+      ..on<TrackUnpublishedEvent>((e) {
+        handleTrackUnpublished(e.participant.identity, e.publication.source);
+      })
+      ..on<TrackStreamStateUpdatedEvent>((_) => onTracksChanged?.call())
       ..on<LocalTrackPublishedEvent>((_) => onTracksChanged?.call())
       ..on<LocalTrackUnpublishedEvent>((_) => onTracksChanged?.call())
       ..on<ParticipantConnectedEvent>((_) => onTracksChanged?.call())
-      ..on<ParticipantDisconnectedEvent>((_) => onTracksChanged?.call())
+      ..on<ParticipantDisconnectedEvent>((e) {
+        _watchedStreams.remove(e.participant.identity);
+        onTracksChanged?.call();
+      })
       ..on<RoomDisconnectedEvent>((e) {
         final intentional =
             _intentionalDisconnect ||
@@ -702,6 +1051,7 @@ class VoiceSession {
         _setState(VoiceSessionState.reconnecting);
       })
       ..on<RoomReconnectedEvent>((_) {
+        unawaited(_syncAllSubscriptions());
         _setState(VoiceSessionState.connected);
       });
   }
@@ -716,9 +1066,12 @@ class VoiceSession {
 
   /// Releases the room and listeners for good.
   Future<void> dispose() async {
+    _watchedStreams.clear();
     final room = _room;
     if (room == null) return;
     _intentionalDisconnect = true;
+    _captureOptionsDirty = false;
+    _bitrateDirty = false;
     _stopLevelPolling();
     await _stopLocalMedia();
     room.removeListener(_onRoomChanged);
@@ -763,11 +1116,55 @@ buildScreenShareCaptureConfig({
   return (options: options, encoding: encoding);
 }
 
-/// Keep the policy explicit on every initial connection and reconnect.
+/// Whether [source] belongs to a screen share (video or its accompanying audio).
+bool isScreenShareSource(TrackSource source) =>
+    source == TrackSource.screenShareVideo ||
+    source == TrackSource.screenShareAudio;
+
+/// Whether a remote publication with [source] should be subscribed.
+///
+/// Microphone and camera tracks subscribe automatically; screen-share video
+/// and audio stay unsubscribed until the user opts in via [watchingStream].
+bool shouldSubscribeToTrack({
+  required TrackSource source,
+  required bool watchingStream,
+}) => !isScreenShareSource(source) || watchingStream;
+
+/// Picks the first live (unmuted) [VideoTrack] for [source] from
+/// [participant]'s video publications. A muted track (camera turned off) has
+/// no frames and returns null so the tile shows the avatar instead.
+@visibleForTesting
+VideoTrack? activeVideoTrackOf(Participant? participant, TrackSource source) {
+  if (participant == null) return null;
+  for (final pub in participant.videoTrackPublications) {
+    if (pub.source == source && !pub.muted) {
+      final track = pub.track;
+      if (track is VideoTrack) return track;
+    }
+  }
+  return null;
+}
+
+/// Keep both the relay policy and selective-subscription mode explicit on
+/// every initial connection and reconnect.
 ConnectOptions voiceConnectOptions(bool relayOnly) => ConnectOptions(
+  autoSubscribe: false,
   rtcConfiguration: RTCConfiguration(
     iceTransportPolicy: relayOnly
         ? RTCIceTransportPolicy.relay
         : RTCIceTransportPolicy.all,
   ),
 );
+
+/// Updates [params] in place so every RTP encoding targets [maxBitrate],
+/// seeding a single encoding entry when the platform returned an empty list.
+void applyAudioBitrateParameters(rtc.RTCRtpParameters params, int maxBitrate) {
+  final encodings = params.encodings;
+  if (encodings == null || encodings.isEmpty) {
+    params.encodings = [rtc.RTCRtpEncoding(maxBitrate: maxBitrate)];
+    return;
+  }
+  for (final encoding in encodings) {
+    encoding.maxBitrate = maxBitrate;
+  }
+}
