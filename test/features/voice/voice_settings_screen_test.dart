@@ -5,6 +5,7 @@ import 'package:bonfire/features/voice/utils/audio_output_support.dart';
 import 'package:bonfire/features/voice/views/voice_settings_screen.dart';
 import 'package:bonfire/theme/app_theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -16,6 +17,19 @@ class _MemorySettingsController extends SettingsController {
 
   @override
   AccordSettings build() => _initial;
+
+  @override
+  void setPushToTalk(bool enabled) =>
+      state = state.copyWith(pushToTalk: enabled);
+
+  @override
+  void setPushToTalkKey(int usbHidUsage, String label) {
+    final trimmed = label.trim();
+    state = state.copyWith(
+      pushToTalkKey: usbHidUsage,
+      pushToTalkKeyLabel: trimmed.isEmpty ? '?' : trimmed,
+    );
+  }
 }
 
 /// Never joined, so the page renders its disconnected mic-test copy.
@@ -103,5 +117,83 @@ void main() {
         .widgetList<DropdownButton<int>>(find.byType(DropdownButton<int>))
         .toList();
     expect(dropdowns.map((d) => d.value), containsAll(<int>[30, 60]));
+  });
+
+  group('push-to-talk settings', () {
+    testWidgets('switch enables key rebinding and Esc cancels without change', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(600, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(_host(const AccordSettings()));
+      await tester.pump();
+
+      final changeFinder = find.byKey(const Key('push-to-talk-key-change'));
+      expect(tester.widget<TextButton>(changeFinder).onPressed, isNull);
+
+      await tester.tap(find.byKey(const Key('push-to-talk-switch')));
+      await tester.pump();
+      expect(tester.widget<TextButton>(changeFinder).onPressed, isNotNull);
+
+      // Open capture dialog and cancel with Escape — default label stays.
+      await tester.tap(changeFinder);
+      await tester.pumpAndSettle();
+      expect(find.text('Press the key to use. Esc cancels.'), findsOneWidget);
+      await tester.sendKeyDownEvent(
+        LogicalKeyboardKey.escape,
+        physicalKey: PhysicalKeyboardKey.escape,
+      );
+      await tester.sendKeyUpEvent(
+        LogicalKeyboardKey.escape,
+        physicalKey: PhysicalKeyboardKey.escape,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text(AccordSettings.defaultPushToTalkKeyLabel),
+        findsOneWidget,
+      );
+
+      // Open capture dialog and press V — label updates.
+      await tester.tap(changeFinder);
+      await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(
+        LogicalKeyboardKey.keyV,
+        physicalKey: PhysicalKeyboardKey.keyV,
+        character: 'v',
+      );
+      await tester.sendKeyUpEvent(
+        LogicalKeyboardKey.keyV,
+        physicalKey: PhysicalKeyboardKey.keyV,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('V'), findsOneWidget);
+    });
+
+    test('pushToTalkKeyLabel formats character and named keys cleanly', () {
+      const charEvent = KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey.keyV,
+        logicalKey: LogicalKeyboardKey.keyV,
+        character: 'v',
+        timeStamp: Duration.zero,
+      );
+      expect(pushToTalkKeyLabel(charEvent), 'V');
+
+      const spaceEvent = KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey.space,
+        logicalKey: LogicalKeyboardKey.space,
+        character: ' ',
+        timeStamp: Duration.zero,
+      );
+      expect(pushToTalkKeyLabel(spaceEvent), 'Space');
+
+      const f9Event = KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey.f9,
+        logicalKey: LogicalKeyboardKey.f9,
+        timeStamp: Duration.zero,
+      );
+      expect(pushToTalkKeyLabel(f9Event), 'F9');
+    });
   });
 }

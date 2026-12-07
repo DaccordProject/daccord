@@ -83,6 +83,36 @@ void main() {
       expect(restored.voiceAfkAutoMove, isFalse);
     });
 
+    test('push-to-talk settings default off on backquote and round-trip', () {
+      final defaults = AccordSettings.fromJson(const {});
+      expect(defaults.pushToTalk, isFalse);
+      expect(defaults.pushToTalkKey, AccordSettings.defaultPushToTalkKey);
+      expect(
+        defaults.pushToTalkKeyLabel,
+        AccordSettings.defaultPushToTalkKeyLabel,
+      );
+
+      const custom = AccordSettings(
+        pushToTalk: true,
+        pushToTalkKey: 0x00070019,
+        pushToTalkKeyLabel: 'V',
+      );
+      final restored = AccordSettings.fromJson(custom.toJson());
+      expect(restored.pushToTalk, isTrue);
+      expect(restored.pushToTalkKey, 0x00070019);
+      expect(restored.pushToTalkKeyLabel, 'V');
+    });
+
+    test('a blank pushToTalkKeyLabel falls back to the default label', () {
+      final restored = AccordSettings.fromJson(const {
+        'pushToTalkKeyLabel': '   ',
+      });
+      expect(
+        restored.pushToTalkKeyLabel,
+        AccordSettings.defaultPushToTalkKeyLabel,
+      );
+    });
+
     test('convertEmoticons round-trips when turned off', () {
       const settings = AccordSettings(convertEmoticons: false);
       expect(settings.toJson()['convertEmoticons'], isFalse);

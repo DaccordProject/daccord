@@ -5,6 +5,7 @@ import 'package:accordkit/accordkit.dart'
 import 'package:bonfire/shared/utils/client_access.dart';
 import 'package:bonfire/features/member/controllers/accord_members.dart';
 import 'package:bonfire/features/member/utils/member_display.dart';
+import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:bonfire/features/user/controllers/accord_users.dart';
 import 'package:bonfire/features/voice/controllers/call.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
@@ -12,6 +13,7 @@ import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart'
     show VoiceSession;
 import 'package:bonfire/features/voice/utils/participant_display.dart';
+import 'package:bonfire/features/voice/views/push_to_talk_button.dart';
 import 'package:bonfire/features/voice/views/screen_share_picker.dart';
 import 'package:bonfire/features/voice/views/voice_settings_screen.dart';
 import 'package:bonfire/features/voice/views/voice_text_panel.dart';
@@ -651,63 +653,92 @@ class _ControlBar extends ConsumerWidget {
     final colors = BonfireThemeExtension.of(context);
     final voice = ref.watch(voiceControllerProvider);
     final notifier = ref.read(voiceControllerProvider.notifier);
+    final pttSettings = voice.selfMute
+        ? null
+        : ref.watch(
+            settingsControllerProvider.select(
+              (s) => (enabled: s.pushToTalk, keyLabel: s.pushToTalkKeyLabel),
+            ),
+          );
+    final pushToTalk = pttSettings?.enabled ?? false;
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 8),
       decoration: BoxDecoration(
         color: colors.foreground,
         border: Border(top: BorderSide(color: colors.background, width: 1)),
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          _ControlButton(
-            icon: voice.selfMute ? Icons.mic_off : Icons.mic,
-            tooltip: voice.selfMute ? 'Unmute' : 'Mute',
-            active: voice.selfMute,
-            activeColor: colors.red,
-            onPressed: notifier.toggleMute,
-          ),
-          _ControlButton(
-            icon: voice.selfDeaf ? Icons.headset_off : Icons.headset,
-            tooltip: voice.selfDeaf ? 'Undeafen' : 'Deafen',
-            active: voice.selfDeaf,
-            activeColor: colors.red,
-            onPressed: notifier.toggleDeafen,
-          ),
-          _ControlButton(
-            icon: voice.selfVideo ? Icons.videocam_off : Icons.videocam,
-            tooltip: voice.selfVideo ? 'Stop camera' : 'Camera',
-            active: voice.selfVideo,
-            activeColor: colors.green,
-            onPressed: notifier.toggleVideo,
-          ),
-          if (!kIsWeb)
-            _ControlButton(
-              icon: voice.selfStream
-                  ? Icons.stop_screen_share
-                  : Icons.screen_share,
-              tooltip: voice.selfStream ? 'Stop sharing' : 'Screen share',
-              active: voice.selfStream,
-              activeColor: colors.green,
-              onPressed: () => toggleScreenShareWithPicker(context, ref),
+          if (pushToTalk)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 320),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: PushToTalkButton(
+                    key: const Key('voice-view-push-to-talk-button'),
+                    active: voice.pushToTalkActive,
+                    keyLabel: pttSettings!.keyLabel,
+                    onChanged: notifier.setPushToTalkPressed,
+                  ),
+                ),
+              ),
             ),
-          _ControlButton(
-            icon: Icons.settings,
-            tooltip: 'Voice settings',
-            active: false,
-            activeColor: colors.primary,
-            onPressed: () => showVoiceSettings(context),
-          ),
-          _ControlButton(
-            icon: Icons.call_end,
-            tooltip: 'Disconnect',
-            active: true,
-            activeColor: colors.red,
-            onPressed: () => unawaited(
-              ref
-                  .read(callControllerProvider.notifier)
-                  .hangUp(channelId, spaceId),
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              _ControlButton(
+                icon: voice.selfMute ? Icons.mic_off : Icons.mic,
+                tooltip: voice.selfMute ? 'Unmute' : 'Mute',
+                active: voice.selfMute,
+                activeColor: colors.red,
+                onPressed: notifier.toggleMute,
+              ),
+              _ControlButton(
+                icon: voice.selfDeaf ? Icons.headset_off : Icons.headset,
+                tooltip: voice.selfDeaf ? 'Undeafen' : 'Deafen',
+                active: voice.selfDeaf,
+                activeColor: colors.red,
+                onPressed: notifier.toggleDeafen,
+              ),
+              _ControlButton(
+                icon: voice.selfVideo ? Icons.videocam_off : Icons.videocam,
+                tooltip: voice.selfVideo ? 'Stop camera' : 'Camera',
+                active: voice.selfVideo,
+                activeColor: colors.green,
+                onPressed: notifier.toggleVideo,
+              ),
+              if (!kIsWeb)
+                _ControlButton(
+                  icon: voice.selfStream
+                      ? Icons.stop_screen_share
+                      : Icons.screen_share,
+                  tooltip: voice.selfStream ? 'Stop sharing' : 'Screen share',
+                  active: voice.selfStream,
+                  activeColor: colors.green,
+                  onPressed: () => toggleScreenShareWithPicker(context, ref),
+                ),
+              _ControlButton(
+                icon: Icons.settings,
+                tooltip: 'Voice settings',
+                active: false,
+                activeColor: colors.primary,
+                onPressed: () => showVoiceSettings(context),
+              ),
+              _ControlButton(
+                icon: Icons.call_end,
+                tooltip: 'Disconnect',
+                active: true,
+                activeColor: colors.red,
+                onPressed: () => unawaited(
+                  ref
+                      .read(callControllerProvider.notifier)
+                      .hangUp(channelId, spaceId),
+                ),
+              ),
+            ],
           ),
         ],
       ),
