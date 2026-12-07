@@ -52,6 +52,27 @@ class _AuthAttempt {
   factory _AuthAttempt.error(String message) => _AuthAttempt._(error: message);
 }
 
+/// Builds the JSON body for `POST /api/v1/auth/register`.
+///
+/// Omits `invite_code` when null or whitespace-only and trims it when present.
+@visibleForTesting
+Map<String, dynamic> buildRegisterPayload({
+  required String username,
+  required String password,
+  String? displayName,
+  String? inviteCode,
+}) {
+  final dn = displayName?.trim();
+  final trimmedInvite = inviteCode?.trim();
+  return {
+    'username': username,
+    'password': password,
+    'display_name': (dn == null || dn.isEmpty) ? username : dn,
+    if (trimmedInvite != null && trimmedInvite.isNotEmpty)
+      'invite_code': trimmedInvite,
+  };
+}
+
 /// Authentication + connection lifecycle against Accord servers. The Accord
 /// replacement for the Discord-specific `Auth` provider.
 ///
@@ -161,12 +182,11 @@ class AccordAuth extends _$AccordAuth {
 
   /// Joins on the selected account and populates its rail cache before callers
   /// activate it. A 409 means existing membership; fetch the space if needed.
-  Future<({String? spaceId, String? error})> joinOnConnection(
-    String key, {
-    String? spaceId,
-    String? invite,
-  }) async {
-    if (spaceId == null && invite == null) return (spaceId: null, error: null);
+  Future<({String? spaceId, String? channelId, String? error})>
+  joinOnConnection(String key, {String? spaceId, String? invite}) async {
+    if (spaceId == null && invite == null) {
+      return (spaceId: null, channelId: null, error: null);
+    }
     if (invite == null) {
       final cached = ref.read(connectionsControllerProvider).connectionFor(key);
       for (final space in cached?.spaces ?? const <AccordSpace>[]) {
@@ -175,22 +195,33 @@ class AccordAuth extends _$AccordAuth {
             space.name == spaceId) {
           // Existing private membership can be opened without attempting the
           // public-space join endpoint, which correctly rejects private spaces.
-          return (spaceId: space.id, error: null);
+          return (spaceId: space.id, channelId: null, error: null);
         }
       }
     }
     final target = clientForKey(key);
-    if (target == null) return (spaceId: null, error: 'Connection unavailable');
+    if (target == null) {
+      return (spaceId: null, channelId: null, error: 'Connection unavailable');
+    }
     final result = invite != null
         ? await target.invites.accept(invite)
         : await target.spaces.join(spaceId!);
     if (!result.ok && result.statusCode != 409) {
-      return (spaceId: null, error: result.error?.message ?? 'Failed to join');
+      return (
+        spaceId: null,
+        channelId: null,
+        error: result.error?.message ?? 'Failed to join',
+      );
     }
     var space = result.data;
     var joinedSpaceId = spaceId;
+    String? joinedChannelId;
     // Both join endpoints currently expose raw JSON through accordkit.
     if (space is Map) {
+      final rawChannelId = space['channel_id']?.toString().trim();
+      if (rawChannelId != null && rawChannelId.isNotEmpty) {
+        joinedChannelId = rawChannelId;
+      }
       final nested = space['space'];
       if (nested is Map) {
         space = AccordSpace.fromJson(Map<String, dynamic>.from(nested));
@@ -203,20 +234,29 @@ class AccordAuth extends _$AccordAuth {
     if (space is! AccordSpace && joinedSpaceId == null && invite != null) {
       final details = await target.invites.fetch(invite);
       final invitation = details.data;
-      if (invitation is AccordInvite) joinedSpaceId = invitation.spaceId;
+      if (invitation is AccordInvite) {
+        joinedSpaceId = invitation.spaceId;
+        if (invitation.channelId.isNotEmpty) {
+          joinedChannelId ??= invitation.channelId;
+        }
+      }
     }
     if (space is! AccordSpace && joinedSpaceId != null) {
       final fetched = await target.spaces.fetch(joinedSpaceId);
       space = fetched.data;
     }
     if (space is! AccordSpace || space.id.isEmpty) {
-      return (spaceId: null, error: 'Server returned no joined space');
+      return (
+        spaceId: null,
+        channelId: null,
+        error: 'Server returned no joined space',
+      );
     }
     ref.read(connectionsControllerProvider.notifier).upsertSpace(key, space);
     if (ref.read(connectionsControllerProvider).activeKey == key) {
       ref.read(spacesControllerProvider.notifier).upsertSpace(space);
     }
-    return (spaceId: space.id, error: null);
+    return (spaceId: space.id, channelId: joinedChannelId, error: null);
   }
 
   @override
@@ -259,12 +299,14 @@ class AccordAuth extends _$AccordAuth {
   }
 
   /// Registers a new account on [server] and logs straight in. [displayName]
-  /// defaults to [username] when blank.
+  /// defaults to [username] when blank. [inviteCode] is forwarded when non-empty
+  /// so users invited to `invite_only` servers can register directly.
   Future<AccordAuthState> registerWithCredentials({
     required AccordServer server,
     required String username,
     required String password,
     String? displayName,
+    String? inviteCode,
   }) async {
     // The server enforces the username rule authoritatively as well.
     final usernameError = validateRegistrationUsername(username);
@@ -275,6 +317,7 @@ class AccordAuth extends _$AccordAuth {
       username: username,
       password: password,
       displayName: displayName,
+      inviteCode: inviteCode,
     );
     if (attempt.error != null) return _fail(attempt.error!);
     return await _completeLogin(server, attempt.data);
@@ -330,6 +373,25 @@ class AccordAuth extends _$AccordAuth {
       return _fail(e.toString());
     } finally {
       await authClient.dispose();
+    }
+  }
+
+  /// Fetches a server's `registration_policy` (`open`, `invite_only`, or
+  /// `closed`) from its unauthenticated `/version` endpoint before login.
+  /// Returns null if the server is unreachable or predates policy exposure.
+  Future<String?> fetchRegistrationPolicy(AccordServer server) async {
+    final client = _restClientFor(server);
+    try {
+      final result = await client.rest.makeRequest('GET', '/version');
+      if (!result.ok || result.data is! Map) return null;
+      final map = result.data as Map;
+      final inner = map['data'] is Map ? map['data'] as Map : map;
+      final policy = inner['registration_policy']?.toString().trim();
+      return (policy == null || policy.isEmpty) ? null : policy;
+    } catch (_) {
+      return null;
+    } finally {
+      await client.dispose();
     }
   }
 
@@ -580,6 +642,7 @@ class AccordAuth extends _$AccordAuth {
     required String username,
     required String password,
     String? displayName,
+    String? inviteCode,
   }) async {
     final usernameError = validateRegistrationUsername(username);
     if (usernameError != null) return AddServerOutcome.error(usernameError);
@@ -588,6 +651,7 @@ class AccordAuth extends _$AccordAuth {
       username: username,
       password: password,
       displayName: displayName,
+      inviteCode: inviteCode,
     );
     if (attempt.error != null) return AddServerOutcome.error(attempt.error!);
     return await _completeAddServer(server, attempt.data);
@@ -730,14 +794,17 @@ class AccordAuth extends _$AccordAuth {
     required String username,
     required String password,
     String? displayName,
+    String? inviteCode,
   }) async {
     final authClient = _restClientFor(server);
     try {
-      final dn = displayName?.trim();
       final result = await authClient.auth.register({
-        'username': username,
-        'password': password,
-        'display_name': (dn == null || dn.isEmpty) ? username : dn,
+        ...buildRegisterPayload(
+          username: username,
+          password: password,
+          displayName: displayName,
+          inviteCode: inviteCode,
+        ),
         ...await _deviceField(server),
       });
       if (!result.ok) {
