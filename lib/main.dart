@@ -453,9 +453,11 @@ class _MainWindowState extends ConsumerState<MainWindow> {
         (s) => (
           soundsEnabled: s.soundsEnabled,
           sfxVolume: s.sfxVolume,
+          disabledSounds: s.disabledSounds,
           themePreset: s.themePreset,
           accentColor: s.accentColor,
           uiScale: s.uiScale,
+          uiSaturation: s.uiSaturation,
           reducedMotion: s.reducedMotion,
         ),
       ),
@@ -472,6 +474,7 @@ class _MainWindowState extends ConsumerState<MainWindow> {
     ref.watch(taskbarBadgeControllerProvider);
     soundManager.enabled = settings.soundsEnabled;
     soundManager.volume = settings.sfxVolume;
+    soundManager.disabledSounds = settings.disabledSounds.toSet();
     final theme = buildAppTheme(
       settings.themePreset,
       accent: settings.accentColor == null
@@ -484,14 +487,15 @@ class _MainWindowState extends ConsumerState<MainWindow> {
       theme: theme,
       darkTheme: theme,
       routerConfig: routerController,
-      // Accessibility prefs (UI scale, reduced motion), the device-profile PIN
-      // gate and the incoming-call banner all sit in the builder, above every
-      // route. See [buildAppShell] for why the gate must live *here* rather
-      // than in a wrapping MaterialApp (#324).
+      // Accessibility prefs (UI scale, saturation, reduced motion), the
+      // device-profile PIN gate and the incoming-call banner all sit in the
+      // builder, above every route. See [buildAppShell] for why the gate must
+      // live *here* rather than in a wrapping MaterialApp (#324).
       builder: (context, child) => buildAppShell(
         context,
         child,
         uiScale: settings.uiScale,
+        uiSaturation: settings.uiSaturation,
         reducedMotion: settings.reducedMotion,
       ),
     );
