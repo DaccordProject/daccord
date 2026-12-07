@@ -15,6 +15,7 @@ import 'package:bonfire/features/messaging/controllers/accord_messages.dart';
 import 'package:bonfire/features/messaging/controllers/forum_posts.dart';
 import 'package:bonfire/features/messaging/controllers/pending_uploads.dart';
 import 'package:bonfire/features/messaging/controllers/thread_replies.dart';
+import 'package:bonfire/features/notifications/services/notification.dart';
 import 'package:bonfire/features/notifications/services/sound.dart';
 import 'package:bonfire/features/server/controllers/connections.dart';
 import 'package:bonfire/features/user/controllers/accord_users.dart';
@@ -22,7 +23,9 @@ import 'package:bonfire/features/user/controllers/blocked_users.dart';
 import 'package:bonfire/features/voice/controllers/call.dart';
 import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
+import 'package:bonfire/features/spaces/controllers/space_events.dart';
 import 'package:bonfire/features/spaces/controllers/spaces.dart';
+import 'package:bonfire/features/spaces/utils/event_logic.dart';
 import 'package:bonfire/features/spaces/utils/leave_space.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -370,6 +373,61 @@ VoidCallback handleAccordEvents(
       ref
           .read(voiceControllerProvider.notifier)
           .handleServerUpdate(info, serverKey: serverKey);
+    }),
+  );
+
+  // ── Scheduled events ─────────────────────────────────────────────────────
+  // Kept in sync for active/loaded spaces; an interested member is notified
+  // when an event transitions to active.
+  subs.add(
+    client.onRawEvent.listen((event) {
+      if (!event.type.startsWith('scheduled_event.')) return;
+      final data = event.data;
+      final spaceId = asStringOrNull(data['space_id']);
+      if (spaceId == null || spaceId.isEmpty) return;
+      final provider = spaceEventsControllerProvider(serverKey, spaceId);
+      if (!isActive() && !ref.exists(provider)) return;
+      final controller = ref.read(provider.notifier);
+      switch (event.type) {
+        case 'scheduled_event.create' || 'scheduled_event.update':
+          final next = AccordScheduledEvent.fromJson(data);
+          final previous = ref
+              .read(provider)
+              ?.where((e) => e.id == next.id)
+              .firstOrNull;
+          if (next.isActive &&
+              previous != null &&
+              !previous.isActive &&
+              previous.interested == true) {
+            final description = next.description?.trim() ?? '';
+            unawaited(
+              showEventNotification(
+                title: 'Starting now: ${next.name}',
+                body: description.isNotEmpty
+                    ? description
+                    : 'An event you are interested in.',
+              ),
+            );
+          }
+          if (eventIsOpen(next)) {
+            controller.upsert(next);
+          } else {
+            controller.remove(next.id);
+          }
+        case 'scheduled_event.delete':
+          final id = asStringOrNull(data['id']);
+          if (id != null && id.isNotEmpty) controller.remove(id);
+        case 'scheduled_event.user_add' || 'scheduled_event.user_remove':
+          final eventId = asStringOrNull(data['event_id']);
+          final userId = asStringOrNull(data['user_id']);
+          if (eventId != null && eventId.isNotEmpty) {
+            controller.applyInterest(
+              eventId,
+              added: event.type == 'scheduled_event.user_add',
+              mine: userId == currentUserId,
+            );
+          }
+      }
     }),
   );
 
