@@ -100,16 +100,8 @@ class VoiceSession {
     return null;
   }
 
-  VideoTrack? _videoTrackOf(Participant? participant, TrackSource source) {
-    if (participant == null) return null;
-    for (final pub in participant.videoTrackPublications) {
-      if (pub.source == source) {
-        final track = pub.track;
-        if (track is VideoTrack) return track;
-      }
-    }
-    return null;
-  }
+  VideoTrack? _videoTrackOf(Participant? participant, TrackSource source) =>
+      activeVideoTrackOf(participant, source);
 
   /// User IDs (participant identities) currently speaking.
   Set<String> get speakingUserIds {
@@ -722,6 +714,14 @@ class VoiceSession {
         onTracksChanged?.call();
       })
       ..on<TrackUnsubscribedEvent>((_) => onTracksChanged?.call())
+      // A camera turned off and back on is muted/unmuted, not re-subscribed;
+      // without these the tile kept showing the avatar until something else
+      // changed.
+      ..on<TrackMutedEvent>((_) => onTracksChanged?.call())
+      ..on<TrackUnmutedEvent>((_) => onTracksChanged?.call())
+      ..on<TrackPublishedEvent>((_) => onTracksChanged?.call())
+      ..on<TrackUnpublishedEvent>((_) => onTracksChanged?.call())
+      ..on<TrackStreamStateUpdatedEvent>((_) => onTracksChanged?.call())
       ..on<LocalTrackPublishedEvent>((_) => onTracksChanged?.call())
       ..on<LocalTrackUnpublishedEvent>((_) => onTracksChanged?.call())
       ..on<ParticipantConnectedEvent>((_) => onTracksChanged?.call())
@@ -767,6 +767,21 @@ class VoiceSession {
       debugPrint('LiveKit teardown error: $e');
     }
   }
+}
+
+/// Picks the first live (unmuted) [VideoTrack] for [source] from
+/// [participant]'s video publications. A muted track (camera turned off) has
+/// no frames and returns null so the tile shows the avatar instead.
+@visibleForTesting
+VideoTrack? activeVideoTrackOf(Participant? participant, TrackSource source) {
+  if (participant == null) return null;
+  for (final pub in participant.videoTrackPublications) {
+    if (pub.source == source && !pub.muted) {
+      final track = pub.track;
+      if (track is VideoTrack) return track;
+    }
+  }
+  return null;
 }
 
 /// Keep the policy explicit on every initial connection and reconnect.

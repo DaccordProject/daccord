@@ -23,9 +23,88 @@ import 'package:bonfire/features/member/views/accord_member_avatar.dart';
 import 'package:bonfire/features/voice/views/voice_lobby.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:livekit_client/livekit_client.dart' show VideoTrack;
 import 'package:livekit_client/livekit_client.dart' as lk;
+import 'package:universal_platform/universal_platform.dart';
+import 'package:window_manager/window_manager.dart';
+
+/// Whether the voice view in the message pane fills the window. Full screen
+/// happens in place — the home screen hides everything around the view —
+/// rather than by pushing a second view: building a second set of video
+/// renderers (and tearing one down) crashes the Flutter engine on Windows.
+final voiceViewExpanded = ValueNotifier<bool>(false);
+
+bool _escapeHandlerRegistered = false;
+
+/// Expands the voice view to fill the window (and the screen, on desktop), or
+/// restores it.
+Future<void> setVoiceViewExpanded(bool expanded) async {
+  if (!expanded && _escapeHandlerRegistered) {
+    HardwareKeyboard.instance.removeHandler(_escapeExitsFullScreen);
+    _escapeHandlerRegistered = false;
+  }
+  if (voiceViewExpanded.value == expanded) return;
+  voiceViewExpanded.value = expanded;
+  // Esc leaves full screen wherever keyboard focus is.
+  if (expanded && !_escapeHandlerRegistered) {
+    HardwareKeyboard.instance.addHandler(_escapeExitsFullScreen);
+    _escapeHandlerRegistered = true;
+  }
+  if (_hasDesktopWindow) {
+    try {
+      await windowManager.setFullScreen(expanded);
+    } catch (e) {
+      debugPrint('Voice full screen failed: $e');
+    }
+  }
+}
+
+bool _escapeExitsFullScreen(KeyEvent event) {
+  if (!voiceViewExpanded.value) return false;
+  if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape) {
+    return false;
+  }
+  unawaited(setVoiceViewExpanded(false));
+  return true;
+}
+
+bool get _hasDesktopWindow =>
+    !kIsWeb &&
+    (UniversalPlatform.isWindows ||
+        UniversalPlatform.isLinux ||
+        UniversalPlatform.isMacOS);
+
+/// How many pushed full-screen voice views are open. While one is, any views
+/// under it (and the PiP) stop rendering video: flutter_webrtc on Windows
+/// crashes when one track feeds two renderers and one of them is torn down.
+final voiceFullScreenOpen = ValueNotifier<int>(0);
+
+class _FullScreenVoiceRoute extends MaterialPageRoute<void> {
+  _FullScreenVoiceRoute({required super.builder}) {
+    voiceFullScreenOpen.value += 1;
+  }
+
+  bool _released = false;
+
+  void release() {
+    if (_released) return;
+    _released = true;
+    // Deferred because [dispose] runs during widget tree teardown, when
+    // notifying listeners synchronously would call setState on a locked tree.
+    Future.microtask(() {
+      final next = voiceFullScreenOpen.value - 1;
+      voiceFullScreenOpen.value = next < 0 ? 0 : next;
+    });
+  }
+
+  @override
+  void dispose() {
+    release();
+    super.dispose();
+  }
+}
 
 /// Presents the voice channel full-screen as its own route, rendering
 /// [VoiceChannelView] in [VoiceChannelView.fullScreen] mode so its header
@@ -36,20 +115,24 @@ Future<void> showFullScreenVoice(
   required String? spaceId,
   required String? channelName,
 }) {
-  return Navigator.of(context).push(
-    MaterialPageRoute(
-      builder: (_) => Scaffold(
-        body: SafeArea(
-          child: VoiceChannelView(
-            channelId: channelId,
-            spaceId: spaceId,
-            channelName: channelName,
-            fullScreen: true,
-          ),
+  final route = _FullScreenVoiceRoute(
+    builder: (_) => Scaffold(
+      body: SafeArea(
+        child: VoiceChannelView(
+          channelId: channelId,
+          spaceId: spaceId,
+          channelName: channelName,
+          fullScreen: true,
         ),
       ),
     ),
   );
+  try {
+    return Navigator.of(context).push(route);
+  } catch (_) {
+    route.release();
+    rethrow;
+  }
 }
 
 /// The voice channel screen shown in the message pane: a header, the video
@@ -63,6 +146,7 @@ class VoiceChannelView extends ConsumerStatefulWidget {
     required this.spaceId,
     required this.channelName,
     this.fullScreen = false,
+    this.videoBuilder,
   });
 
   final String channelId;
@@ -74,12 +158,22 @@ class VoiceChannelView extends ConsumerStatefulWidget {
   /// button that pops the route.
   final bool fullScreen;
 
+  /// Overrides [lk.VideoTrackRenderer] in widget tests, where a native WebRTC
+  /// renderer plugin is unavailable.
+  @visibleForTesting
+  final Widget Function(VideoTrack track, bool isScreen)? videoBuilder;
+
   @override
   ConsumerState<VoiceChannelView> createState() => _VoiceChannelViewState();
 }
 
 class _VoiceChannelViewState extends ConsumerState<VoiceChannelView> {
   SpotlightKey? _spotlightKey;
+
+  /// One global key per video tile of this view, so a tile moving between the
+  /// grid and the spotlight is moved, not rebuilt: rebuilding tears down and
+  /// recreates its video renderer, which crashes the engine on Windows.
+  final _tileKeys = <String, GlobalKey>{};
 
   /// Whether the voice text-chat panel is open. Defaults open in full-screen and
   /// in the lobby, and closed for a call already in progress in the narrower
@@ -98,6 +192,16 @@ class _VoiceChannelViewState extends ConsumerState<VoiceChannelView> {
   }
 
   @override
+  void dispose() {
+    // Leaving the voice view (another channel, another space) ends full
+    // screen; scheduled because the home screen rebuilds on it.
+    if (!widget.fullScreen && voiceViewExpanded.value) {
+      Future.microtask(() => setVoiceViewExpanded(false));
+    }
+    super.dispose();
+  }
+
+  @override
   void didUpdateWidget(covariant VoiceChannelView oldWidget) {
     super.didUpdateWidget(oldWidget);
     // The message pane reuses one [VoiceChannelView] across channel switches, so
@@ -105,6 +209,7 @@ class _VoiceChannelViewState extends ConsumerState<VoiceChannelView> {
     if (oldWidget.channelId != widget.channelId) {
       _spotlightKey = null;
       _chatOpen = _defaultChatOpen();
+      _tileKeys.clear();
     }
   }
 
@@ -159,8 +264,11 @@ class _VoiceChannelViewState extends ConsumerState<VoiceChannelView> {
   Widget _body(bool connectedHere) {
     final primary = connectedHere
         ? _ConnectedBody(
+            tileKeys: _tileKeys,
             channelId: widget.channelId,
             spaceId: widget.spaceId,
+            fullScreen: widget.fullScreen,
+            videoBuilder: widget.videoBuilder,
             spotlightKey: _spotlightKey,
             onToggleSpotlight: (key) => setState(
               () => _spotlightKey = _spotlightKey == key ? null : key,
@@ -243,26 +351,41 @@ class _VoiceChannelViewState extends ConsumerState<VoiceChannelView> {
               color: _chatOpen ? colors.primary : colors.dirtyWhite,
             ),
           ),
-          IconButton(
-            tooltip: widget.fullScreen ? 'Exit full screen' : 'Full screen',
-            onPressed: () {
-              if (widget.fullScreen) {
-                Navigator.of(context).maybePop();
-              } else {
-                showFullScreenVoice(
-                  context,
-                  channelId: widget.channelId,
-                  spaceId: widget.spaceId,
-                  channelName: widget.channelName,
-                );
-              }
-            },
-            icon: Icon(
-              widget.fullScreen ? Icons.fullscreen_exit : Icons.fullscreen,
-              size: 20,
-              color: colors.dirtyWhite,
+          if (widget.fullScreen || _isDmCall)
+            IconButton(
+              tooltip: widget.fullScreen ? 'Exit full screen' : 'Full screen',
+              onPressed: () {
+                if (widget.fullScreen) {
+                  Navigator.of(context).maybePop();
+                } else {
+                  showFullScreenVoice(
+                    context,
+                    channelId: widget.channelId,
+                    spaceId: widget.spaceId,
+                    channelName: widget.channelName,
+                  );
+                }
+              },
+              icon: Icon(
+                widget.fullScreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                size: 20,
+                color: colors.dirtyWhite,
+              ),
+            )
+          else
+            ValueListenableBuilder<bool>(
+              valueListenable: voiceViewExpanded,
+              builder: (context, expanded, _) => IconButton(
+                key: const Key('voice-full-screen'),
+                tooltip: expanded ? 'Exit full screen (Esc)' : 'Full screen',
+                onPressed: () => unawaited(setVoiceViewExpanded(!expanded)),
+                icon: Icon(
+                  expanded ? Icons.fullscreen_exit : Icons.fullscreen,
+                  size: 20,
+                  color: colors.dirtyWhite,
+                ),
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -330,6 +453,8 @@ class _Tile {
   final bool isScreen;
   final bool muted;
 
+  String get tileKey => '$userId:$isScreen';
+
   /// Identifies this tile by `(userId, isScreen)` so spotlighting a user's
   /// screen share selects the screen tile rather than their camera/avatar tile.
   SpotlightKey get spotlightKey => (userId: userId, isScreen: isScreen);
@@ -338,11 +463,23 @@ class _Tile {
 /// The in-call body: the video grid (or spotlight + strip).
 class _ConnectedBody extends ConsumerWidget {
   const _ConnectedBody({
+    required this.tileKeys,
     required this.channelId,
     required this.spaceId,
     required this.spotlightKey,
     required this.onToggleSpotlight,
+    this.fullScreen = false,
+    this.videoBuilder,
   });
+
+  /// The owning view's tile keys (see `_VoiceChannelViewState._tileKeys`).
+  final Map<String, GlobalKey> tileKeys;
+
+  /// This is the pushed full-screen view, the one that keeps rendering video
+  /// while it is open (see [voiceFullScreenOpen]).
+  final bool fullScreen;
+
+  final Widget Function(VideoTrack track, bool isScreen)? videoBuilder;
 
   final String channelId;
   final String? spaceId;
@@ -391,7 +528,9 @@ class _ConnectedBody extends ConsumerWidget {
     }
 
     Widget tileWidget(_Tile t) => _VideoTile(
-      key: ValueKey('${t.userId}:${t.isScreen}'),
+      key: tileKeys.putIfAbsent(t.tileKey, GlobalKey.new),
+      fullScreen: fullScreen,
+      videoBuilder: videoBuilder,
       tile: t,
       speaking: speaking.contains(t.userId),
       spotlighted: spotlightKey == t.spotlightKey,
@@ -440,12 +579,13 @@ class _ConnectedBody extends ConsumerWidget {
         cdnUrl: cdnUrl,
         ensure: ensure,
       );
-      VideoTrack? camera;
-      if (vs.selfVideo && session != null) {
-        camera = isMe
-            ? session.localCameraTrack
-            : session.remoteCameraTrack(vs.userId);
-      }
+      // Follow LiveKit's tracks, not just the voice-state flags: a flag that
+      // lags (or never arrives) used to hide a live camera or screen share.
+      final VideoTrack? camera = session == null
+          ? null
+          : isMe
+          ? session.localCameraTrack
+          : session.remoteCameraTrack(vs.userId);
       tiles.add(
         _Tile(
           userId: vs.userId,
@@ -457,10 +597,12 @@ class _ConnectedBody extends ConsumerWidget {
           muted: vs.selfMute || vs.selfDeaf,
         ),
       );
-      if (vs.selfStream && session != null) {
-        final screen = isMe
-            ? session.localScreenTrack
-            : session.remoteScreenTrack(vs.userId);
+      final VideoTrack? screen = session == null
+          ? null
+          : isMe
+          ? session.localScreenTrack
+          : session.remoteScreenTrack(vs.userId);
+      if (screen != null || (vs.selfStream && session != null)) {
         tiles.add(
           _Tile(
             userId: vs.userId,
@@ -564,8 +706,12 @@ class _VideoTile extends StatelessWidget {
     required this.speaking,
     required this.spotlighted,
     required this.onDoubleTap,
+    this.fullScreen = false,
+    this.videoBuilder,
   });
 
+  final bool fullScreen;
+  final Widget Function(VideoTrack track, bool isScreen)? videoBuilder;
   final _Tile tile;
   final bool speaking;
   final bool spotlighted;
@@ -576,6 +722,7 @@ class _VideoTile extends StatelessWidget {
     final colors = BonfireThemeExtension.of(context);
     final initial = accordInitial(tile.name);
     return GestureDetector(
+      key: ValueKey(tile.tileKey),
       onDoubleTap: onDoubleTap,
       child: Container(
         clipBehavior: Clip.antiAlias,
@@ -592,11 +739,18 @@ class _VideoTile extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             if (tile.track != null)
-              lk.VideoTrackRenderer(
-                tile.track!,
-                fit: tile.isScreen
-                    ? lk.VideoViewFit.contain
-                    : lk.VideoViewFit.cover,
+              ValueListenableBuilder<int>(
+                valueListenable: voiceFullScreenOpen,
+                builder: (context, openFullScreen, _) =>
+                    fullScreen || openFullScreen == 0
+                    ? videoBuilder?.call(tile.track!, tile.isScreen) ??
+                          lk.VideoTrackRenderer(
+                            tile.track!,
+                            fit: tile.isScreen
+                                ? lk.VideoViewFit.contain
+                                : lk.VideoViewFit.cover,
+                          )
+                    : const Center(child: Icon(Icons.fullscreen, size: 32)),
               )
             else
               Center(
