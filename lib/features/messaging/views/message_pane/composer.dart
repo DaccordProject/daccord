@@ -58,6 +58,10 @@ class _ComposerState extends ConsumerState<_Composer> {
   /// Files the user has attached but not yet sent.
   final List<PendingAttachment> _attachments = [];
 
+  /// True while a voice message is being recorded: the recorder replaces the
+  /// text field and its buttons.
+  bool _recordingVoice = false;
+
   /// True while a file drag is hovering the composer, which swaps the hint for
   /// a drop prompt and outlines the box.
   bool _dragging = false;
@@ -86,6 +90,17 @@ class _ComposerState extends ConsumerState<_Composer> {
   /// The mention popup row ↑/↓ have moved to; back to the top on every new
   /// query.
   int _mentionIndex = 0;
+
+  /// The `/name` being typed, or null when the command popup is hidden.
+  String? _slashQuery;
+
+  /// The command popup row ↑/↓ have moved to; back to the top on every new
+  /// query.
+  int _slashIndex = 0;
+
+  /// The slash command picked from the popup, whose options are being filled
+  /// in; null in plain message mode.
+  AccordCommand? _command;
 
   /// Captured once so `dispose()` can persist the draft without touching `ref`,
   /// which Riverpod tears down before `dispose()` runs. Safe because
@@ -125,6 +140,10 @@ class _ComposerState extends ConsumerState<_Composer> {
     // Escape; Enter used to send the half-typed `@idr` instead.
     if (_mention != null && widget.spaceId != null) {
       final result = _onMentionKey(event, mods);
+      if (result != null) return result;
+    }
+    if (_slashQuery != null && _command == null && widget.spaceId != null) {
+      final result = _onSlashKey(event, mods);
       if (result != null) return result;
     }
     if (event is KeyDownEvent && key == LogicalKeyboardKey.escape) {
@@ -218,6 +237,44 @@ class _ComposerState extends ConsumerState<_Composer> {
     }
     if (event is KeyDownEvent) _pickMention(entries[index].handle);
     return KeyEventResult.handled;
+  }
+
+  /// Keyboard for the slash command popup: ↑/↓ move the highlight, Tab picks
+  /// the highlighted command, Escape closes it. Enter picks when moved off the
+  /// first row; on the first row it falls through to `_send` -> `_sendAsCommand`
+  /// so `/skip` runs straight away and Linux keeps its native-input barrier.
+  KeyEventResult? _onSlashKey(KeyEvent event, HardwareKeyboard mods) {
+    final key = event.logicalKey;
+    final isEnter = isPlainEnter(event, mods);
+    final isTab = key == LogicalKeyboardKey.tab;
+    final isUp = key == LogicalKeyboardKey.arrowUp;
+    final isDown = key == LogicalKeyboardKey.arrowDown;
+    final isEscape = key == LogicalKeyboardKey.escape;
+    if (!(isEnter || isTab || isUp || isDown || isEscape)) return null;
+    if (isEscape) {
+      if (event is KeyDownEvent) setState(() => _slashQuery = null);
+      return KeyEventResult.handled;
+    }
+    final spaceId = widget.spaceId;
+    final query = _slashQuery;
+    if (spaceId == null || query == null) return null;
+    final commands =
+        ref.read(spaceCommandsControllerProvider(_serverKey, spaceId)) ??
+        const <AccordCommand>[];
+    final matches = matchCommands(commands, query);
+    if (matches.isEmpty) return null;
+    final index = _slashIndex.clamp(0, matches.length - 1);
+    if (isUp || isDown) {
+      setState(
+        () => _slashIndex = (index + (isDown ? 1 : -1)) % matches.length,
+      );
+      return KeyEventResult.handled;
+    }
+    if (isTab || (isEnter && index > 0)) {
+      if (event is KeyDownEvent) _pickCommand(matches[index]);
+      return KeyEventResult.handled;
+    }
+    return null;
   }
 
   /// The popup's current candidates, in the order it shows them.
@@ -388,11 +445,17 @@ class _ComposerState extends ConsumerState<_Composer> {
           .draftFor(nextServerKey, widget.channelId);
       _serverKey = nextServerKey;
       _lastTypingSent = null;
+      _slashQuery = null;
+      _slashIndex = 0;
+      _command = null;
       // The cooldown was this channel's (or this account's); a rebuild is
       // already underway, so no setState.
       _cooldownTicker?.cancel();
       _cooldownTicker = null;
       _cooldown = null;
+      // A recording in progress belonged to the old channel: dropping the
+      // recorder from the tree discards it rather than sending it here.
+      _recordingVoice = false;
     } else if (widget.slowmodeSeconds == 0 &&
         oldWidget.slowmodeSeconds > 0 &&
         _cooldown?.kind == SendCooldownKind.slowmode) {
@@ -455,6 +518,7 @@ class _ComposerState extends ConsumerState<_Composer> {
 
   void _onChanged(String value) {
     _updateMentionState(value);
+    _updateSlashState(value);
     if (value.trim().isEmpty) return;
     final now = DateTime.now();
     if (_lastTypingSent != null &&
@@ -476,6 +540,115 @@ class _ComposerState extends ConsumerState<_Composer> {
       if (mention?.query != _mention?.query) _mentionIndex = 0;
       _mention = mention;
     });
+  }
+
+  /// Shows, updates or hides the slash command popup.
+  void _updateSlashState(String text) {
+    final query = widget.spaceId == null ? null : slashQuery(text);
+    if (query == _slashQuery) return;
+    setState(() {
+      _slashIndex = 0;
+      _slashQuery = query;
+    });
+  }
+
+  /// Switches the box to filling in [command]'s options.
+  void _pickCommand(AccordCommand command) {
+    _controller.clear();
+    _saveDraft(widget.channelId, '');
+    setState(() {
+      _slashQuery = null;
+      _slashIndex = 0;
+      _mention = null;
+      _command = command;
+    });
+  }
+
+  void _cancelCommand() {
+    setState(() => _command = null);
+    _focusNode.requestFocus();
+  }
+
+  /// Runs [command] with [options]; resolves to the reason it failed, or
+  /// null. The bot's answer arrives as a message; until it does, the box says
+  /// the command is on its way.
+  Future<String?> _runCommand(
+    AccordCommand command,
+    List<Map<String, dynamic>> options,
+  ) async {
+    final client = ref.accordClient;
+    if (client == null) return 'Not connected.';
+    final result = await client.interactions.runCommand(
+      channelId: widget.channelId,
+      commandId: command.id,
+      options: options,
+    );
+    final data = result.data;
+    final id = result.ok && data is Map ? data['id'] as String? : null;
+    if (id == null) {
+      return result.errorMessageOr('Could not run /${command.name}');
+    }
+    ref
+        .read(interactionTrackerProvider.notifier)
+        .started(
+          PendingInteraction(
+            id: id,
+            channelId: widget.channelId,
+            serverKey: _serverKey,
+            commandName: command.name,
+          ),
+        );
+    if (mounted && identical(_command, command)) {
+      setState(() => _command = null);
+      _focusNode.requestFocus();
+    }
+    return null;
+  }
+
+  /// `/name text` typed in full: runs the command when the text fills it,
+  /// opens its form when it needs more, or picks the top match of a partial
+  /// `/na`. Returns whether [text] was handled as a command. Decides
+  /// synchronously, so the box is cleared in the same turn as a plain send
+  /// (the Linux send barrier relies on it).
+  bool _sendAsCommand(String text) {
+    final spaceId = widget.spaceId;
+    if (spaceId == null || !text.startsWith('/') || _attachments.isNotEmpty) {
+      return false;
+    }
+    final commands =
+        ref.read(spaceCommandsControllerProvider(_serverKey, spaceId)) ??
+        const <AccordCommand>[];
+    if (commands.isEmpty) return false;
+    final quick = parseQuickCommand(text, commands);
+    if (quick != null) {
+      _controller.clear();
+      _saveDraft(widget.channelId, '');
+      setState(() {
+        _slashQuery = null;
+        _slashIndex = 0;
+      });
+      unawaited(
+        _runCommand(quick.command, quick.options).then((error) {
+          if (error == null || !mounted) return;
+          if (_controller.text.isEmpty) _controller.text = text;
+          setState(() => _error = error);
+        }),
+      );
+      return true;
+    }
+    final typedName = RegExp(
+      r'^/(\S+)',
+    ).firstMatch(text)?.group(1)?.toLowerCase();
+    final exact = commands
+        .where((c) => c.name.toLowerCase() == typedName)
+        .firstOrNull;
+    final query = slashQuery(text);
+    final pick =
+        exact ??
+        (query == null ? null : matchCommands(commands, query).firstOrNull);
+    if (pick == null) return false;
+    _pickCommand(pick);
+    return true;
   }
 
   /// Replaces the active `@query` with `@handle ` and dismisses the popup.
@@ -559,8 +732,58 @@ class _ComposerState extends ConsumerState<_Composer> {
     });
   }
 
+  void _startVoiceMessage() {
+    setState(() {
+      _recordingVoice = true;
+      _error = null;
+    });
+  }
+
+  /// A finished voice message is sent straight away, like any attachment.
+  void _onVoiceMessageRecorded(PendingAttachment file) {
+    if (!mounted) return;
+    setState(() => _recordingVoice = false);
+    _addFiles([file]);
+    if (_attachments.contains(file)) unawaited(_send());
+  }
+
+  void _onVoiceMessageClosed(String? error) {
+    if (!mounted) return;
+    setState(() {
+      _recordingVoice = false;
+      _error = error;
+    });
+  }
+
   void _removeAttachment(PendingAttachment file) {
     setState(() => _attachments.remove(file));
+  }
+
+  void _createPoll() {
+    final client = ref.accordClient;
+    if (client == null) return;
+    final controller = ref.read(
+      accordMessagesControllerProvider(
+        ref.readActiveServerKey() ?? '',
+        widget.channelId,
+      ).notifier,
+    );
+    showCreatePollDialog(
+      context,
+      create:
+          ({
+            required question,
+            required answers,
+            required allowMultiselect,
+            required durationHours,
+          }) => controller.createPoll(
+            client,
+            question: question,
+            answers: answers,
+            allowMultiselect: allowMultiselect,
+            durationHours: durationHours,
+          ),
+    );
   }
 
   Future<void> _pickEmoji() async {
@@ -656,6 +879,7 @@ class _ComposerState extends ConsumerState<_Composer> {
         ? applyEmoticons(raw)
         : raw;
     if ((text.trim().isEmpty && _attachments.isEmpty) || _sending) return;
+    if (_sendAsCommand(raw)) return;
     // Enter/Send during a cooldown does nothing; the countdown says why.
     if (_sendBlocked) return;
 
@@ -741,6 +965,19 @@ class _ComposerState extends ConsumerState<_Composer> {
   @override
   Widget build(BuildContext context) {
     final colors = BonfireThemeExtension.of(context);
+    // Avoid contending with LiveKit's active mic/audio session: disable
+    // starting a voice recording mid-call, and discard one if a call connects.
+    final inVoiceCall = ref.watch(
+      voiceControllerProvider.select((v) => v.isConnected),
+    );
+    ref.listen(voiceControllerProvider.select((v) => v.isConnected), (
+      _,
+      connected,
+    ) {
+      if (connected && _recordingVoice) {
+        setState(() => _recordingVoice = false);
+      }
+    });
     // Watched, not read: the limits arrive a round-trip after connect, and the
     // attach button's enabled state depends on the count limit.
     final limits = ref.watch(serverLimitsControllerProvider);
@@ -760,6 +997,12 @@ class _ComposerState extends ConsumerState<_Composer> {
       cooldown: cooldown,
       now: now,
       hasAttachments: _attachments.isNotEmpty,
+    );
+    // A voice message is an upload, so an upload budget holds it back too.
+    final voiceBlocked = sendBlockedByCooldown(
+      cooldown: cooldown,
+      now: now,
+      hasAttachments: true,
     );
     // Configured capacity, shown as guidance beside the per-message limits;
     // only the server knows what's left this minute.
@@ -781,7 +1024,7 @@ class _ComposerState extends ConsumerState<_Composer> {
     // while a dialog/sheet (emoji picker, lightbox, …) is on top of the pane.
     final onTop = ModalRoute.of(context)?.isCurrent ?? true;
     return DropTarget(
-      enable: !_sending && onTop,
+      enable: !_sending && !_recordingVoice && onTop,
       onDragEntered: (_) => setState(() => _dragging = true),
       onDragExited: (_) => setState(() => _dragging = false),
       onDragDone: _onDrop,
@@ -911,93 +1154,170 @@ class _ComposerState extends ConsumerState<_Composer> {
                   onPick: _pickMention,
                   highlighted: _mentionIndex,
                 ),
-              Row(
-                children: [
-                  IconButton(
-                    tooltip: atAttachmentLimit
-                        ? 'Attachment limit reached '
-                              '(${limits.maxAttachmentsPerMessage} per message)'
-                        : [
-                            'Attach files '
-                                '(${attachmentLimitsHint(maxBytes: limits.maxAttachmentBytes, maxCount: limits.maxAttachmentsPerMessage)})',
-                            if (budgetHint != null) budgetHint,
-                          ].join('\n'),
-                    onPressed: _sending || atAttachmentLimit
-                        ? null
-                        : _pickFiles,
-                    icon: Icon(
-                      Icons.add_circle_outline,
-                      size: 20,
-                      color: atAttachmentLimit
-                          ? colors.gray
-                          : colors.dirtyWhite,
-                    ),
-                  ),
-                  Expanded(
-                    child: TextField(
-                      controller: _controller,
-                      focusNode: _focusNode,
-                      // Deliberately never disabled while sending: a disabled
-                      // TextField gives up focus (and the mobile keyboard) for
-                      // the whole round-trip. The buttons below and the guard
-                      // in _send() are what stop a double-send.
-                      minLines: 1,
-                      maxLines: 6,
-                      textInputAction: composerUsesNativeNewlines
-                          ? TextInputAction.newline
-                          : TextInputAction.send,
-                      onChanged: _onChanged,
-                      onSubmitted: (_) => _onSubmitted(),
-                      style: Theme.of(context).textTheme.bodyLarge,
-                      decoration: InputDecoration(
-                        isDense: true,
-                        border: InputBorder.none,
-                        hintText: hint,
-                        hintStyle: Theme.of(
-                          context,
-                        ).textTheme.bodyLarge!.copyWith(color: colors.gray),
+              if (_slashQuery != null &&
+                  _command == null &&
+                  widget.spaceId != null)
+                CommandPopup(
+                  serverKey: _serverKey,
+                  spaceId: widget.spaceId!,
+                  query: _slashQuery!,
+                  onPick: _pickCommand,
+                  highlighted: _slashIndex,
+                ),
+              InteractionStatusLine(
+                channelId: widget.channelId,
+                serverKey: _serverKey,
+              ),
+              if (_command != null && widget.spaceId != null)
+                CommandForm(
+                  key: ValueKey('command-form-${_command!.id}'),
+                  serverKey: _serverKey,
+                  spaceId: widget.spaceId!,
+                  command: _command!,
+                  onRun: (options) => _runCommand(_command!, options),
+                  onCancel: _cancelCommand,
+                )
+              else if (_recordingVoice)
+                VoiceMessageRecorder(
+                  onRecorded: _onVoiceMessageRecorded,
+                  onClosed: _onVoiceMessageClosed,
+                )
+              else
+                Row(
+                  children: [
+                    IconButton(
+                      tooltip: atAttachmentLimit
+                          ? 'Attachment limit reached '
+                                '(${limits.maxAttachmentsPerMessage} per message)'
+                          : [
+                              'Attach files '
+                                  '(${attachmentLimitsHint(maxBytes: limits.maxAttachmentBytes, maxCount: limits.maxAttachmentsPerMessage)})',
+                              if (budgetHint != null) budgetHint,
+                            ].join('\n'),
+                      onPressed: _sending || atAttachmentLimit
+                          ? null
+                          : _pickFiles,
+                      icon: Icon(
+                        Icons.add_circle_outline,
+                        size: 20,
+                        color: atAttachmentLimit
+                            ? colors.gray
+                            : colors.dirtyWhite,
                       ),
                     ),
-                  ),
-                  IconButton(
-                    tooltip: 'Emoji',
-                    onPressed: _sending ? null : _pickEmoji,
-                    icon: Icon(
-                      Icons.emoji_emotions_outlined,
-                      size: 20,
-                      color: colors.dirtyWhite,
-                    ),
-                  ),
-                  if (widget.spaceId != null)
-                    Builder(
-                      builder: (buttonContext) => IconButton(
-                        key: const Key('sticker-pick'),
-                        tooltip: sendBlocked && cooldown != null
-                            ? sendCooldownLabel(cooldown, now)
-                            : 'Stickers',
-                        onPressed: _sending || sendBlocked
+                    if (widget.spaceId != null)
+                      IconButton(
+                        key: const Key('poll-create'),
+                        tooltip: 'Create a poll',
+                        visualDensity: shouldUseDesktopLayout(context)
                             ? null
-                            : () => _pickSticker(buttonContext),
+                            : VisualDensity.compact,
+                        onPressed: _sending || sendBlocked ? null : _createPoll,
                         icon: Icon(
-                          Icons.sticky_note_2_outlined,
+                          Icons.poll_outlined,
                           size: 20,
                           color: sendBlocked ? colors.gray : colors.dirtyWhite,
                         ),
                       ),
+                    Expanded(
+                      child: TextField(
+                        controller: _controller,
+                        focusNode: _focusNode,
+                        // Deliberately never disabled while sending: a disabled
+                        // TextField gives up focus (and the mobile keyboard) for
+                        // the whole round-trip. The buttons below and the guard
+                        // in _send() are what stop a double-send.
+                        minLines: 1,
+                        maxLines: 6,
+                        textInputAction: composerUsesNativeNewlines
+                            ? TextInputAction.newline
+                            : TextInputAction.send,
+                        onChanged: _onChanged,
+                        onSubmitted: (_) => _onSubmitted(),
+                        style: Theme.of(context).textTheme.bodyLarge,
+                        decoration: InputDecoration(
+                          isDense: true,
+                          border: InputBorder.none,
+                          hintText: hint,
+                          hintStyle: Theme.of(
+                            context,
+                          ).textTheme.bodyLarge!.copyWith(color: colors.gray),
+                        ),
+                      ),
                     ),
-                  IconButton(
-                    tooltip: sendBlocked && cooldown != null
-                        ? sendCooldownLabel(cooldown, now)
-                        : 'Send',
-                    onPressed: _sending || sendBlocked ? null : _send,
-                    icon: Icon(
-                      Icons.send,
-                      size: 20,
-                      color: sendBlocked ? colors.gray : colors.dirtyWhite,
+                    IconButton(
+                      tooltip: 'Emoji',
+                      onPressed: _sending ? null : _pickEmoji,
+                      icon: Icon(
+                        Icons.emoji_emotions_outlined,
+                        size: 20,
+                        color: colors.dirtyWhite,
+                      ),
                     ),
-                  ),
-                ],
-              ),
+                    if (widget.spaceId != null)
+                      Builder(
+                        builder: (buttonContext) => IconButton(
+                          key: const Key('sticker-pick'),
+                          tooltip: sendBlocked && cooldown != null
+                              ? sendCooldownLabel(cooldown, now)
+                              : 'Stickers',
+                          onPressed: _sending || sendBlocked
+                              ? null
+                              : () => _pickSticker(buttonContext),
+                          icon: Icon(
+                            Icons.sticky_note_2_outlined,
+                            size: 20,
+                            color: sendBlocked
+                                ? colors.gray
+                                : colors.dirtyWhite,
+                          ),
+                        ),
+                      ),
+                    ValueListenableBuilder(
+                      valueListenable: _controller,
+                      builder: (context, value, _) {
+                        // Nothing typed or attached: the send slot records a
+                        // voice message instead.
+                        if (value.text.trim().isEmpty && _attachments.isEmpty) {
+                          final voiceDisabled =
+                              _sending || voiceBlocked || inVoiceCall;
+                          final voiceTooltip = inVoiceCall
+                              ? 'Leave the voice call to record a voice message'
+                              : voiceBlocked && cooldown != null
+                              ? sendCooldownLabel(cooldown, now)
+                              : 'Record a voice message';
+                          return IconButton(
+                            key: const Key('voice-message-record'),
+                            tooltip: voiceTooltip,
+                            onPressed: voiceDisabled
+                                ? null
+                                : _startVoiceMessage,
+                            icon: Icon(
+                              Icons.mic_none,
+                              size: 20,
+                              color: voiceDisabled
+                                  ? colors.gray
+                                  : colors.dirtyWhite,
+                            ),
+                          );
+                        }
+                        return IconButton(
+                          tooltip: sendBlocked && cooldown != null
+                              ? sendCooldownLabel(cooldown, now)
+                              : 'Send',
+                          onPressed: _sending || sendBlocked ? null : _send,
+                          icon: Icon(
+                            Icons.send,
+                            size: 20,
+                            color: sendBlocked
+                                ? colors.gray
+                                : colors.dirtyWhite,
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
             ],
           ),
         ),
