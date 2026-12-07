@@ -9,6 +9,7 @@ import 'package:bonfire/features/server/controllers/server_limits.dart';
 import 'package:bonfire/features/server/models/accord_server.dart';
 import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:bonfire/features/settings/models/accord_settings.dart';
+import 'package:bonfire/features/voice/controllers/voice.dart';
 import 'package:bonfire/theme/app_theme.dart';
 import 'package:bonfire/shared/models/server_entity_key.dart';
 import 'package:file_picker/file_picker.dart';
@@ -88,11 +89,21 @@ class _FakeFilePicker extends FilePicker {
 PlatformFile _file(String name, {int bytes = 16}) =>
     PlatformFile(name: name, size: bytes, bytes: Uint8List(bytes));
 
+class _ConnectedVoiceController extends VoiceController {
+  @override
+  VoiceConnection build() => const VoiceConnection(
+    channelId: 'v1',
+    spaceId: 's1',
+    serverKey: 'u1@https://accord.example.test',
+  );
+}
+
 class _Harness {
   _Harness({
     Map<String, Object?>? settings,
     this.sendStatus = 200,
     this.sendResponse,
+    bool inVoiceCall = false,
   }) {
     final responder = MockClient((request) async {
       final path = request.url.path;
@@ -150,6 +161,8 @@ class _Harness {
           ),
         ),
         settingsControllerProvider.overrideWith(_FakeSettingsController.new),
+        if (inVoiceCall)
+          voiceControllerProvider.overrideWith(_ConnectedVoiceController.new),
       ],
     );
   }
@@ -187,11 +200,13 @@ Future<_Harness> _pump(
   Map<String, Object?>? settings,
   int sendStatus = 200,
   http.Response? sendResponse,
+  bool inVoiceCall = false,
 }) async {
   final harness = _Harness(
     settings: settings,
     sendStatus: sendStatus,
     sendResponse: sendResponse,
+    inVoiceCall: inVoiceCall,
   );
   addTearDown(harness.dispose);
   await tester.pumpWidget(harness.app);
@@ -418,10 +433,17 @@ void main() {
       );
 
       // Dropping the file frees text sends: this channel has no slowmode, so
-      // only uploads were ever held back.
+      // only uploads were ever held back. With nothing typed the slot offers a
+      // voice message, which is an upload too and stays held back.
       await tester.tap(find.byIcon(Icons.close).last);
       await _tick(tester);
       expect(_visibleText('song.mp3'), findsNothing);
+      final record = tester.widget<IconButton>(
+        find.byKey(const Key('voice-message-record')),
+      );
+      expect(record.onPressed, isNull);
+      await tester.enterText(find.byType(TextField).last, 'text still flows');
+      await tester.pump();
       expect(sendButton().onPressed, isNotNull);
     },
   );
@@ -483,5 +505,63 @@ void main() {
     // A small file still attaches on the fallback limits.
     expect(_visibleText('small.png'), findsOneWidget);
     expect(_visibleText('the limit is'), findsNothing);
+  });
+
+  testWidgets('an empty composer offers a voice message instead of Send', (
+    tester,
+  ) async {
+    FilePicker.platform = _FakeFilePicker(() async => null);
+    await _pump(tester);
+
+    expect(find.byKey(const Key('voice-message-record')), findsOneWidget);
+    expect(find.byTooltip('Send'), findsNothing);
+
+    await tester.enterText(find.byType(TextField).last, 'hello');
+    await tester.pump();
+    expect(find.byKey(const Key('voice-message-record')), findsNothing);
+    expect(find.byTooltip('Send'), findsOneWidget);
+  });
+
+  testWidgets('a denied microphone closes the recorder with the reason', (
+    tester,
+  ) async {
+    const channel = MethodChannel('com.llfbandit.record/messages');
+    final calls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      calls.add(call.method);
+      return call.method == 'hasPermission' ? false : null;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+    FilePicker.platform = _FakeFilePicker(() async => null);
+    await _pump(tester);
+
+    await tester.tap(find.byKey(const Key('voice-message-record')));
+    await _tick(tester);
+
+    expect(calls, contains('hasPermission'));
+    expect(calls, isNot(contains('start')));
+    expect(find.byKey(const Key('voice-message-recorder')), findsNothing);
+    expect(_visibleText('Microphone access is unavailable'), findsOneWidget);
+    expect(find.byKey(const Key('voice-message-record')), findsOneWidget);
+  });
+
+  testWidgets('disables voice message recording while in a voice call', (
+    tester,
+  ) async {
+    FilePicker.platform = _FakeFilePicker(() async => null);
+    await _pump(tester, inVoiceCall: true);
+
+    final record = tester.widget<IconButton>(
+      find.byKey(const Key('voice-message-record')),
+    );
+    expect(record.onPressed, isNull);
+    expect(record.tooltip, 'Leave the voice call to record a voice message');
   });
 }

@@ -14,7 +14,7 @@ const double maxEffectiveTextScale = 2.0;
 /// `MaterialApp.builder`:
 ///
 /// 1. the accessibility overrides (UI scale composed with the platform text
-///    scale, reduced motion), so they apply to every route;
+///    scale, reduced motion, colour saturation), so they apply to every route;
 /// 2. the device-profile PIN gate, which replaces the Navigator with the lock
 ///    screen until the active profile is unlocked;
 /// 3. the incoming-call banner host, above every route so a ring stays
@@ -31,6 +31,7 @@ Widget buildAppShell(
   Widget? child, {
   required double uiScale,
   required bool reducedMotion,
+  double uiSaturation = 1.0,
 }) {
   // Compose with the platform text scale (iOS Dynamic Type, Android font
   // size) rather than replacing it.
@@ -47,9 +48,44 @@ Widget buildAppShell(
     // The gate wraps the banner host too: a locked profile shows neither the
     // app nor who is calling it.
     child: ProfileGate(
-      child: withIncomingCallOverlay(
-        withDeviceApprovalPrompts(withExperienceTurns(child)),
+      child: withSaturation(
+        uiSaturation,
+        withIncomingCallOverlay(
+          withDeviceApprovalPrompts(withExperienceTurns(child)),
+        ),
       ),
     ),
   );
+}
+
+/// Desaturates [child] to [saturation] (1.0 = untouched) — the Accessibility
+/// setting for people who find the full-colour UI hard on the eyes.
+Widget withSaturation(double saturation, Widget child) {
+  final s = saturation.clamp(0.0, 1.0);
+  if (s >= 0.999) return child;
+  // Luminance weights (Rec. 709), matching the CSS `saturate()` filter.
+  const lr = 0.213, lg = 0.715, lb = 0.072;
+  final matrix = <double>[
+    lr + (1 - lr) * s,
+    lg - lg * s,
+    lb - lb * s,
+    0,
+    0,
+    lr - lr * s,
+    lg + (1 - lg) * s,
+    lb - lb * s,
+    0,
+    0,
+    lr - lr * s,
+    lg - lg * s,
+    lb + (1 - lb) * s,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+  ];
+  return ColorFiltered(colorFilter: ColorFilter.matrix(matrix), child: child);
 }
