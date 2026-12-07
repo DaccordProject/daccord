@@ -26,7 +26,11 @@ const _selfId = 'u1';
 const _themId = 'u2';
 
 class _Harness {
-  _Harness({this.directReportStatus = 200, this.failedBlocks = 0}) {
+  _Harness({
+    this.directReportStatus = 200,
+    this.directReportJsonError,
+    this.failedBlocks = 0,
+  }) {
     final responder = MockClient((request) async {
       final path = request.url.path;
       requests.add('${request.method} $path');
@@ -41,11 +45,15 @@ class _Harness {
       if (path.endsWith('/reports')) {
         final direct = !path.contains('/spaces/');
         if (direct && directReportStatus != 200) {
-          return http.Response(
-            jsonEncode({'message': 'not found'}),
-            directReportStatus,
-            headers: {'content-type': 'application/json'},
-          );
+          if (directReportJsonError != null) {
+            return http.Response(
+              jsonEncode({'error': directReportJsonError}),
+              directReportStatus,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          // Unmatched route on a server without /reports returns a plain 404.
+          return http.Response('', directReportStatus);
         }
         return _json({
           'data': {'id': 'r1', 'status': 'pending'},
@@ -97,8 +105,10 @@ class _Harness {
   );
 
   /// Status the account-level `POST /reports` answers with. 404 stands for a
-  /// server that only implements space-scoped reports.
+  /// server that only implements space-scoped reports (unless
+  /// [directReportJsonError] is provided).
   final int directReportStatus;
+  final Map<String, dynamic>? directReportJsonError;
 
   /// How many block attempts fail before one is allowed to succeed.
   final int failedBlocks;
@@ -188,6 +198,13 @@ void main() {
     await _openAndSubmit(tester);
 
     expect(find.text('Report submitted'), findsNothing);
+    expect(find.text('Report not sent'), findsOneWidget);
+    expect(find.byIcon(Icons.check_circle), findsNothing);
+    expect(find.byIcon(Icons.info_outline), findsOneWidget);
+    expect(
+      find.textContaining('Your report could not be sent'),
+      findsOneWidget,
+    );
     expect(find.textContaining('Moderators will review it'), findsNothing);
     expect(find.textContaining('is now hidden for you'), findsOneWidget);
     expect(find.textContaining('account is blocked'), findsOneWidget);
@@ -195,6 +212,39 @@ void main() {
       harness.container.read(hiddenMessagesControllerProvider),
       contains('m1'),
     );
+  });
+
+  testWidgets('a JSON 404 on direct report is treated as a real error', (
+    tester,
+  ) async {
+    final harness = _Harness(
+      directReportStatus: 404,
+      directReportJsonError: {
+        'code': 'unknown_channel',
+        'message': 'Channel not found',
+      },
+    );
+    addTearDown(harness.dispose);
+    await tester.pumpWidget(harness.app());
+    await _openAndSubmit(tester);
+
+    expect(find.textContaining('Channel not found'), findsOneWidget);
+    expect(find.text('Report not sent'), findsNothing);
+    expect(find.text('Submit report'), findsOneWidget);
+  });
+
+  testWidgets('description field enforces the 4000-character server limit', (
+    tester,
+  ) async {
+    final harness = _Harness();
+    addTearDown(harness.dispose);
+    await tester.pumpWidget(harness.app(spaceId: 's1'));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.maxLength, maxReportDescriptionLength);
+    expect(field.maxLength, 4000);
   });
 
   testWidgets('a failed block after a delivered report says only that', (

@@ -52,6 +52,10 @@ class _BanListState extends ConsumerState<_BanList>
         .toList();
   }
 
+  /// Selected bans currently visible under the active search filter.
+  List<_Ban> get _visibleSelected =>
+      _filtered.where((b) => _selected.contains(b.userId)).toList();
+
   AccordClient? get _client => ref.accordClient;
 
   @override
@@ -95,36 +99,37 @@ class _BanListState extends ConsumerState<_BanList>
       items?.removeWhere((b) => b.userId == ban.userId);
       _selected.remove(ban.userId);
       loading = false;
+      error = null;
     });
   }
 
   Future<void> _bulkUnban() async {
     final client = _client;
-    if (client == null || _selected.isEmpty) return;
-    final ids = _selected.toList();
+    final targets = _visibleSelected;
+    if (client == null || targets.isEmpty) return;
     final ok = await showConfirmDialog(
       context,
       title: 'Unban members?',
-      message: 'Allow ${ids.length} member(s) back into the space?',
+      message: 'Allow ${targets.length} member(s) back into the space?',
       confirmLabel: 'Unban',
     );
     if (ok != true || !mounted) return;
     setState(() => loading = true);
     final failed = <String>[];
-    for (final id in ids) {
-      final result = await client.bans.remove(widget.spaceId, id);
+    final succeeded = <String>{};
+    for (final target in targets) {
+      final result = await client.bans.remove(widget.spaceId, target.userId);
       if (result.ok) {
-        items?.removeWhere((b) => b.userId == id);
+        items?.removeWhere((b) => b.userId == target.userId);
+        succeeded.add(target.userId);
       } else {
-        failed.add(id);
+        failed.add(target.userId);
       }
     }
     if (!mounted) return;
     setState(() {
       loading = false;
-      _selected
-        ..clear()
-        ..addAll(failed);
+      _selected.removeAll(succeeded);
       error = failed.isEmpty ? null : 'Failed to unban ${failed.length}';
     });
   }
@@ -160,6 +165,7 @@ class _BanListState extends ConsumerState<_BanList>
       }
     }
 
+    final visibleSelected = _visibleSelected;
     return Dialog(
       child: ConstrainedBox(
         constraints: dialogConstraints(context, maxWidth: 480, maxHeight: 560),
@@ -198,25 +204,37 @@ class _BanListState extends ConsumerState<_BanList>
                   ),
                   onChanged: (v) => setState(() => _query = v),
                 ),
-              if (_selected.isNotEmpty) ...[
+              if (visibleSelected.isNotEmpty) ...[
                 const SizedBox(height: 8),
-                Row(
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 4,
                   children: [
                     Text(
-                      '${_selected.length} selected',
+                      '${visibleSelected.length} selected',
                       style: theme.textTheme.bodySmall,
                     ),
-                    const Spacer(),
-                    TextButton(
-                      onPressed: loading
-                          ? null
-                          : () => setState(_selected.clear),
-                      child: const Text('Clear'),
-                    ),
-                    FilledButton.icon(
-                      onPressed: loading ? null : _bulkUnban,
-                      icon: const Icon(Icons.lock_open, size: 16),
-                      label: const Text('Unban selected'),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TextButton(
+                          onPressed: loading
+                              ? null
+                              : () => setState(() {
+                                  for (final b in visibleSelected) {
+                                    _selected.remove(b.userId);
+                                  }
+                                }),
+                          child: const Text('Clear'),
+                        ),
+                        FilledButton.icon(
+                          onPressed: loading ? null : _bulkUnban,
+                          icon: const Icon(Icons.lock_open, size: 16),
+                          label: const Text('Unban selected'),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -230,14 +248,33 @@ class _BanListState extends ConsumerState<_BanList>
               Flexible(
                 child: loading && bans == null
                     ? const LoadingView()
-                    : bans == null || bans.isEmpty
+                    : bans == null
+                    ? Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'Could not load bans.',
+                                style: theme.textTheme.bodyMedium,
+                              ),
+                              const SizedBox(height: 8),
+                              TextButton.icon(
+                                onPressed: loading ? null : load,
+                                icon: const Icon(Icons.refresh, size: 16),
+                                label: const Text('Retry'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : bans.isEmpty
                     ? Padding(
                         padding: const EdgeInsets.all(24),
                         child: Center(
                           child: Text(
-                            bans == null
-                                ? 'Loading…'
-                                : 'No bans in this space.',
+                            'No bans in this space.',
                             style: theme.textTheme.bodyMedium,
                           ),
                         ),

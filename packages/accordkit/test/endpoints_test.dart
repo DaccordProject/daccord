@@ -445,8 +445,8 @@ void main() {
                 'suppress': true,
                 'request_to_speak_timestamp': '2026-10-24T10:00:00Z',
               }));
-      final result = await VoiceApi(rest)
-          .updateStage('7', '@me', requestToSpeak: true);
+      final result =
+          await VoiceApi(rest).updateStage('7', '@me', requestToSpeak: true);
       expect(req.method, 'PATCH');
       expect(req.url.path, '/api/v1/spaces/7/voice-states/@me');
       expect(req.jsonBody, {'request_to_speak': true});
@@ -704,13 +704,32 @@ void main() {
       expect(result.data, isA<AccordReport>());
     });
 
-    test('reportRouteMissing recognises 404/405/501 failures only', () async {
+    test('reportRouteMissing recognises 405/501 and non-JSON 404 only',
+        () async {
       rest = mockRest(
         log: log,
-        responder: (_) => jsonError('NOT_FOUND', 'no such route', status: 404),
+        responder: (_) => http.Response('', 404),
       );
-      final notFound = await ReportsApi(rest).createDirect({});
-      expect(ReportsApi.reportRouteMissing(notFound), isTrue);
+      final emptyNotFound = await ReportsApi(rest).createDirect({});
+      expect(ReportsApi.reportRouteMissing(emptyNotFound), isTrue);
+
+      rest = mockRest(
+        log: log,
+        responder: (_) => http.Response('404 page not found', 404,
+            headers: {'content-type': 'text/plain'}),
+      );
+      final plainNotFound = await ReportsApi(rest).createDirect({});
+      expect(ReportsApi.reportRouteMissing(plainNotFound), isTrue);
+
+      // A JSON 404 (e.g. unknown_channel for a deleted DM) means the route
+      // exists and rejected the target, not that the route is missing.
+      rest = mockRest(
+        log: log,
+        responder: (_) =>
+            jsonError('unknown_channel', 'Channel not found', status: 404),
+      );
+      final jsonNotFound = await ReportsApi(rest).createDirect({});
+      expect(ReportsApi.reportRouteMissing(jsonNotFound), isFalse);
 
       rest = mockRest(
         log: log,

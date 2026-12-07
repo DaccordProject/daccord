@@ -19,6 +19,7 @@ import 'package:bonfire/features/member/utils/permissions.dart';
 import 'package:bonfire/features/member/views/accord_member_avatar.dart';
 import 'package:bonfire/features/member/views/profile_extras.dart';
 import 'package:bonfire/features/member/views/remote_origin_badge.dart';
+import 'package:bonfire/features/spaces/controllers/role_preview.dart';
 import 'package:bonfire/features/spaces/controllers/spaces.dart';
 import 'package:bonfire/features/user/controllers/accord_users.dart';
 import 'package:bonfire/features/user/controllers/blocked_users.dart';
@@ -194,10 +195,10 @@ class _MemberPopoutState extends ConsumerState<_MemberPopout> {
     });
     final result = await action(client);
     if (!mounted) return;
-    // For removal actions (kick/ban), a "resource does not exist" / not-found
-    // error means the member is already gone server-side — the desired end
-    // state. Treat it as success so a stale roster row still gets cleared
-    // instead of leaving the member stuck with a confusing error.
+    // For idempotent removal actions (kick), a "resource does not exist" /
+    // not-found error means the member is already gone server-side — the
+    // desired end state. Treat it as success so a stale roster row still gets
+    // cleared instead of leaving the member stuck with a confusing error.
     final ok = result.ok || (missingIsSuccess && _isMissingResource(result));
     if (ok) {
       onSuccess?.call();
@@ -224,14 +225,28 @@ class _MemberPopoutState extends ConsumerState<_MemberPopout> {
     return msg.contains('does not exist') || msg.contains('not found');
   }
 
-  void _kick() {
+  Future<void> _kick() async {
+    final name = _displayName;
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Kick member',
+      message: 'Kick $name from the space?',
+      confirmLabel: 'Kick',
+      danger: true,
+    );
+    if (confirmed != true || !mounted) return;
     _run(
       (c) => c.members.kick(widget.spaceId, widget.userId),
       failure: 'Failed to kick member',
       closeOnSuccess: true,
       missingIsSuccess: true,
       onSuccess: () => ref
-          .read(accordMembersControllerProvider(_serverKey, widget.spaceId).notifier)
+          .read(
+            accordMembersControllerProvider(
+              _serverKey,
+              widget.spaceId,
+            ).notifier,
+          )
           .removeMember(widget.userId),
     );
   }
@@ -280,7 +295,9 @@ class _MemberPopoutState extends ConsumerState<_MemberPopout> {
       accordMembersControllerProvider(_serverKey, widget.spaceId),
     )?[widget.userId];
     if (member != null) return accordMemberName(member);
-    final cached = ref.read(accordUsersControllerProvider(_serverKey))[widget.userId];
+    final cached = ref.read(
+      accordUsersControllerProvider(_serverKey),
+    )[widget.userId];
     return accordUserName(cached, fallback: widget.userId);
   }
 
@@ -298,35 +315,24 @@ class _MemberPopoutState extends ConsumerState<_MemberPopout> {
           c.bans.create(widget.spaceId, widget.userId, data: request.toJson()),
       failure: 'Failed to ban member',
       closeOnSuccess: true,
-      missingIsSuccess: true,
       onSuccess: () => ref
-          .read(accordMembersControllerProvider(_serverKey, widget.spaceId).notifier)
+          .read(
+            accordMembersControllerProvider(
+              _serverKey,
+              widget.spaceId,
+            ).notifier,
+          )
           .removeMember(widget.userId),
       onResult: (result) {
         if (request.deleteMessageSeconds == 0) return;
         // Reported rather than assumed: a server that predates the purge
         // ignores the field, and this is the only way that shows up.
-        final count = _deletedMessageCount(result);
+        final count = deletedMessageCountFromBanResult(result);
         messenger?.showSnackBar(
-          SnackBar(
-            content: Text(
-              count == 1
-                  ? 'Banned $name and deleted 1 message'
-                  : 'Banned $name and deleted $count messages',
-            ),
-          ),
+          SnackBar(content: Text(banPurgeSummary(name, count))),
         );
       },
     );
-  }
-
-  /// `deleted_message_count` from a ban response, or 0 when the server didn't
-  /// report one (i.e. it doesn't support purging on ban).
-  int _deletedMessageCount(RestResult result) {
-    final data = result.data;
-    if (data is! Map) return 0;
-    final count = data['deleted_message_count'];
-    return asInt(count);
   }
 
   void _timeout(int seconds) {
@@ -370,7 +376,12 @@ class _MemberPopoutState extends ConsumerState<_MemberPopout> {
       onSuccess: () {
         member.nickname = next.isEmpty ? null : next;
         ref
-            .read(accordMembersControllerProvider(_serverKey, widget.spaceId).notifier)
+            .read(
+              accordMembersControllerProvider(
+                _serverKey,
+                widget.spaceId,
+              ).notifier,
+            )
             .upsertMember(member);
       },
     );
@@ -391,7 +402,12 @@ class _MemberPopoutState extends ConsumerState<_MemberPopout> {
         }
         member.roles = roles;
         ref
-            .read(accordMembersControllerProvider(_serverKey, widget.spaceId).notifier)
+            .read(
+              accordMembersControllerProvider(
+                _serverKey,
+                widget.spaceId,
+              ).notifier,
+            )
             .upsertMember(member);
       },
     );
@@ -414,14 +430,18 @@ class _MemberPopoutState extends ConsumerState<_MemberPopout> {
   Widget build(BuildContext context) {
     final colors = BonfireThemeExtension.of(context);
 
-    final members = ref.watch(accordMembersControllerProvider(_serverKey, widget.spaceId));
+    final members = ref.watch(
+      accordMembersControllerProvider(_serverKey, widget.spaceId),
+    );
     final member = members?[widget.userId];
     // Backfill the target from the on-demand user cache when outside the page.
     final cachedUser = ref.watch(
       accordUsersControllerProvider(_serverKey).select((m) => m[widget.userId]),
     );
     if (member == null && cachedUser == null && members != null) {
-      ref.read(accordUsersControllerProvider(_serverKey).notifier).ensure(widget.userId);
+      ref
+          .read(accordUsersControllerProvider(_serverKey).notifier)
+          .ensure(widget.userId);
     }
 
     final space = ref.watch(
@@ -464,17 +484,38 @@ class _MemberPopoutState extends ConsumerState<_MemberPopout> {
     final remoteDomain =
         accordMemberOrigin(member) ?? accordUserOrigin(cachedUser);
     final isRemote = remoteDomain != null;
-    final canKick =
+    final selfMember = currentUserId == null ? null : members?[currentUserId];
+    final preview = ref.watch(rolePreviewControllerProvider);
+    final isTargetOwner =
+        space != null &&
+        space.ownerId.isNotEmpty &&
+        space.ownerId == widget.userId;
+    final canModerateTarget =
         !isSelf &&
         !isRemote &&
+        !isTargetOwner &&
+        accordCanModerateMember(
+          space: space,
+          selfMember: selfMember,
+          targetMember: member,
+          roles: roles,
+          currentUserId: currentUserId ?? '',
+          targetUserId: widget.userId,
+          currentUserIsAdmin: ref.watchIsAdmin(),
+          previewRoleId: preview?.spaceId == widget.spaceId
+              ? preview?.roleId
+              : null,
+        );
+    final canKick =
+        canModerateTarget &&
+        member != null &&
         accordHasPermission(perms, AccordPermission.kickMembers);
     final canBan =
-        !isSelf &&
-        !isRemote &&
+        canModerateTarget &&
         accordHasPermission(perms, AccordPermission.banMembers);
     final canTimeout =
-        !isSelf &&
-        !isRemote &&
+        canModerateTarget &&
+        member != null &&
         accordHasPermission(perms, AccordPermission.moderateMembers);
     final canManageRoles =
         !isRemote && accordHasPermission(perms, AccordPermission.manageRoles);
@@ -712,9 +753,7 @@ class _ProfileHeader extends StatelessWidget {
               if (username != null)
                 Text(
                   '@$username',
-                  style: theme.textTheme.bodySmall!.copyWith(
-                    color: mutedColor,
-                  ),
+                  style: theme.textTheme.bodySmall!.copyWith(color: mutedColor),
                 ),
               Text(
                 _statusLabel(status),

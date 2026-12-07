@@ -142,9 +142,11 @@ Set<String> accordEffectiveChannelPermissions({
 }
 
 /// Whether [perms] should reveal the space settings affordance: any of
-/// manage-space, manage-roles, view-audit-log or moderate-members. The gate shared by the space
-/// header menu and the channel list's settings gear.
+/// ban-members, manage-space, manage-roles, view-audit-log or moderate-members.
+/// The gate shared by the space header menu and the channel list's settings
+/// gear.
 bool canManageSpaceSettings(Set<String> perms) =>
+    accordHasPermission(perms, AccordPermission.banMembers) ||
     accordHasPermission(perms, AccordPermission.moderateMembers) ||
     accordHasPermission(perms, AccordPermission.manageSpace) ||
     accordHasPermission(perms, AccordPermission.manageRoles) ||

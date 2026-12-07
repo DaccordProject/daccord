@@ -20,8 +20,9 @@ enum ModerationReportAction { dismiss, resolve, deleteMessage, kick, ban }
 ///
 /// Kick and message deletion are confirmed (ban asks for its options) before
 /// their request, which [onBusy] brackets; a successful action then marks the
-/// report `actioned`. Failures go to [onError] and [onResolved] runs once the
-/// report has left the queue. Nothing is reported after [context] unmounts.
+/// report `actioned`. Failures go to [onError] and [onResolved] receives the
+/// new `(status, actionTaken)` once the report is resolved. Nothing is reported
+/// after [context] unmounts.
 Future<void> runModerationReportAction(
   BuildContext context,
   AccordClient client, {
@@ -30,7 +31,7 @@ Future<void> runModerationReportAction(
   required ModerationReportAction action,
   required ValueChanged<bool> onBusy,
   required ValueChanged<String> onError,
-  required VoidCallback onResolved,
+  required void Function(String status, String? actionTaken) onResolved,
 }) async {
   Future<void> resolve(String status, String? actionTaken) async {
     if (spaceId.isEmpty || report.id.isEmpty) return;
@@ -40,7 +41,7 @@ Future<void> runModerationReportAction(
     });
     if (!context.mounted) return;
     if (result.ok) {
-      onResolved();
+      onResolved(status, actionTaken);
     } else {
       onError(result.errorOr('Failed to resolve'));
     }
@@ -51,11 +52,12 @@ Future<void> runModerationReportAction(
   final Future<RestResult> Function() request;
   final String actionTaken;
   final String failure;
+  BanRequest? banRequest;
   switch (action) {
     case ModerationReportAction.dismiss:
       return resolve('dismissed', null);
     case ModerationReportAction.resolve:
-      return resolve('resolved', 'none');
+      return resolve('actioned', 'none');
     case ModerationReportAction.deleteMessage:
       if (channelId == null || report.targetId.isEmpty) return;
       final ok = await showConfirmDialog(
@@ -87,16 +89,24 @@ Future<void> runModerationReportAction(
         memberName: 'The reported member',
       );
       if (ban == null) return;
+      banRequest = ban;
       request = () => client.bans.create(spaceId, userId, data: ban.toJson());
       actionTaken = 'ban_member';
       failure = 'Failed to ban';
   }
   if (!context.mounted) return;
+  final messenger = ScaffoldMessenger.maybeOf(context);
   onBusy(true);
   final result = await request();
   if (!context.mounted) return;
   onBusy(false);
   if (result.ok) {
+    if (banRequest != null && banRequest.deleteMessageSeconds > 0) {
+      final count = deletedMessageCountFromBanResult(result);
+      messenger?.showSnackBar(
+        SnackBar(content: Text(banPurgeSummary('The reported member', count))),
+      );
+    }
     await resolve('actioned', actionTaken);
   } else {
     onError(result.errorOr(failure));
@@ -110,12 +120,18 @@ class ModerationReportRow extends StatelessWidget {
     required this.report,
     required this.busy,
     required this.onAction,
+    this.canDeleteMessage = true,
+    this.canKick = true,
+    this.canBan = true,
   });
 
   final AccordReport report;
   final bool busy;
   final void Function(AccordReport report, ModerationReportAction action)
   onAction;
+  final bool canDeleteMessage;
+  final bool canKick;
+  final bool canBan;
 
   VoidCallback? _on(ModerationReportAction action) =>
       busy ? null : () => onAction(report, action);
@@ -127,8 +143,15 @@ class ModerationReportRow extends StatelessWidget {
     final category = AccordReportCategory.labelFor(report.category);
     final categoryLabel = category.isEmpty ? 'report' : category;
     final description = report.description ?? '';
-    final canDeleteMessage =
-        report.targetType.contains('message') && report.channelId != null;
+    final showDeleteMessage =
+        canDeleteMessage &&
+        report.targetType.contains('message') &&
+        report.channelId != null;
+    final statusLabel = switch (report.status) {
+      'actioned' => 'Actioned',
+      'dismissed' => 'Dismissed',
+      _ => null,
+    };
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -143,6 +166,17 @@ class ModerationReportRow extends StatelessWidget {
               '· ${report.targetType}',
               style: theme.textTheme.bodySmall!.copyWith(color: colors.gray),
             ),
+            if (statusLabel != null) ...[
+              const SizedBox(width: 6),
+              Text(
+                '· $statusLabel',
+                style: theme.textTheme.bodySmall!.copyWith(
+                  color: report.status == 'actioned'
+                      ? colors.green
+                      : colors.gray,
+                ),
+              ),
+            ],
           ],
         ),
         if (description.isNotEmpty) ...[
@@ -155,25 +189,25 @@ class ModerationReportRow extends StatelessWidget {
           spacing: 8,
           runSpacing: 4,
           children: [
-            if (canDeleteMessage)
+            if (showDeleteMessage)
               TextButton.icon(
                 onPressed: _on(ModerationReportAction.deleteMessage),
                 icon: const Icon(Icons.delete_outline, size: 16),
                 label: const Text('Delete msg'),
               ),
-            if (report.reportedUserId != null) ...[
+            if (report.reportedUserId != null && canKick)
               TextButton.icon(
                 onPressed: _on(ModerationReportAction.kick),
                 icon: const Icon(Icons.exit_to_app, size: 16),
                 label: const Text('Kick'),
               ),
+            if (report.reportedUserId != null && canBan)
               TextButton.icon(
                 onPressed: _on(ModerationReportAction.ban),
                 style: TextButton.styleFrom(foregroundColor: colors.red),
                 icon: const Icon(Icons.gavel, size: 16),
                 label: const Text('Ban'),
               ),
-            ],
             TextButton(
               onPressed: _on(ModerationReportAction.dismiss),
               child: const Text('Dismiss'),

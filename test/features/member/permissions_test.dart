@@ -51,6 +51,17 @@ void main() {
       expect(canManageSpaceSettings({}), isFalse);
     });
 
+    test('returns true when banMembers is granted', () {
+      expect(canManageSpaceSettings({AccordPermission.banMembers}), isTrue);
+    });
+
+    test('returns true when moderateMembers is granted', () {
+      expect(
+        canManageSpaceSettings({AccordPermission.moderateMembers}),
+        isTrue,
+      );
+    });
+
     test('returns true when manageSpace is granted', () {
       expect(canManageSpaceSettings({AccordPermission.manageSpace}), isTrue);
     });

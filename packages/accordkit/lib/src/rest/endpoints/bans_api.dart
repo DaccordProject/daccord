@@ -5,7 +5,7 @@ import '../rest_result.dart';
 class BansApi extends EndpointBase {
   BansApi(super.rest);
 
-  /// Lists bans in a space. Supports `limit`/`before`/`after`.
+  /// Lists all bans in a space.
   Future<RestResult> list(String spaceId,
       {Map<String, dynamic> query = const {}}) {
     return rest.makeRequest('GET', '/spaces/$spaceId/bans', query: query);
