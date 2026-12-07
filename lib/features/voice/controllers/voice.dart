@@ -8,13 +8,17 @@ import 'package:bonfire/features/server/controllers/connections.dart';
 import 'package:bonfire/features/settings/controllers/settings.dart';
 import 'package:bonfire/features/voice/controllers/voice_states.dart';
 import 'package:bonfire/features/voice/services/afk_monitor.dart';
+import 'package:bonfire/features/voice/services/global_hotkey_backend.dart';
 import 'package:bonfire/features/voice/services/voice_session.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
 import 'package:bonfire/features/voice/utils/voice_logic.dart';
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show EditableText, FocusManager;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+import 'package:universal_platform/universal_platform.dart';
 
 part 'voice.g.dart';
 
@@ -143,8 +147,34 @@ class VoiceController extends _$VoiceController {
   /// even after the voice session (and its `serverKey`) has gone away.
   String? _afkPresenceKey;
 
+  /// Cross-platform system-wide hotkey backend (Windows / macOS / Linux /
+  /// no-op). Created lazily so idle sessions and stubbed tests never touch
+  /// native keyboard APIs.
+  GlobalHotkeyBackend? _hotkeyBackend;
+  StreamSubscription<GlobalHotkeyEvent>? _hotkeySub;
+  GlobalHotkeyStatus? _lastHotkeyStatus;
+  Timer? _releasePushToTalk;
+  int _hotkeySyncEpoch = 0;
+  bool _disposed = false;
+
+  /// Latest global hotkey capability/permission snapshot reported by the
+  /// backend, or null before the first probe/sync.
+  GlobalHotkeyStatus? get globalHotkeyStatus => _lastHotkeyStatus;
+
+  /// Whether global hotkeys are actively running in the OS backend right now.
+  bool get isWatchingGlobalHotkeys => _hotkeyBackend?.isActive ?? false;
+
+  /// Whether Push-to-Talk is actively watched system-wide right now.
+  bool get watchesPushToTalkGlobally =>
+      _hotkeyBackend?.watchesPushToTalk ?? false;
+
+  /// Whether Mute/Deafen chords are actively watched system-wide right now.
+  bool get watchesVoiceChordsGlobally =>
+      _hotkeyBackend?.watchesVoiceChords ?? false;
+
   @override
   VoiceConnection build() {
+    _disposed = false;
     // Push live audio device/volume changes to the active session so the voice
     // settings page takes effect without a reconnect.
     ref.listen(
@@ -177,7 +207,45 @@ class VoiceController extends _$VoiceController {
         }
       },
     );
+    ref.listen(
+      settingsControllerProvider.select(
+        (s) => (
+          pushToTalk: s.pushToTalk,
+          pushToTalkKey: s.pushToTalkKey,
+          pushToTalkKeyLabel: s.pushToTalkKeyLabel,
+          muteHotkey: s.muteHotkey,
+          deafenHotkey: s.deafenHotkey,
+        ),
+      ),
+      (prev, next) {
+        if (prev?.pushToTalk != next.pushToTalk) {
+          _releasePushToTalk?.cancel();
+          _session?.setPushToTalk(next.pushToTalk);
+        }
+        if (state.isConnected) {
+          unawaited(_syncGlobalHotkeys());
+        }
+      },
+    );
+    listenSelf((prev, next) {
+      if (prev?.isConnected != next.isConnected) {
+        unawaited(_syncGlobalHotkeys());
+      }
+    });
+    final keyHookAttached = _attachKeyHook();
     ref.onDispose(() {
+      _disposed = true;
+      _hotkeySyncEpoch++;
+      if (keyHookAttached) {
+        HardwareKeyboard.instance.removeHandler(_onKeyEvent);
+      }
+      _releasePushToTalk?.cancel();
+      _releasePushToTalk = null;
+      _hotkeySub?.cancel();
+      _hotkeySub = null;
+      final backend = _hotkeyBackend;
+      _hotkeyBackend = null;
+      if (backend != null) unawaited(backend.dispose());
       _afkMonitor?.dispose();
       _afkMonitor = null;
       _session?.dispose();
@@ -474,7 +542,180 @@ class VoiceController extends _$VoiceController {
     ..onChanged = _onSessionChanged
     ..onTracksChanged = _onSessionTracksChanged
     ..onStateChanged = _onSessionStateChanged
-    ..onDisconnected = _onSessionDisconnected;
+    ..onDisconnected = _onSessionDisconnected
+    ..setPushToTalk(ref.read(settingsControllerProvider).pushToTalk);
+
+  // ── Global & focus-only voice hotkeys (PTT, Mute, Deafen) ─────────────────
+
+  bool get _isMacOS => !kIsWeb && UniversalPlatform.isMacOS;
+
+  GlobalHotkeyBackend _ensureHotkeyBackend() {
+    final existing = _hotkeyBackend;
+    if (existing != null) return existing;
+    final backend = createGlobalHotkeyBackend();
+    _hotkeyBackend = backend;
+    _hotkeySub = backend.events.listen(_onGlobalHotkeyEvent);
+    return backend;
+  }
+
+  /// Re-checks OS hotkey permissions/portal availability and, if currently in a
+  /// voice call, activates or refreshes the global watcher immediately.
+  Future<GlobalHotkeyStatus> refreshGlobalHotkeyStatus() async {
+    final backend = _ensureHotkeyBackend();
+    if (state.isConnected) {
+      await _syncGlobalHotkeys();
+      return _lastHotkeyStatus ?? await backend.checkStatus();
+    }
+    final status = await backend.checkStatus();
+    _lastHotkeyStatus = status;
+    return status;
+  }
+
+  Future<void> _syncGlobalHotkeys() async {
+    final epoch = ++_hotkeySyncEpoch;
+    if (_disposed || !state.isConnected) {
+      _releasePushToTalk?.cancel();
+      _releasePushToTalk = null;
+      await _session?.setPushToTalkPressed(false);
+      await _hotkeyBackend?.stop();
+      return;
+    }
+
+    final settings = ref.read(settingsControllerProvider);
+    final config = GlobalHotkeyConfig(
+      pushToTalkUsage: settings.pushToTalk ? settings.pushToTalkKey : null,
+      pushToTalkLabel: settings.pushToTalk ? settings.pushToTalkKeyLabel : null,
+      toggleMute: settings.effectiveMuteHotkey(macOS: _isMacOS),
+      toggleDeafen: settings.effectiveDeafenHotkey(macOS: _isMacOS),
+    );
+
+    final backend = _ensureHotkeyBackend();
+    if (config.isEmpty) {
+      await backend.stop();
+      return;
+    }
+
+    final status = await backend.start(config);
+    if (_disposed || epoch != _hotkeySyncEpoch || !state.isConnected) {
+      await backend.stop();
+      return;
+    }
+    _lastHotkeyStatus = status;
+  }
+
+  void _onGlobalHotkeyEvent(GlobalHotkeyEvent event) {
+    if (_disposed || !state.isConnected) return;
+    switch (event.action) {
+      case GlobalVoiceAction.pushToTalk:
+        setPushToTalkPressed(event.pressed);
+      case GlobalVoiceAction.toggleMute:
+        if (event.pressed) toggleMute();
+      case GlobalVoiceAction.toggleDeafen:
+        if (event.pressed) toggleDeafen();
+    }
+  }
+
+  /// Attaches the in-app [HardwareKeyboard] listener, skipping cleanly in pure
+  /// Dart tests that build [VoiceController] without a Flutter binding.
+  bool _attachKeyHook() {
+    try {
+      HardwareKeyboard.instance.addHandler(_onKeyEvent);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Focus-only fallback for Push-to-Talk, Mute, and Deafen. Each category
+  /// stands down automatically whenever the OS [GlobalHotkeyBackend] is
+  /// actively handling it system-wide, avoiding double toggles while focused.
+  bool _onKeyEvent(KeyEvent event) {
+    if (event is KeyRepeatEvent || !state.isConnected) return false;
+    final settings = ref.read(settingsControllerProvider);
+    final usage = event.physicalKey.usbHidUsage;
+
+    // Push-to-Talk (never consumes the key so it still types in text fields).
+    if (settings.pushToTalk &&
+        !watchesPushToTalkGlobally &&
+        usage == settings.pushToTalkKey) {
+      setPushToTalkPressed(event is KeyDownEvent);
+      return false;
+    }
+
+    // Mute / Deafen chords (focus-only fallback when global chord watcher is
+    // inactive, unavailable, or awaiting OS permission).
+    if (event is KeyDownEvent && !watchesVoiceChordsGlobally) {
+      final muteChord = settings.effectiveMuteHotkey(macOS: _isMacOS);
+      final deafenChord = settings.effectiveDeafenHotkey(macOS: _isMacOS);
+      final keyboard = HardwareKeyboard.instance;
+      final control = keyboard.isControlPressed;
+      final shift = keyboard.isShiftPressed;
+      final alt = keyboard.isAltPressed;
+      final meta = keyboard.isMetaPressed;
+
+      bool matchesChord(GlobalHotkeyChord? chord) {
+        if (chord == null || chord.isUnbound || chord.usbHidUsage != usage) {
+          return false;
+        }
+        if (!chord.matchesModifiers(
+          control: control,
+          shift: shift,
+          alt: alt,
+          meta: meta,
+        )) {
+          return false;
+        }
+        if (!chord.hasModifiers &&
+            !_isFunctionHidKey(usage) &&
+            _isEditingText()) {
+          return false;
+        }
+        return true;
+      }
+
+      if (matchesChord(muteChord)) {
+        toggleMute();
+        return true;
+      }
+      if (matchesChord(deafenChord)) {
+        toggleDeafen();
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  bool _isFunctionHidKey(int usage) {
+    const page = 0x00070000;
+    final code = usage - page;
+    return (code >= 0x3A && code <= 0x45) || (code >= 0x68 && code <= 0x73);
+  }
+
+  bool _isEditingText() {
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    if (focusContext == null) return false;
+    if (focusContext.widget is EditableText) return true;
+    return focusContext.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  /// Push-to-Talk key or voice-bar talk button pressed / released. Releasing
+  /// keeps the mic open for [pushToTalkReleaseDelay] so the last word isn't
+  /// clipped.
+  void setPushToTalkPressed(bool pressed) {
+    final session = _session;
+    if (session == null || !state.isConnected) return;
+    _releasePushToTalk?.cancel();
+    if (pressed) {
+      _afkMonitor?.markActivity();
+      unawaited(session.setPushToTalkPressed(true));
+    } else {
+      _releasePushToTalk = Timer(
+        pushToTalkReleaseDelay,
+        () => unawaited(session.setPushToTalkPressed(false)),
+      );
+    }
+  }
 
   /// High-frequency speaker churn (many times per second while anyone talks):
   /// only push a new state when the speaking set actually changed.

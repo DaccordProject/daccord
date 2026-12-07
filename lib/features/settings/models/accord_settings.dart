@@ -1,7 +1,9 @@
 import 'dart:math' as math;
 
 import 'package:bonfire/features/spaces/models/space_folder.dart';
+import 'package:bonfire/features/voice/models/global_hotkey.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
+import 'package:bonfire/features/voice/utils/hotkey_keycode_map.dart';
 import 'package:bonfire/shared/models/server_entity_key.dart';
 import 'package:bonfire/theme/app_theme.dart';
 
@@ -84,6 +86,11 @@ class AccordSettings {
     this.voiceAfkTimeoutMinutes = defaultAfkTimeoutMinutes,
     this.voiceAfkAutoMove = true,
     this.voiceRelayOnly = false,
+    this.pushToTalk = false,
+    this.pushToTalkKey = kDefaultPushToTalkKey,
+    this.pushToTalkKeyLabel = kDefaultPushToTalkKeyLabel,
+    this.muteHotkey,
+    this.deafenHotkey,
     this.recentEmoji = const [],
     this.masterServerUrl = defaultMasterServerUrl,
     this.channelNotifications = const <String, String>{},
@@ -204,6 +211,27 @@ class AccordSettings {
 
   /// Require TURN relay candidates for all voice/video media connections.
   final bool voiceRelayOnly;
+
+  /// Push-to-talk: the mic transmits only while [pushToTalkKey] is held (or
+  /// while the voice bar's hold-to-talk button is pressed).
+  final bool pushToTalk;
+
+  /// Physical USB HID usage for the Push-to-Talk key so the binding stays on
+  /// the same key position regardless of keyboard layout.
+  final int pushToTalkKey;
+
+  /// Display label for [pushToTalkKey].
+  final String pushToTalkKeyLabel;
+
+  /// Custom Toggle Mute hotkey chord. `null` uses the platform default
+  /// (`Ctrl+Shift+M` on Windows/Linux, `⌘⇧M` on macOS); [GlobalHotkeyChord.unbound]
+  /// explicitly disables the hotkey.
+  final GlobalHotkeyChord? muteHotkey;
+
+  /// Custom Toggle Deafen hotkey chord. `null` uses the platform default
+  /// (`Ctrl+Shift+D` on Windows/Linux, `⌘⇧D` on macOS); [GlobalHotkeyChord.unbound]
+  /// explicitly disables the hotkey.
+  final GlobalHotkeyChord? deafenHotkey;
 
   /// Most-recently-used emoji tokens (unicode chars or `name:id` custom refs),
   /// most-recent first.
@@ -335,6 +363,13 @@ class AccordSettings {
     int? voiceAfkTimeoutMinutes,
     bool? voiceAfkAutoMove,
     bool? voiceRelayOnly,
+    bool? pushToTalk,
+    int? pushToTalkKey,
+    String? pushToTalkKeyLabel,
+    GlobalHotkeyChord? muteHotkey,
+    bool clearMuteHotkey = false,
+    GlobalHotkeyChord? deafenHotkey,
+    bool clearDeafenHotkey = false,
     List<String>? recentEmoji,
     String? masterServerUrl,
     Map<String, String>? channelNotifications,
@@ -388,6 +423,13 @@ class AccordSettings {
           voiceAfkTimeoutMinutes ?? this.voiceAfkTimeoutMinutes,
       voiceAfkAutoMove: voiceAfkAutoMove ?? this.voiceAfkAutoMove,
       voiceRelayOnly: voiceRelayOnly ?? this.voiceRelayOnly,
+      pushToTalk: pushToTalk ?? this.pushToTalk,
+      pushToTalkKey: pushToTalkKey ?? this.pushToTalkKey,
+      pushToTalkKeyLabel: pushToTalkKeyLabel ?? this.pushToTalkKeyLabel,
+      muteHotkey: clearMuteHotkey ? null : (muteHotkey ?? this.muteHotkey),
+      deafenHotkey: clearDeafenHotkey
+          ? null
+          : (deafenHotkey ?? this.deafenHotkey),
       recentEmoji: recentEmoji ?? this.recentEmoji,
       masterServerUrl: masterServerUrl ?? this.masterServerUrl,
       channelNotifications: channelNotifications ?? this.channelNotifications,
@@ -417,6 +459,22 @@ class AccordSettings {
       hiddenSpaces: hiddenSpaces ?? this.hiddenSpaces,
       channelListWidth: channelListWidth ?? this.channelListWidth,
     );
+  }
+
+  /// Resolves the active Toggle Mute hotkey for the current platform, or null
+  /// when explicitly unbound.
+  GlobalHotkeyChord? effectiveMuteHotkey({bool macOS = false}) {
+    final custom = muteHotkey;
+    if (custom == null) return defaultMuteHotkey(macOS: macOS);
+    return custom.isUnbound ? null : custom;
+  }
+
+  /// Resolves the active Toggle Deafen hotkey for the current platform, or null
+  /// when explicitly unbound.
+  GlobalHotkeyChord? effectiveDeafenHotkey({bool macOS = false}) {
+    final custom = deafenHotkey;
+    if (custom == null) return defaultDeafenHotkey(macOS: macOS);
+    return custom.isUnbound ? null : custom;
   }
 
   /// Whether [spaceId]'s notifications are muted.
@@ -559,6 +617,11 @@ class AccordSettings {
     'voiceAfkTimeoutMinutes': voiceAfkTimeoutMinutes,
     'voiceAfkAutoMove': voiceAfkAutoMove,
     'voiceRelayOnly': voiceRelayOnly,
+    'pushToTalk': pushToTalk,
+    'pushToTalkKey': pushToTalkKey,
+    'pushToTalkKeyLabel': pushToTalkKeyLabel,
+    'muteHotkey': muteHotkey?.toJson(),
+    'deafenHotkey': deafenHotkey?.toJson(),
     'recentEmoji': recentEmoji,
     'masterServerUrl': masterServerUrl,
     'channelNotifications': channelNotifications,
@@ -627,6 +690,13 @@ class AccordSettings {
           defaultAfkTimeoutMinutes,
       voiceAfkAutoMove: json['voiceAfkAutoMove'] as bool? ?? true,
       voiceRelayOnly: json['voiceRelayOnly'] as bool? ?? false,
+      pushToTalk: json['pushToTalk'] as bool? ?? false,
+      pushToTalkKey:
+          (json['pushToTalkKey'] as num?)?.toInt() ?? kDefaultPushToTalkKey,
+      pushToTalkKeyLabel:
+          (json['pushToTalkKeyLabel'] as String?) ?? kDefaultPushToTalkKeyLabel,
+      muteHotkey: GlobalHotkeyChord.fromJson(json['muteHotkey']),
+      deafenHotkey: GlobalHotkeyChord.fromJson(json['deafenHotkey']),
       recentEmoji: [
         for (final e in (json['recentEmoji'] as List? ?? const []))
           e.toString(),

@@ -214,8 +214,24 @@ class _VoiceBarState extends ConsumerState<VoiceBar> {
                 ),
               ],
             ),
-            // Live mic-activity meter — shows the user their input is picked up.
+            // Hold-to-talk button & live mic-activity meter — only built while
+            // not self-muted (avoids reading settings when muted).
             if (!voice.selfMute) ...[
+              if (ref.watch(
+                settingsControllerProvider.select((s) => s.pushToTalk),
+              )) ...[
+                const SizedBox(height: 6),
+                _PushToTalkButton(
+                  keyLabel: ref.watch(
+                    settingsControllerProvider.select(
+                      (s) => s.pushToTalkKeyLabel,
+                    ),
+                  ),
+                  onPressedChanged: (pressed) => ref
+                      .read(voiceControllerProvider.notifier)
+                      .setPushToTalkPressed(pressed),
+                ),
+              ],
               const SizedBox(height: 6),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -258,6 +274,75 @@ class _VoiceBarState extends ConsumerState<VoiceBar> {
       case VoiceSessionState.disconnected:
         return (channelName ?? 'Voice', colors.gray);
     }
+  }
+}
+
+class _PushToTalkButton extends StatefulWidget {
+  const _PushToTalkButton({
+    required this.keyLabel,
+    required this.onPressedChanged,
+  });
+
+  final String keyLabel;
+  final ValueChanged<bool> onPressedChanged;
+
+  @override
+  State<_PushToTalkButton> createState() => _PushToTalkButtonState();
+}
+
+class _PushToTalkButtonState extends State<_PushToTalkButton> {
+  bool _held = false;
+
+  void _setHeld(bool held) {
+    if (_held == held) return;
+    setState(() => _held = held);
+    widget.onPressedChanged(held);
+  }
+
+  @override
+  void dispose() {
+    if (_held) widget.onPressedChanged(false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = BonfireThemeExtension.of(context);
+    return Listener(
+      onPointerDown: (_) => _setHeld(true),
+      onPointerUp: (_) => _setHeld(false),
+      onPointerCancel: (_) => _setHeld(false),
+      child: Container(
+        key: const Key('push-to-talk-button'),
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 10),
+        decoration: BoxDecoration(
+          color: _held
+              ? colors.green.withValues(alpha: 0.25)
+              : colors.foreground,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
+            color: _held ? colors.green : colors.gray.withValues(alpha: 0.35),
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              _held ? Icons.mic : Icons.mic_none,
+              size: 16,
+              color: _held ? colors.green : colors.dirtyWhite,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              _held ? 'Transmitting…' : 'Hold to talk (${widget.keyLabel})',
+              style: Theme.of(context).textTheme.labelMedium!.copyWith(
+                color: _held ? colors.green : colors.dirtyWhite,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

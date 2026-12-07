@@ -14,6 +14,9 @@ class MainFlutterWindow: NSWindow {
     // needs the engine's messenger and nothing else.
     TaskbarBadge.register(with: flutterViewController.engine.binaryMessenger)
 
+    // System-wide voice hotkeys (Push-to-Talk, Mute, Deafen) during calls.
+    GlobalHotkeys.register(with: flutterViewController.engine.binaryMessenger)
+
     super.awakeFromNib()
   }
 }

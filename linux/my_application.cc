@@ -7,6 +7,7 @@
 #endif
 
 #include "flutter/generated_plugin_registrant.h"
+#include "global_hotkeys.h"
 #include "taskbar_badge.h"
 // #include <webview_cef/webview_cef_plugin.h>
 
@@ -102,6 +103,9 @@ static void my_application_activate(GApplication *application)
   // rather than a plugin because it needs nothing but the session bus.
   taskbar_badge_register(view);
 
+  // System-wide voice hotkeys (X11 XQueryKeymap + Wayland GlobalShortcuts).
+  global_hotkeys_register(view);
+
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
@@ -143,9 +147,7 @@ static void my_application_startup(GApplication *application)
 // Implements GApplication::shutdown.
 static void my_application_shutdown(GApplication *application)
 {
-  // MyApplication* self = MY_APPLICATION(object);
-
-  // Perform any actions required at application shutdown.
+  global_hotkeys_shutdown();
 
   G_APPLICATION_CLASS(my_application_parent_class)->shutdown(application);
 }
