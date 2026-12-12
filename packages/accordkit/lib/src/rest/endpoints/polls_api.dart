@@ -1,10 +1,14 @@
 import '../../models/message.dart';
 import '../endpoint_base.dart';
 import '../rest_result.dart';
+import '../message_send_check.dart';
+import 'messages_api.dart';
 
 /// Channel poll operations: create, vote, withdraw a vote, and expire early.
 class PollsApi extends EndpointBase {
-  PollsApi(super.rest);
+  PollsApi(super.rest, {MessagesApi? messages}) : _messages = messages;
+
+  final MessagesApi? _messages;
 
   /// Posts a message carrying a poll ([data]: `question`, `answers` as
   /// `{text, emoji?}` maps, `allow_multiselect`, `duration_hours`, optional
@@ -16,6 +20,11 @@ class PollsApi extends EndpointBase {
     String channelId,
     Map<String, dynamic> data,
   ) async {
+    data = MessageSendCheck.snapshot(data);
+    final check =
+        await MessageSendCheck.run(_messages?.sendGuard, channelId, data);
+    final held = check.heldResult;
+    if (held != null) return held;
     final result = await rest.makeRequest(
       'POST',
       '/channels/$channelId/polls',

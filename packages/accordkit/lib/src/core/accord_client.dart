@@ -146,7 +146,7 @@ class AccordClient {
     emojis = EmojisApi(rest);
     soundboard = SoundboardApi(rest);
     reactions = ReactionsApi(rest);
-    polls = PollsApi(rest);
+    polls = PollsApi(rest, messages: messages);
     experiences = ExperiencesApi(rest);
     auth = AuthApi(rest);
     voice = VoiceApi(rest);
