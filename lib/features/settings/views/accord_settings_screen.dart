@@ -32,6 +32,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:universal_platform/universal_platform.dart';
+import 'package:bonfire/features/e2em/views/e2em_settings_page.dart';
 
 /// Client settings organized into User, App, and System groups.
 ///
@@ -94,6 +95,8 @@ class AccordSettingsScreen extends ConsumerWidget {
               const _VoiceVideoSection(),
               const Divider(height: 24),
               _TextImagesSection(settings: settings, controller: controller),
+              const Divider(height: 24),
+              const E2emSettingsSection(),
               const Divider(height: 24),
               _AccountSection(
                 session: session,
@@ -370,6 +373,7 @@ class _CategoryPane extends ConsumerWidget {
       ],
       SettingsCategory.privacy => <Widget>[
         const PrivacySettingsScreen(embedded: true),
+        const E2emSettingsSection(),
       ],
       SettingsCategory.connections => <Widget>[
         const ConnectionsScreen(embedded: true),
