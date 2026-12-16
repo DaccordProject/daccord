@@ -664,6 +664,29 @@ void main() {
   }, timeout: const Timeout(Duration(minutes: 5)));
 
   test(
+    'a private retry rechecks the original permission after a 409',
+    () async {
+      await h.setup();
+      var current = true;
+      var checks = 0;
+      final messages = h.client('alice').messages;
+      messages.sendGuard = (_, snapshot) async {
+        checks++;
+        expect(snapshot['content'], 'draft');
+        return MessageSendCheck.allow(isCurrent: () => current);
+      };
+      h.server.alwaysConflict = true;
+      h.server.beforeAdmit = () async {
+        current = false;
+      };
+      final result = await messages.create('chat', {'content': 'draft'});
+      expect(result.error?.code, 'message_check_stale');
+      expect(h.server.messageAttempts, 1);
+      expect(checks, 1);
+    },
+  );
+
+  test(
     'a 409 for a stale recipient set refreshes discovery and retries once',
     () async {
       await h.setup();

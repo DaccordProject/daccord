@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:bonfire/features/settings/models/custom_keybind.dart';
+import 'package:bonfire/features/e2em/models/e2em_preferences.dart';
 import 'package:bonfire/features/spaces/models/space_folder.dart';
 import 'package:bonfire/features/voice/models/global_hotkey.dart';
 import 'package:bonfire/features/voice/utils/afk_logic.dart';
@@ -133,6 +134,7 @@ class AccordSettings {
     this.lastSpaceId = '',
     this.lastChannelId = '',
     this.compactMode = false,
+    this.e2em = const E2emPreferences(),
     this.showEmbeds = true,
     this.closeToTray = true,
     this.convertEmoticons = true,
@@ -366,6 +368,9 @@ class AccordSettings {
   /// cozy density. Mirrors the reference's layout-density setting.
   final bool compactMode;
 
+  /// Profile-owned outgoing text rules, without runtime credentials.
+  final E2emPreferences e2em;
+
   /// Local display preference, independent of message suppression flags.
   final bool showEmbeds;
 
@@ -486,6 +491,7 @@ class AccordSettings {
     String? lastSpaceId,
     String? lastChannelId,
     bool? compactMode,
+    E2emPreferences? e2em,
     bool? showEmbeds,
     bool? closeToTray,
     bool? convertEmoticons,
@@ -565,6 +571,7 @@ class AccordSettings {
       lastSpaceId: lastSpaceId ?? this.lastSpaceId,
       lastChannelId: lastChannelId ?? this.lastChannelId,
       compactMode: compactMode ?? this.compactMode,
+      e2em: e2em ?? this.e2em,
       showEmbeds: showEmbeds ?? this.showEmbeds,
       closeToTray: closeToTray ?? this.closeToTray,
       convertEmoticons: convertEmoticons ?? this.convertEmoticons,
@@ -809,6 +816,7 @@ class AccordSettings {
     'lastSpaceId': lastSpaceId,
     'lastChannelId': lastChannelId,
     'compactMode': compactMode,
+    'e2em': e2em.toJson(),
     'showEmbeds': showEmbeds,
     'closeToTray': closeToTray,
     'convertEmoticons': convertEmoticons,
@@ -938,6 +946,7 @@ class AccordSettings {
       lastSpaceId: (json['lastSpaceId'] as String?) ?? '',
       lastChannelId: (json['lastChannelId'] as String?) ?? '',
       compactMode: json['compactMode'] as bool? ?? false,
+      e2em: E2emPreferences.fromJson(json['e2em']),
       showEmbeds: json['showEmbeds'] as bool? ?? true,
       closeToTray: json['closeToTray'] as bool? ?? true,
       convertEmoticons: json['convertEmoticons'] as bool? ?? true,

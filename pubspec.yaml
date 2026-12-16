@@ -8,6 +8,11 @@ environment:
   sdk: ^3.10.0
 
 dependencies:
+  e2em_local:
+    git:
+      url: https://github.com/E2EMorg/e2em.git
+      ref: 5243a961235954ec502afa8e13aedec67f3a98fc
+      path: sdk/dart
   experience_runtime:
     path: packages/experience_runtime
   flutter:

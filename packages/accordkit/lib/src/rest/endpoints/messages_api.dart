@@ -7,10 +7,14 @@ import '../../models/message_upload.dart';
 import '../endpoint_base.dart';
 import '../multipart_form.dart';
 import '../rest_result.dart';
+import '../message_send_check.dart';
 
 /// Message operations within a channel: list, create, edit, delete, pin,
 /// threads/forum posts, search, and the typing indicator.
 class MessagesApi extends EndpointBase {
+  /// Applied to every create/edit/upload caller before encryption or upload.
+  MessageSendGuard? sendGuard;
+
   final PrivateChatEncryption? encryption;
   final Set<String> _privateChannels = {};
 
@@ -101,6 +105,10 @@ class MessagesApi extends EndpointBase {
   /// A private send rejected with 409 (the recipients' keys or devices changed
   /// since discovery) is re-encrypted against fresh discovery and retried once.
   Future<RestResult> create(String channelId, Map<String, dynamic> data) async {
+    data = MessageSendCheck.snapshot(data);
+    final check = await MessageSendCheck.run(sendGuard, channelId, data);
+    final held = check.heldResult;
+    if (held != null) return held;
     final bool private;
     try {
       private = await _private(channelId);
@@ -114,6 +122,8 @@ class MessagesApi extends EndpointBase {
       } catch (e) {
         return _failure(e);
       }
+      final stale = check.heldResult;
+      if (stale != null) return stale;
       final result = await rest.makeRequest(
         'POST',
         '/channels/$channelId/messages',
@@ -145,6 +155,10 @@ class MessagesApi extends EndpointBase {
     Map<String, dynamic> data,
     List<Map<String, dynamic>> files,
   ) async {
+    data = MessageSendCheck.snapshot(data);
+    final check = await MessageSendCheck.run(sendGuard, channelId, data);
+    final held = check.heldResult;
+    if (held != null) return held;
     final bool private;
     try {
       private = await _private(channelId);
@@ -176,6 +190,8 @@ class MessagesApi extends EndpointBase {
             (file['content_type'] ?? 'application/octet-stream').toString();
         form.addFile(name, filename, content, contentType: ct);
       }
+      final stale = check.heldResult;
+      if (stale != null) return stale;
       result = await rest.makeMultipartRequest(
           'POST', '/channels/$channelId/messages/upload', form,
           retryOnRateLimit: false);
@@ -197,6 +213,10 @@ class MessagesApi extends EndpointBase {
   /// Private edits are re-encrypted and retried once on 409, like [create].
   Future<RestResult> edit(
       String channelId, String messageId, Map<String, dynamic> data) async {
+    data = MessageSendCheck.snapshot(data);
+    final check = await MessageSendCheck.run(sendGuard, channelId, data);
+    final held = check.heldResult;
+    if (held != null) return held;
     AccordMessage? original;
     try {
       if (await _private(channelId)) {
@@ -227,9 +247,11 @@ class MessagesApi extends EndpointBase {
       } catch (e) {
         return _failure(e);
       }
+      final stale = check.heldResult;
+      if (stale != null) return stale;
       final result = await rest.makeRequest(
           'PATCH', '/channels/$channelId/messages/$messageId',
-          body: body);
+          body: body, retryOnRateLimit: false);
       if (original != null && result.statusCode == 409 && attempt == 0) {
         continue;
       }
