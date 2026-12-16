@@ -18,6 +18,9 @@
 # API key — the :ipa lane never talks to their API.
 name: iOS .ipa artifact
 
+permissions:
+  contents: read
+
 on:
   workflow_dispatch:
     inputs:
@@ -41,6 +44,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Select latest stable Xcode
         # The same selection the release job makes, so this signs against the
