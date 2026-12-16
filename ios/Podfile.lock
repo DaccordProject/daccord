@@ -1,0 +1,49 @@
+PODS:
+  - Flutter (1.0.0)
+  - flutter_webrtc (1.4.0):
+    - Flutter
+    - WebRTC-SDK (= 144.7559.04)
+  - livekit_client (2.8.0):
+    - Flutter
+    - flutter_webrtc
+    - WebRTC-SDK (= 144.7559.04)
+  - media_kit_video (0.0.1):
+    - Flutter
+  - volume_controller (0.0.1):
+    - Flutter
+  - WebRTC-SDK (144.7559.04)
+
+DEPENDENCIES:
+  - Flutter (from `Flutter`)
+  - flutter_webrtc (from `.symlinks/plugins/flutter_webrtc/ios`)
+  - livekit_client (from `.symlinks/plugins/livekit_client/ios`)
+  - media_kit_video (from `.symlinks/plugins/media_kit_video/ios`)
+  - volume_controller (from `.symlinks/plugins/volume_controller/ios`)
+
+SPEC REPOS:
+  trunk:
+    - WebRTC-SDK
+
+EXTERNAL SOURCES:
+  Flutter:
+    :path: Flutter
+  flutter_webrtc:
+    :path: ".symlinks/plugins/flutter_webrtc/ios"
+  livekit_client:
+    :path: ".symlinks/plugins/livekit_client/ios"
+  media_kit_video:
+    :path: ".symlinks/plugins/media_kit_video/ios"
+  volume_controller:
+    :path: ".symlinks/plugins/volume_controller/ios"
+
+SPEC CHECKSUMS:
+  Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
+  flutter_webrtc: 3cea548ace6c8cdefc98a898fe0c177d680080b7
+  livekit_client: 5a531341d132c37a60e307acab09e0c4d79b0bac
+  media_kit_video: f3b0d035d89def15cfbbcf7dc2ae278f201e2f83
+  volume_controller: ca1cde542ee70fad77d388f82e9616488110942b
+  WebRTC-SDK: ac5965a3cc2c258973466e3b1739ab0308bab0d0
+
+PODFILE CHECKSUM: 830cf07f9e6aca499ae4e5ea9ac43a7a0210467e
+
+COCOAPODS: 1.17.0

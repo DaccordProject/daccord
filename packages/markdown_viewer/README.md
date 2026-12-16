@@ -5,8 +5,8 @@
 A Markdown viewer widget for Flutter. It renders Markdown string to rich text
 output.
 
-This vendored fork supports Flutter 3.44 and newer. It is tested with Flutter
-3.44.1 stable and the root project's current beta channel. From this directory,
+This vendored fork supports Flutter 3.44 and newer. It is tested with
+the stable version pinned in the root project and the latest stable release. From this directory,
 run `flutter analyze --no-fatal-infos` and `flutter test` before committing.
 
 <img src="https://raw.githubusercontent.com//tagnote-app/markdown_viewer/master/doc/screenshot.png" alt="example" width="425">

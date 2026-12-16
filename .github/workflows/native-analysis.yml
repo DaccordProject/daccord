@@ -1,0 +1,106 @@
+name: Native security checks
+
+# Default CodeQL setup covers Actions, C/C++, Python and Ruby. The Flutter
+# plugins and generated platform files require an explicit build for Kotlin
+# and Swift. Keep those analyses local to the runner so they coexist with
+# default setup without uploading conflicting CodeQL configurations.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '33 4 * * 3'
+  pull_request:
+    paths:
+      - .github/workflows/native-analysis.yml
+      - 'android/**'
+      - 'ios/**'
+      - 'macos/**'
+      - 'packages/**/android/**'
+      - 'packages/**/ios/**'
+      - 'packages/**/macos/**'
+      - 'pubspec.*'
+      - '.fvmrc'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: java-kotlin
+            runner: ubuntu-24.04
+            timeout: 45
+          - language: swift
+            runner: macos-15
+            # CodeQL traces both the iOS and macOS builds before analysis.
+            timeout: 90
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: runner.os == 'Linux'
+        with:
+          distribution: temurin
+          java-version: '21'
+      # Xcode 27 ships Swift 6.4, beyond the current CodeQL extractor.
+      # The App Store and iOS lock checks continue to use Xcode 27.
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        if: runner.os == 'macOS'
+        with:
+          xcode-version: '26.3'
+      - id: sdk
+        run: echo "version=$(jq -er .flutter .fvmrc)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ steps.sdk.outputs.version }}
+      - name: Prepare Flutter sources
+        run: |
+          flutter pub get --enforce-lockfile
+          dart run build_runner build
+      - name: Configure unsigned Apple workspaces
+        if: runner.os == 'macOS'
+        run: |
+          xcrun swift --version
+          pod repo update
+          flutter build ios --debug --config-only --no-codesign
+          flutter build macos --debug --config-only
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: manual
+      - name: Compile Android sources without a persistent Gradle daemon
+        if: runner.os == 'Linux'
+        env:
+          GRADLE_OPTS: -Dorg.gradle.daemon=false -Dkotlin.compiler.execution.strategy=in-process
+        run: flutter build apk --debug --flavor github
+      - name: Compile Apple sources without signing
+        if: runner.os == 'macOS'
+        run: |
+          xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/ios" \
+            CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -workspace macos/Runner.xcworkspace -scheme Runner -configuration Debug \
+            -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/macos" \
+            CODE_SIGNING_ALLOWED=NO build
+      - id: analysis
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          upload: never
+          upload-database: false
+      - name: Check security diagnostics without publishing source snippets
+        env:
+          RESULTS: ${{ steps.analysis.outputs.sarif-output }}
+        run: |
+          test -n "$RESULTS"
+          jq -es '
+            [.[].runs[].results[]? | .ruleId] |
+            group_by(.) | map({rule: .[0], count: length}) |
+            debug | length == 0
+          ' "$RESULTS"/*.sarif

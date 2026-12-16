@@ -28,8 +28,8 @@ on:
 
 env:
   # Keep in sync with ci.yml / release.yml / .fvmrc.
-  FLUTTER_CHANNEL: beta
-  FLUTTER_VERSION: 3.48.0-0.5.pre
+  FLUTTER_CHANNEL: stable
+  FLUTTER_VERSION: 3.50.3
   PUB_CACHE: ${{ github.workspace }}/.pub-cache
 
 jobs:
@@ -86,9 +86,10 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          flutter --version
           n=0
           max=3
-          until flutter pub get; do
+          until flutter pub get --enforce-lockfile; do
             n=$((n + 1))
             if [ "$n" -ge "$max" ]; then
               echo "::error::flutter pub get failed after $max attempts" >&2
@@ -138,6 +139,9 @@ jobs:
             --build-name="$BUILD_NAME" \
             --build-number="$BUILD_NUMBER" \
             --dart-define=APP_STORE=true
+
+      - name: Verify release dependency locks
+        run: git diff --exit-code -- pubspec.lock ios/Podfile.lock
 
       - name: Archive, sign & export
         env:

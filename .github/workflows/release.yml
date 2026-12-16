@@ -76,8 +76,8 @@ permissions:
 
 env:
   # Keep in sync with ci.yml / .fvmrc (see the pin rationale there).
-  FLUTTER_CHANNEL: beta
-  FLUTTER_VERSION: 3.48.0-0.5.pre
+  FLUTTER_CHANNEL: stable
+  FLUTTER_VERSION: 3.50.3
 
 jobs:
   verify:
@@ -225,12 +225,12 @@ jobs:
           p12-file-base64: ${{ secrets.DEVELOPER_ID_CERT_P12 }}
           p12-password: ${{ secrets.CERT_P12_PASSWORD }}
 
-      - name: Set up Java 17 (Android)
+      - name: Set up Java 21 (Android)
         if: matrix.platform == 'android'
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Cache Gradle (Android)
         if: matrix.platform == 'android'
@@ -297,9 +297,10 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          flutter --version
           n=0
           max=3
-          until flutter pub get; do
+          until flutter pub get --enforce-lockfile; do
             n=$((n + 1))
             if [ "$n" -ge "$max" ]; then
               echo "::error::flutter pub get failed after $max attempts" >&2
@@ -336,10 +337,10 @@ jobs:
           set -uo pipefail
           build_once() {
             case "${{ matrix.platform }}" in
-              web)     flutter build web     --no-tree-shake-icons --release ;;
+              web)     flutter build web --no-pub     --no-tree-shake-icons --release ;;
               android) flutter build apk     --no-tree-shake-icons -v --flavor github ;;
-              linux)   flutter build linux   -v ;;
-              windows) flutter build windows -v ;;
+              linux)   flutter build linux --no-pub   -v ;;
+              windows) flutter build windows --no-pub -v ;;
               macos)   flutter build macos   -v ;;
             esac
           }
@@ -353,6 +354,9 @@ jobs:
             echo "::warning::build attempt $n failed; retrying in $((n * 30))s"
             sleep $((n * 30))
           done
+
+      - name: Verify release dependency locks
+        run: git diff --exit-code -- pubspec.lock ios/Podfile.lock macos/Podfile.lock
 
       - name: Package (Web / JavaScript)
         if: matrix.platform == 'web'
@@ -789,9 +793,10 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          flutter --version
           n=0
           max=3
-          until flutter pub get; do
+          until flutter pub get --enforce-lockfile; do
             n=$((n + 1))
             if [ "$n" -ge "$max" ]; then
               echo "::error::flutter pub get failed after $max attempts" >&2
@@ -841,6 +846,9 @@ jobs:
         # Apple rejects a version submission with no release notes, so they have
         # to be produced unattended. See dist/app-store-release-notes.sh.
         run: ./dist/app-store-release-notes.sh
+
+      - name: Verify release dependency locks
+        run: git diff --exit-code -- pubspec.lock ios/Podfile.lock
 
       - name: Archive, sign, upload & submit for review
         env:
@@ -914,9 +922,10 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          flutter --version
           n=0
           max=3
-          until flutter pub get; do
+          until flutter pub get --enforce-lockfile; do
             n=$((n + 1))
             if [ "$n" -ge "$max" ]; then
               echo "::error::flutter pub get failed after $max attempts" >&2
@@ -979,6 +988,9 @@ jobs:
             --build-number=${{ github.run_number }} \
             --dart-define=APP_STORE=true
 
+      - name: Verify release dependency locks
+        run: git diff --exit-code -- pubspec.lock ios/Podfile.lock macos/Podfile.lock
+
       - name: Archive, sign & upload
         # Upload only, no review submission: the macOS product page has never
         # been filled in, so there is nothing to submit yet and deliver's
@@ -1029,11 +1041,11 @@ jobs:
           restore-keys: |
             pub-${{ runner.os }}-
 
-      - name: Set up Java 17
+      - name: Set up Java 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Cache Gradle
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1067,9 +1079,10 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          flutter --version
           n=0
           max=3
-          until flutter pub get; do
+          until flutter pub get --enforce-lockfile; do
             n=$((n + 1))
             if [ "$n" -ge "$max" ]; then
               echo "::error::flutter pub get failed after $max attempts" >&2
@@ -1120,6 +1133,9 @@ jobs:
             --build-name="$BUILD_NAME" \
             --build-number=${{ github.run_number }} \
             --dart-define=APP_STORE=true
+
+      - name: Verify release dependency locks
+        run: git diff --exit-code -- pubspec.lock ios/Podfile.lock macos/Podfile.lock
 
       - name: Verify stable signer (Android App Bundle)
         env:

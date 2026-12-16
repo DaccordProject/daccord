@@ -1,0 +1,62 @@
+name: Apple dependency locks
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/apple-locks.yml
+      - .fvmrc
+      - pubspec.yaml
+      - pubspec.lock
+      - 'packages/**/*.podspec'
+      - 'packages/**/pubspec.yaml'
+      - 'ios/Podfile*'
+      - 'macos/Podfile*'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ios
+            runner: xcode-27
+          - platform: macos
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: latest-stable
+      - id: sdk
+        run: echo "version=$(jq -er .flutter .fvmrc)" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ steps.sdk.outputs.version }}
+      - name: Resolve plugins with the release SDK
+        run: |
+          flutter pub get --enforce-lockfile
+          pod repo update
+          if [[ "${{ matrix.platform }}" == ios ]]; then
+            flutter build ios --config-only --no-codesign
+          else
+            flutter build macos --config-only
+          fi
+      - name: Require reviewed dependency locks
+        run: |
+          git ls-files --error-unmatch "${{ matrix.platform }}/Podfile.lock"
+          git diff --exit-code -- pubspec.lock "${{ matrix.platform }}/Podfile.lock"
+      - name: Save updated lock for review
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ matrix.platform }}-dependency-lock
+          path: ${{ matrix.platform }}/Podfile.lock
+          retention-days: 3

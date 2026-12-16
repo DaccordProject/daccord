@@ -28,10 +28,16 @@ if (requireReleaseSigning && !hasReleaseSigning) {
     throw new GradleException("Stable Android release signing is required, but the keystore path or credentials are incomplete.")
 }
 
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
 android {
     namespace = "com.daccord_projects.daccord"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion "27.0.12077973"
+    ndkVersion = flutter.ndkVersion
 
     compileOptions {
         coreLibraryDesugaringEnabled true
@@ -39,14 +45,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17
-    }
-
     defaultConfig {
         applicationId = "com.daccord_projects.daccord"
-        // flutter_secure_storage 11 uses the Android Keystore and requires 23.
-        minSdk = 23
+        // Follow the pinned Flutter runtime minimum (API 24 in Flutter 3.50).
+        minSdkVersion = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -93,6 +95,10 @@ android {
 }
 
 dependencies {
+    constraints {
+        implementation 'com.google.guava:guava:33.7.2-android'
+        implementation 'org.apache.tika:tika-core:3.2.3'
+    }
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'
     // FileProvider, used by MainActivity to hand a downloaded APK to the system
     // installer for the in-app self-update.
