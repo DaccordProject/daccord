@@ -72,7 +72,7 @@ on:
         default: "production"
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   # Keep in sync with ci.yml / .fvmrc (see the pin rationale there).
@@ -90,9 +90,16 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
 
       - name: Validate tag matches pubspec version
         run: |
+          git merge-base --is-ancestor HEAD refs/remotes/origin/master || {
+            echo "::error::Release tags must point to commits on master."
+            exit 1
+          }
           TAG="${GITHUB_REF#refs/tags/v}"
           VERSION=$(grep -E '^version:' pubspec.yaml | sed -E 's/^version:[[:space:]]*//' | cut -d'+' -f1)
           if [ "$TAG" != "$VERSION" ]; then
@@ -108,7 +115,6 @@ jobs:
     # CI's build matrix only runs on
     # workflow_dispatch, so calling it here gates on tests without
     # double-building every platform.
-    secrets: inherit
 
   build:
     name: Build ${{ matrix.name }}
@@ -168,6 +174,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Require stable release-signing credentials
         if: ${{ (matrix.platform == 'macos' && env.DEVID_AVAILABLE != 'true') || (matrix.platform == 'windows' && env.WINDOWS_SIGN_AVAILABLE != 'true') || (matrix.platform == 'android' && env.ANDROID_SIGN_AVAILABLE != 'true') }}
@@ -526,6 +534,8 @@ jobs:
           if-no-files-found: ignore
 
   release:
+    permissions:
+      contents: write
     name: Create Release
     needs: build
     runs-on: ubuntu-24.04
@@ -673,6 +683,8 @@ jobs:
   # — it's scoped to this repo and can't dispatch to another one.
   # ---------------------------------------------------------------------------
   website-rebuild:
+    permissions:
+      contents: write
     name: Rebuild daccord.gg /chat/
     needs: release
     runs-on: ubuntu-24.04
@@ -683,6 +695,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Publish this release's web export to web-latest
         env:
@@ -738,6 +752,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # Full history + tags: the What's New text is derived from the commits
           # since the previous release tag, which a shallow clone cannot see.
           fetch-depth: 0
@@ -867,6 +882,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # See the iOS job: the release notes need the tag history.
           fetch-depth: 0
 
@@ -1014,6 +1030,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Require stable Android signing credentials
         if: env.ANDROID_SIGN_AVAILABLE != 'true'
@@ -1167,6 +1185,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Ruby
         uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0
@@ -1201,6 +1221,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Ruby
         uses: ruby/setup-ruby@dded702b094698505298fa97dd589e6cd7f0db38 # v1.347.0

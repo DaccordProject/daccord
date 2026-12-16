@@ -12,11 +12,16 @@ retain explicit non-strict fallbacks outside the tagged workflow.
 
 ## Reviewing release action updates
 
-Every external action in `.github/workflows/release.yml` is pinned to a full
-commit SHA; the trailing comment records the corresponding upstream release.
-The local reusable `ci.yml` workflow is the only `uses:` entry that is not an
-external action. Dependabot checks GitHub Actions weekly via
-`.github/dependabot.yml` and opens explicit update pull requests.
+Pin every external action in all workflows to a reviewed commit SHA. Include
+the release version in a trailing comment. Local reusable workflows use relative
+paths. Dependabot proposes updates weekly. Run
+`ruby fastlane/test/workflow_permissions_test.rb` to check pins, checkout
+settings and publishing permissions before pushing changes.
+
+Release tags must point to commits on master. Both release and recovery verify
+ancestry before publishing. Shared CI receives read access to source and
+needs no inherited secrets. Only the jobs publishing releases or the rolling
+web channel receive repository contents write permission.
 
 Before merging one of those pull requests:
 
