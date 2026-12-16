@@ -32,10 +32,13 @@ jobs:
         include:
           - language: java-kotlin
             runner: ubuntu-24.04
+            timeout: 45
           - language: swift
             runner: macos-15
+            # CodeQL traces both the iOS and macOS builds before analysis.
+            timeout: 90
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ matrix.timeout }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
