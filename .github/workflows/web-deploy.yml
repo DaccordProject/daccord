@@ -24,8 +24,8 @@ concurrency:
 
 env:
   # Keep in sync with ci.yml / release.yml / .fvmrc.
-  FLUTTER_CHANNEL: beta
-  FLUTTER_VERSION: 3.48.0-0.5.pre
+  FLUTTER_CHANNEL: stable
+  FLUTTER_VERSION: 3.50.3
 
 jobs:
   guard:
@@ -64,8 +64,9 @@ jobs:
       - name: Install dependencies
         run: |
           set -uo pipefail
+          flutter --version
           n=0; max=3
-          until flutter pub get; do
+          until flutter pub get --enforce-lockfile; do
             n=$((n + 1))
             if [ "$n" -ge "$max" ]; then
               echo "::error::flutter pub get failed after $max attempts" >&2
@@ -79,7 +80,10 @@ jobs:
         run: dart run build_runner build --delete-conflicting-outputs
 
       - name: Build Web (JavaScript)
-        run: flutter build web --no-tree-shake-icons --release
+        run: flutter build web --no-pub --no-tree-shake-icons --release
+
+      - name: Verify release dependency lock
+        run: git diff --exit-code -- pubspec.lock
 
       - name: Package
         run: |

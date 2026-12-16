@@ -27,8 +27,8 @@ on:
 
 env:
   # Keep in sync with ci.yml / release.yml / .fvmrc.
-  FLUTTER_CHANNEL: beta
-  FLUTTER_VERSION: 3.48.0-0.5.pre
+  FLUTTER_CHANNEL: stable
+  FLUTTER_VERSION: 3.50.3
   PUB_CACHE: ${{ github.workspace }}/.pub-cache
 
 jobs:
@@ -78,8 +78,9 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          flutter --version
           n=0; max=3
-          until flutter pub get; do
+          until flutter pub get --enforce-lockfile; do
             n=$((n + 1))
             if [ "$n" -ge "$max" ]; then
               echo "::error::flutter pub get failed after $max attempts" >&2
@@ -106,7 +107,7 @@ jobs:
           set -uo pipefail
           for mode in release profile debug; do
             echo "::group::flutter build ios --simulator --$mode"
-            if flutter build ios --simulator --no-codesign "--$mode" -v; then
+            if flutter build ios --no-pub --simulator --no-codesign "--$mode" -v; then
               echo "::endgroup::"
               echo "BUILD_MODE=$mode" >> "$GITHUB_ENV"
               echo "Built in $mode mode" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -28,6 +28,12 @@ if (requireReleaseSigning && !hasReleaseSigning) {
     throw new GradleException("Stable Android release signing is required, but the keystore path or credentials are incomplete.")
 }
 
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
 android {
     namespace = "com.daccord_projects.daccord"
     compileSdk = flutter.compileSdkVersion
@@ -37,10 +43,6 @@ android {
         coreLibraryDesugaringEnabled true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17
     }
 
     defaultConfig {

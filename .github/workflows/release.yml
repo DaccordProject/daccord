@@ -76,8 +76,8 @@ permissions:
 
 env:
   # Keep in sync with ci.yml / .fvmrc (see the pin rationale there).
-  FLUTTER_CHANNEL: beta
-  FLUTTER_VERSION: 3.48.0-0.5.pre
+  FLUTTER_CHANNEL: stable
+  FLUTTER_VERSION: 3.50.3
 
 jobs:
   verify:
@@ -297,9 +297,10 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          flutter --version
           n=0
           max=3
-          until flutter pub get; do
+          until flutter pub get --enforce-lockfile; do
             n=$((n + 1))
             if [ "$n" -ge "$max" ]; then
               echo "::error::flutter pub get failed after $max attempts" >&2
@@ -336,11 +337,11 @@ jobs:
           set -uo pipefail
           build_once() {
             case "${{ matrix.platform }}" in
-              web)     flutter build web     --no-tree-shake-icons --release ;;
-              android) flutter build apk     --no-tree-shake-icons -v --flavor github ;;
-              linux)   flutter build linux   -v ;;
-              windows) flutter build windows -v ;;
-              macos)   flutter build macos   -v ;;
+              web)     flutter build web --no-pub     --no-tree-shake-icons --release ;;
+              android) flutter build apk --no-pub     --no-tree-shake-icons -v --flavor github ;;
+              linux)   flutter build linux --no-pub   -v ;;
+              windows) flutter build windows --no-pub -v ;;
+              macos)   flutter build macos --no-pub   -v ;;
             esac
           }
           n=0; max=3
@@ -353,6 +354,9 @@ jobs:
             echo "::warning::build attempt $n failed; retrying in $((n * 30))s"
             sleep $((n * 30))
           done
+
+      - name: Verify release dependency locks
+        run: git diff --exit-code -- pubspec.lock ios/Podfile.lock macos/Podfile.lock
 
       - name: Package (Web / JavaScript)
         if: matrix.platform == 'web'
@@ -789,9 +793,10 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          flutter --version
           n=0
           max=3
-          until flutter pub get; do
+          until flutter pub get --enforce-lockfile; do
             n=$((n + 1))
             if [ "$n" -ge "$max" ]; then
               echo "::error::flutter pub get failed after $max attempts" >&2
@@ -832,7 +837,7 @@ jobs:
           # Reused by the submit step so deliver edits the same version record
           # that CFBundleShortVersionString declares.
           echo "APP_STORE_VERSION=$BUILD_NAME" >> "$GITHUB_ENV"
-          flutter build ios --release --no-codesign \
+          flutter build ios --no-pub --release --no-codesign \
             --build-name="$BUILD_NAME" \
             --build-number=${{ github.run_number }} \
             --dart-define=APP_STORE=true
@@ -841,6 +846,9 @@ jobs:
         # Apple rejects a version submission with no release notes, so they have
         # to be produced unattended. See dist/app-store-release-notes.sh.
         run: ./dist/app-store-release-notes.sh
+
+      - name: Verify release dependency locks
+        run: git diff --exit-code -- pubspec.lock ios/Podfile.lock
 
       - name: Archive, sign, upload & submit for review
         env:
@@ -914,9 +922,10 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          flutter --version
           n=0
           max=3
-          until flutter pub get; do
+          until flutter pub get --enforce-lockfile; do
             n=$((n + 1))
             if [ "$n" -ge "$max" ]; then
               echo "::error::flutter pub get failed after $max attempts" >&2
@@ -974,10 +983,13 @@ jobs:
           echo "APP_STORE_VERSION=$BUILD_NAME" >> "$GITHUB_ENV"
           # NOTE: flutter build macos has no --no-codesign flag (iOS-only); gym
           # re-signs on export.
-          flutter build macos --release \
+          flutter build macos --no-pub --release \
             --build-name="$BUILD_NAME" \
             --build-number=${{ github.run_number }} \
             --dart-define=APP_STORE=true
+
+      - name: Verify release dependency locks
+        run: git diff --exit-code -- pubspec.lock ios/Podfile.lock macos/Podfile.lock
 
       - name: Archive, sign & upload
         # Upload only, no review submission: the macOS product page has never
@@ -1067,9 +1079,10 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          flutter --version
           n=0
           max=3
-          until flutter pub get; do
+          until flutter pub get --enforce-lockfile; do
             n=$((n + 1))
             if [ "$n" -ge "$max" ]; then
               echo "::error::flutter pub get failed after $max attempts" >&2
@@ -1116,10 +1129,13 @@ jobs:
           # Reused by the upload step to name the release in the Play Console,
           # so the console label can't drift from the binary's versionName.
           echo "PLAY_VERSION_NAME=$BUILD_NAME" >> "$GITHUB_ENV"
-          flutter build appbundle --release --flavor play \
+          flutter build appbundle --no-pub --release --flavor play \
             --build-name="$BUILD_NAME" \
             --build-number=${{ github.run_number }} \
             --dart-define=APP_STORE=true
+
+      - name: Verify release dependency locks
+        run: git diff --exit-code -- pubspec.lock ios/Podfile.lock macos/Podfile.lock
 
       - name: Verify stable signer (Android App Bundle)
         env:

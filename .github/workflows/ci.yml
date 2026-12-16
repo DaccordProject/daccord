@@ -71,14 +71,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Channel and exact release used by the *build* jobs below. The *analyze* job
-  # matrix-tests this pinned beta and the latest stable (see
-  # strategy.matrix.channel). Pinned because an unpinned beta shipped a Linux
-  # engine that painted only a quarter of the window (3.49.0-0.1.pre, v0.2.22);
-  # bump it deliberately after smoke-testing a desktop build.
-  # Keep in sync with .fvmrc, release.yml, ios-ipa.yml and ios-simulator.yml.
-  FLUTTER_CHANNEL: beta
-  FLUTTER_VERSION: 3.48.0-0.5.pre
+  # Keep these pins in sync with .fvmrc and publishing workflows. Run the
+  # Linux rendering check before upgrading (see the v0.2.22 regression).
+  FLUTTER_CHANNEL: stable
+  FLUTTER_VERSION: 3.50.3
   # Workspace-local pub cache so actions/cache can persist it (incl. the
   # flutter_webrtc git checkout + its downloaded libwebrtc binary).
   PUB_CACHE: ${{ github.workspace }}/.pub-cache
@@ -111,19 +107,13 @@ jobs:
         run: python3 -m unittest discover -s test/packaging -p 'test_*.py'
 
   analyze:
-    name: Analyze & Test (${{ matrix.channel }})
+    name: Analyze & Test (${{ matrix.sdk }})
     runs-on: ubuntu-24.04
     strategy:
-      # Run every channel even if one fails, so a stable-only break and a
-      # beta-only break are both reported in the same run.
       fail-fast: false
       matrix:
-        # Gate on both the pinned dev channel (.fvmrc) AND stable. A widget/SDK
-        # API that diverges between channels — e.g. ReorderableListView's
-        # onReorder vs onReorderItem (#138, #107) — is a hard error on one and
-        # silently tolerated on the other; analyzing a single channel lets that
-        # land on master. Catching it here is the cheap smoke test.
-        channel: [beta, stable]
+        # Verify the release lock and also catch changes on the next stable.
+        sdk: [pinned, stable]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -147,11 +137,11 @@ jobs:
       - name: Cache pub + native deps
         uses: actions/cache@v6
         with:
-          # Channel in the key so beta/stable don't clobber each other's cache.
-          key: pub-${{ runner.os }}-${{ matrix.channel }}-${{ hashFiles('pubspec.lock') }}
+          # Keep independent caches so pinned and latest stable don't clobber each other's cache.
+          key: pub-${{ runner.os }}-${{ matrix.sdk }}-${{ hashFiles('pubspec.lock') }}
           path: ${{ github.workspace }}/.pub-cache
           restore-keys: |
-            pub-${{ runner.os }}-${{ matrix.channel }}-
+            pub-${{ runner.os }}-${{ matrix.sdk }}-
 
       - name: Cache codegen (build_runner)
         uses: actions/cache@v6
@@ -161,13 +151,13 @@ jobs:
           # stale fallback restore-key): build_runner 2.15.1 deadlocks or throws
           # InvalidOutputException on incremental builds when a cached asset
           # graph predates files added/removed in local path dependencies.
-          key: codegen-${{ runner.os }}-${{ matrix.channel }}-${{ hashFiles('pubspec.lock', 'packages/*/lib/**') }}
+          key: codegen-${{ runner.os }}-${{ matrix.sdk }}-${{ hashFiles('pubspec.lock', 'packages/*/lib/**') }}
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: ${{ matrix.channel }}
-          flutter-version: ${{ matrix.channel == 'beta' && env.FLUTTER_VERSION || '' }}
+          channel: stable
+          flutter-version: ${{ matrix.sdk == 'pinned' && env.FLUTTER_VERSION || '' }}
           cache: true
 
       - name: Install dependencies
@@ -178,9 +168,14 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          flutter --version
           n=0
           max=3
-          until flutter pub get; do
+          lock_args=()
+          if [ "${{ matrix.sdk }}" = pinned ]; then
+            lock_args+=(--enforce-lockfile)
+          fi
+          until flutter pub get "${lock_args[@]}"; do
             n=$((n + 1))
             if [ "$n" -ge "$max" ]; then
               echo "::error::flutter pub get failed after $max attempts" >&2
@@ -192,6 +187,10 @@ jobs:
 
       - name: Verify generated code is up to date
         run: scripts/codegen.sh --check
+
+      - name: Check pinned resolution
+        if: matrix.sdk == 'pinned'
+        run: git diff --exit-code -- pubspec.lock
 
       - name: Analyze
         # --no-fatal-infos keeps inherited Bonfire style lints from blocking the
@@ -269,7 +268,7 @@ jobs:
           channel: ${{ env.FLUTTER_CHANNEL }}
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-      - run: flutter pub get
+      - run: flutter pub get --enforce-lockfile
       - name: Verify the signed guest, rendering, input and lifecycle in Chromium
         run: flutter test --platform chrome ${{ matrix.mode == 'wasm' && '--wasm' || '' }} test/features/experiences --reporter expanded
 
@@ -331,7 +330,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          gradle-version: '8.14.3'
+          gradle-version: '8.14.9'
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -341,7 +340,7 @@ jobs:
           cache: true
 
       - name: Install dependencies
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: Test LiveKit Android audio resampling
         run: >-
@@ -375,7 +374,7 @@ jobs:
           cache: true
 
       - name: Install dependencies
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: Pull reviewed accordserver fixture
         run: docker pull "${{ env.ACCORD_SERVER_IMAGE }}"
@@ -433,7 +432,7 @@ jobs:
           cache: true
 
       - name: Install dependencies
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: Code generation (build_runner)
         run: dart run build_runner build --delete-conflicting-outputs
@@ -502,7 +501,7 @@ jobs:
           cache: true
 
       - name: Install dependencies
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: Code generation (build_runner)
         run: dart run build_runner build --delete-conflicting-outputs
@@ -564,7 +563,7 @@ jobs:
           cache: true
 
       - name: Install dependencies
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: Code generation (build_runner)
         run: dart run build_runner build --delete-conflicting-outputs
@@ -575,7 +574,7 @@ jobs:
       - name: Build the app
         # Release, not debug: a debug bundle launched directly never runs its
         # Dart entrypoint. See multi_instance/README.md.
-        run: flutter build linux --release
+        run: flutter build linux --no-pub --release
 
       - name: Multi-instance tests
         shell: bash
@@ -631,13 +630,13 @@ jobs:
           cache: true
 
       - name: Install dependencies
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: Code generation (build_runner)
         run: dart run build_runner build --delete-conflicting-outputs
 
       - name: Build the app
-        run: flutter build linux --release
+        run: flutter build linux --no-pub --release
 
       - name: Check the window renders
         run: dist/verify-linux-render.sh build/linux/x64/release/bundle "$RUNNER_TEMP/render"
@@ -700,7 +699,7 @@ jobs:
           cache: true
 
       - name: Install dependencies
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: Code generation (build_runner)
         run: dart run build_runner build --delete-conflicting-outputs
@@ -711,7 +710,7 @@ jobs:
           docker pull "${{ env.ACCORD_TEST_LIVEKIT_IMAGE }}"
 
       - name: Build the app
-        run: flutter build linux --release
+        run: flutter build linux --no-pub --release
 
       - name: Exercise real LiveKit session
         env:
@@ -844,9 +843,10 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          flutter --version
           n=0
           max=3
-          until flutter pub get; do
+          until flutter pub get --enforce-lockfile; do
             n=$((n + 1))
             if [ "$n" -ge "$max" ]; then
               echo "::error::flutter pub get failed after $max attempts" >&2
@@ -869,12 +869,12 @@ jobs:
           set -uo pipefail
           build_once() {
             case "${{ matrix.platform }}" in
-              web)     flutter build web     --no-tree-shake-icons --release ;;
-              macos)   flutter build macos --no-tree-shake-icons ;;
-              ios)     flutter build ios --no-codesign --no-tree-shake-icons ;;
-              android) flutter build apk     --no-tree-shake-icons --flavor github ;;
-              linux)   flutter build linux ;;
-              windows) flutter build windows ;;
+              web)     flutter build web --no-pub     --no-tree-shake-icons --release ;;
+              macos)   flutter build macos --no-pub --no-tree-shake-icons ;;
+              ios)     flutter build ios --no-pub --no-codesign --no-tree-shake-icons ;;
+              android) flutter build apk --no-pub     --no-tree-shake-icons --flavor github ;;
+              linux)   flutter build linux --no-pub ;;
+              windows) flutter build windows --no-pub ;;
             esac
           }
           n=0; max=3
