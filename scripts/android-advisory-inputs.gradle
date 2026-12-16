@@ -1,0 +1,36 @@
+// Export resolved Maven coordinates in Gradle lockfile format for OSV.
+// Resolve each shipping flavor and the build classpath, without signing a build.
+gradle.projectsEvaluated {
+    def app = gradle.rootProject.findProject(':app')
+    if (app == null) return // Flutter's included Gradle build
+    app.tasks.register('exportAdvisoryInputs') {
+        doLast {
+            def modules = new TreeMap<String, Set<String>>()
+            def collect = { config ->
+                def graph = config.incoming.resolutionResult
+                graph.allDependencies.each {
+                    if (it instanceof UnresolvedDependencyResult) throw it.failure
+                }
+                graph.allComponents.each { component ->
+                    def id = component.id
+                    if (id instanceof ModuleComponentIdentifier) {
+                        def key = "${id.group}:${id.module}:${id.version}".toString()
+                        modules.computeIfAbsent(key) { new TreeSet<String>() }.add(config.name)
+                    }
+                }
+            }
+            ['githubReleaseRuntimeClasspath', 'playReleaseRuntimeClasspath'].each {
+                collect(app.configurations.getByName(it))
+            }
+            [app, app.project(':livekit_client')].each {
+                collect(it.buildscript.configurations.classpath)
+            }
+            if (modules.isEmpty()) throw new GradleException('No Maven dependencies found')
+            def output = new File(app.rootDir.parentFile, 'build/advisories/gradle.lockfile')
+            output.parentFile.mkdirs()
+            output.withWriter('UTF-8') { writer ->
+                modules.each { key, names -> writer.println("${key}=${names.join(',')}") }
+            }
+        }
+    }
+}
