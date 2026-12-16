@@ -206,6 +206,12 @@ Accord uses similar-but-distinct vocabulary from Discord:
 
 ## 🛠️ Building from source
 
+Android release builds use JDK 21. For release builds, run `flutter pub get --enforce-lockfile` using the pinned
+SDK. When updating plugins, review `pubspec.lock` and both Apple Podfile.lock
+files. On macOS, regenerate the Apple locks with `flutter build ios --config-only
+--no-codesign` and `flutter build macos --config-only`. The Apple dependency
+workflow also saves changed lockfiles for review.
+
 You'll need the [Flutter SDK](https://docs.flutter.dev/get-started/install) installed; CI and releases use the exact stable version pinned in [`.fvmrc`](.fvmrc). The helper scripts in [`scripts/`](scripts/README.md) wrap the common flows and prefer [fvm](https://fvm.app) when it's available:
 
 ```bash

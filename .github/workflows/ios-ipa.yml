@@ -135,7 +135,7 @@ jobs:
           BUILD_NAME=$(grep '^version:' pubspec.yaml | sed -E 's/^version:[[:space:]]*//; s/[-+].*//')
           BUILD_NUMBER="${INPUT_BUILD_NUMBER:-${{ github.run_number }}}"
           echo "Marketing version: $BUILD_NAME (build $BUILD_NUMBER)"
-          flutter build ios --no-pub --release --no-codesign \
+          flutter build ios --release --no-codesign \
             --build-name="$BUILD_NAME" \
             --build-number="$BUILD_NUMBER" \
             --dart-define=APP_STORE=true

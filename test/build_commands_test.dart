@@ -92,7 +92,7 @@ void main() {
     expect(markdown, isNot(contains('continue-on-error: true')));
 
     final native = _workflowJob(ci, 'livekit-android');
-    expect(native, contains("gradle-version: '8.14.9'"));
+    expect(native, contains("gradle-version: '9.9.4'"));
     expect(native, contains(':livekit_client:testDebugUnitTest'));
     expect(native, contains('--tests io.livekit.plugin.AudioResamplerTest'));
     expect(native, isNot(contains('continue-on-error: true')));

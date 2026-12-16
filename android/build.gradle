@@ -16,3 +16,19 @@ subprojects {
 tasks.register("clean", Delete) {
     delete rootProject.buildDir
 }
+
+// volume_controller 2.0.8 still emits Kotlin 1.8 bytecode. AGP 9 compiles
+// its Java sources for 11. Keep validation enabled and align just this plugin.
+project(':volume_controller').afterEvaluate { plugin ->
+    plugin.kotlin.compilerOptions.jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11
+}
+
+// These two pinned plugins compile against API 34 and 31 respectively.
+// AGP checks their transitive AARs against the plugin's own compile SDK.
+[project(':media_kit_video'), project(':volume_controller')].each { plugin ->
+    plugin.plugins.withId('com.android.library') {
+        plugin.androidComponents.finalizeDsl { library ->
+            library.compileSdk = project(':app').flutter.compileSdkVersion
+        }
+    }
+}

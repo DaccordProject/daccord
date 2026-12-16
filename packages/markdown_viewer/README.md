@@ -5,7 +5,7 @@
 A Markdown viewer widget for Flutter. It renders Markdown string to rich text
 output.
 
-This vendored fork supports Flutter 3.44 and newer. It is tested with Flutter
+This vendored fork supports Flutter 3.44 and newer. It is tested with
 the stable version pinned in the root project and the latest stable release. From this directory,
 run `flutter analyze --no-fatal-infos` and `flutter test` before committing.
 

@@ -225,12 +225,12 @@ jobs:
           p12-file-base64: ${{ secrets.DEVELOPER_ID_CERT_P12 }}
           p12-password: ${{ secrets.CERT_P12_PASSWORD }}
 
-      - name: Set up Java 17 (Android)
+      - name: Set up Java 21 (Android)
         if: matrix.platform == 'android'
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Cache Gradle (Android)
         if: matrix.platform == 'android'
@@ -338,10 +338,10 @@ jobs:
           build_once() {
             case "${{ matrix.platform }}" in
               web)     flutter build web --no-pub     --no-tree-shake-icons --release ;;
-              android) flutter build apk --no-pub     --no-tree-shake-icons -v --flavor github ;;
+              android) flutter build apk     --no-tree-shake-icons -v --flavor github ;;
               linux)   flutter build linux --no-pub   -v ;;
               windows) flutter build windows --no-pub -v ;;
-              macos)   flutter build macos --no-pub   -v ;;
+              macos)   flutter build macos   -v ;;
             esac
           }
           n=0; max=3
@@ -837,7 +837,7 @@ jobs:
           # Reused by the submit step so deliver edits the same version record
           # that CFBundleShortVersionString declares.
           echo "APP_STORE_VERSION=$BUILD_NAME" >> "$GITHUB_ENV"
-          flutter build ios --no-pub --release --no-codesign \
+          flutter build ios --release --no-codesign \
             --build-name="$BUILD_NAME" \
             --build-number=${{ github.run_number }} \
             --dart-define=APP_STORE=true
@@ -983,7 +983,7 @@ jobs:
           echo "APP_STORE_VERSION=$BUILD_NAME" >> "$GITHUB_ENV"
           # NOTE: flutter build macos has no --no-codesign flag (iOS-only); gym
           # re-signs on export.
-          flutter build macos --no-pub --release \
+          flutter build macos --release \
             --build-name="$BUILD_NAME" \
             --build-number=${{ github.run_number }} \
             --dart-define=APP_STORE=true
@@ -1041,11 +1041,11 @@ jobs:
           restore-keys: |
             pub-${{ runner.os }}-
 
-      - name: Set up Java 17
+      - name: Set up Java 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Cache Gradle
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1129,7 +1129,7 @@ jobs:
           # Reused by the upload step to name the release in the Play Console,
           # so the console label can't drift from the binary's versionName.
           echo "PLAY_VERSION_NAME=$BUILD_NAME" >> "$GITHUB_ENV"
-          flutter build appbundle --no-pub --release --flavor play \
+          flutter build appbundle --release --flavor play \
             --build-name="$BUILD_NAME" \
             --build-number=${{ github.run_number }} \
             --dart-define=APP_STORE=true

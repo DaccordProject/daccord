@@ -45,9 +45,9 @@ jobs:
           flutter pub get --enforce-lockfile
           pod repo update
           if [[ "${{ matrix.platform }}" == ios ]]; then
-            flutter build ios --no-pub --config-only --no-codesign
+            flutter build ios --config-only --no-codesign
           else
-            flutter build macos --no-pub --config-only
+            flutter build macos --config-only
           fi
       - name: Require reviewed dependency locks
         run: |

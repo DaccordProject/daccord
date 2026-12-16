@@ -72,6 +72,8 @@ The portable archive does not register the `daccord://` scheme with Windows.
 
 ## Android
 
+Daccord builds using Flutter 3.50 require Android 7.0 (API 24) or later.
+
 Install Daccord from [Google Play](https://play.google.com/store/apps/details?id=com.daccord_projects.daccord), or install the APK manually:
 
 1. Download the `.apk` file to your device.

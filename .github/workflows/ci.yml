@@ -113,7 +113,7 @@ jobs:
       fail-fast: false
       matrix:
         # Verify the release lock and also catch changes on the next stable.
-        sdk: [pinned, stable]
+        sdk: [stable, latest-stable]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -157,7 +157,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: ${{ matrix.sdk == 'pinned' && env.FLUTTER_VERSION || '' }}
+          flutter-version: ${{ matrix.sdk == 'stable' && env.FLUTTER_VERSION || '' }}
           cache: true
 
       - name: Install dependencies
@@ -172,7 +172,7 @@ jobs:
           n=0
           max=3
           lock_args=()
-          if [ "${{ matrix.sdk }}" = pinned ]; then
+          if [ "${{ matrix.sdk }}" = stable ]; then
             lock_args+=(--enforce-lockfile)
           fi
           until flutter pub get "${lock_args[@]}"; do
@@ -189,7 +189,7 @@ jobs:
         run: scripts/codegen.sh --check
 
       - name: Check pinned resolution
-        if: matrix.sdk == 'pinned'
+        if: matrix.sdk == 'stable'
         run: git diff --exit-code -- pubspec.lock
 
       - name: Analyze
@@ -321,16 +321,16 @@ jobs:
           restore-keys: |
             livekit-native-pub-${{ runner.os }}-${{ env.FLUTTER_CHANNEL }}-
 
-      - name: Set up Java 17
+      - name: Set up Java 21
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          gradle-version: '8.14.9'
+          gradle-version: '9.9.4'
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -788,12 +788,12 @@ jobs:
           restore-keys: |
             codegen-${{ runner.os }}-
 
-      - name: Set up Java 17 (Android)
+      - name: Set up Java 21 (Android)
         if: matrix.platform == 'android'
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Cache Gradle (Android)
         if: matrix.platform == 'android'
@@ -870,9 +870,9 @@ jobs:
           build_once() {
             case "${{ matrix.platform }}" in
               web)     flutter build web --no-pub     --no-tree-shake-icons --release ;;
-              macos)   flutter build macos --no-pub --no-tree-shake-icons ;;
-              ios)     flutter build ios --no-pub --no-codesign --no-tree-shake-icons ;;
-              android) flutter build apk --no-pub     --no-tree-shake-icons --flavor github ;;
+              macos)   flutter build macos --no-tree-shake-icons ;;
+              ios)     flutter build ios --no-codesign --no-tree-shake-icons ;;
+              android) flutter build apk     --no-tree-shake-icons --flavor github ;;
               linux)   flutter build linux --no-pub ;;
               windows) flutter build windows --no-pub ;;
             esac

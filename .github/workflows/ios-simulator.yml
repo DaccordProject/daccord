@@ -107,7 +107,7 @@ jobs:
           set -uo pipefail
           for mode in release profile debug; do
             echo "::group::flutter build ios --simulator --$mode"
-            if flutter build ios --no-pub --simulator --no-codesign "--$mode" -v; then
+            if flutter build ios --simulator --no-codesign "--$mode" -v; then
               echo "::endgroup::"
               echo "BUILD_MODE=$mode" >> "$GITHUB_ENV"
               echo "Built in $mode mode" | tee -a "$GITHUB_STEP_SUMMARY"
