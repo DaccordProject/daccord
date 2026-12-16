@@ -33,7 +33,7 @@ jobs:
           - language: java-kotlin
             runner: ubuntu-24.04
           - language: swift
-            runner: xcode-27
+            runner: macos-15
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -45,6 +45,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      # Xcode 27 ships Swift 6.4, beyond the current CodeQL extractor.
+      # The App Store and iOS lock checks continue to use Xcode 27.
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        if: runner.os == 'macOS'
+        with:
+          xcode-version: '26.3'
       - id: sdk
         run: echo "version=$(jq -er .flutter .fvmrc)" >> "$GITHUB_OUTPUT"
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
@@ -55,6 +61,13 @@ jobs:
         run: |
           flutter pub get --enforce-lockfile
           dart run build_runner build
+      - name: Configure unsigned Apple workspaces
+        if: runner.os == 'macOS'
+        run: |
+          xcrun swift --version
+          pod repo update
+          flutter build ios --debug --config-only --no-codesign
+          flutter build macos --debug --config-only
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
@@ -67,9 +80,12 @@ jobs:
       - name: Compile Apple sources without signing
         if: runner.os == 'macOS'
         run: |
-          pod repo update
-          flutter build ios --release --no-codesign
-          flutter build macos --debug
+          xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/ios" \
+            CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -workspace macos/Runner.xcworkspace -scheme Runner -configuration Debug \
+            -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/macos" \
+            CODE_SIGNING_ALLOWED=NO build
       - id: analysis
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
