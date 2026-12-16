@@ -321,6 +321,7 @@ Android, iOS, Windows, macOS, Linux, and the Web.
 
 Daccord grows because people like you show up. It's open source and community-driven — every contribution, bug report, and pull request makes it better for everyone.
 
+- 🔒 **Report a security issue** — use the [confidential reporting instructions](SECURITY.md).
 - 🐛 **Report bugs** — open an [issue](https://github.com/DaccordProject/daccord/issues) and help us improve.
 - 💻 **Contribute code** — pull requests are welcome.
 - 🚀 **Launch a server** — host your own [AccordServer](https://github.com/DaccordProject/accordserver) and grow a community.

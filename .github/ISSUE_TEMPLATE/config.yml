@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability privately
+    url: https://github.com/DaccordProject/daccord/security/advisories/new
+    about: Share sensitive reports with the maintainers through a private advisory.

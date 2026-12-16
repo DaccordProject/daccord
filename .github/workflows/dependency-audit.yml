@@ -1,0 +1,64 @@
+name: Dependency advisories
+
+on:
+  pull_request:
+    paths:
+      - '**/pubspec.*'
+      - 'Gemfile*'
+      - '.fvmrc'
+      - 'android/**/*.gradle'
+      - 'packages/**/android/**/*.gradle'
+      - '**/gradle-wrapper.properties'
+  workflow_dispatch:
+  schedule:
+    - cron: '27 5 * * 2'
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install verified OSV-Scanner
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64 -o osv-scanner
+          echo 'fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  osv-scanner' | sha256sum -c -
+          chmod +x osv-scanner
+      - name: Check reviewed Dart and Ruby versions
+        id: locks
+        continue-on-error: true
+        run: |
+          "$RUNNER_TEMP/osv-scanner" scan source -L Gemfile.lock -L pubspec.lock \
+            -L packages/experience_runtime/pubspec.lock
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - id: sdk
+        run: |
+          echo "version=$(jq -er .flutter .fvmrc)" >> "$GITHUB_OUTPUT"
+          version=$(sed -nE 's@^distributionUrl=.*/gradle-([0-9.]+)-(all|bin).zip$@\1@p' android/gradle/wrapper/gradle-wrapper.properties)
+          test -n "$version"
+          echo "gradle=$version" >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ steps.sdk.outputs.version }}
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: ${{ steps.sdk.outputs.gradle }}
+      - name: Check Android runtime and build dependencies
+        run: |
+          flutter pub get --enforce-lockfile
+          gradle -I "$PWD/scripts/android-advisory-inputs.gradle" -p android :app:exportAdvisoryInputs
+          "$RUNNER_TEMP/osv-scanner" scan source -L build/advisories/gradle.lockfile
+      - name: Enforce Dart and Ruby results
+        if: steps.locks.outcome == 'failure'
+        run: exit 1
